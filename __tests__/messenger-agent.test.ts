@@ -67,6 +67,18 @@ describe('CEO agent from Messenger', () => {
     expect(await agentAvailable()).toBe(true);
   });
 
+  it('asks again after an expired session or a panel restart instead of remembering "no"', async () => {
+    for (const status of [401, 502, 503, 429]) {
+      resetAgent();
+      mockErpCall.mockReset();
+      mockErpCall.mockRejectedValueOnce(Object.assign(new Error('not now'), {status}));
+      expect(await agentAvailable()).toBe(false);
+      mockErpCall.mockResolvedValue({message: {agent: 'ceo'}});
+      expect(await agentAvailable()).toBe(true);
+      expect(mockErpCall).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it('asks again for another signed-in person', async () => {
     mockErpCall.mockResolvedValue({message: {agent: 'ceo'}});
     await agentAvailable();
