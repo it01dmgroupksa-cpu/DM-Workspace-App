@@ -545,6 +545,7 @@ export function createMessenger(me: string, render: () => void) {
         translation: !!boot.translation,
         callsEnabled: !!boot.callsEnabled,
         travelApprover: !!boot.travelApprover,
+        canCreateGroups: !!boot.canCreateGroups,
       };
       people.set(me, {...boot.me});
       const seen = new Set<string>();

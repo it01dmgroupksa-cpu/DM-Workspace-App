@@ -34,6 +34,8 @@ async function openWhatsAppText(text: string) {
 export async function forwardToWhatsApp(m: Message) {
   const text = m.body?.trim() || '';
   const file = m.file?.url ? m.file : null;
+  // Forwarding a file saves it to the phone: the download rule applies (the panel refuses it too).
+  if (file && file.canDownload === false) throw new Error('Downloads are not permitted.');
   if (file && Platform.OS === 'android' && !nativeCalls.canShareToWhatsApp)
     throw new Error(
       'To forward files to WhatsApp, install the latest DM Workspace app. Text can be forwarded already.',

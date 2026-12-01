@@ -1,5 +1,5 @@
 import React, {memo} from 'react';
-import {Image, Linking, Pressable, StyleSheet, Text, View} from 'react-native';
+import {Alert, Image, Linking, Pressable, StyleSheet, Text, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {ASSISTANT, BRAND} from '../config';
 import {
@@ -302,17 +302,31 @@ export const Bubble = memo(function Bubble({
                 </Text>
               </Pressable>
             ) : f ? (
+              // A PDF opens in Messenger's viewer; another file is saved only when the panel allows it.
               <Pressable
                 style={styles.file}
-                onPress={() => Linking.openURL(f.url + '&download=1')}>
+                onPress={() =>
+                  f.mime === 'application/pdf'
+                    ? onView(m)
+                    : f.canDownload !== false
+                    ? Linking.openURL(f.url + '&download=1')
+                    : Alert.alert('Downloads are not permitted.')
+                }>
                 <Ionicons name="document-text" size={26} color={BRAND.accent} />
                 <View style={{flex: 1}}>
                   <Text numberOfLines={1} style={styles.fileName}>
                     {f.name}
                   </Text>
-                  <Text style={styles.fileSize}>{fileSize(f.size)}</Text>
+                  <Text style={styles.fileSize}>
+                    {f.mime === 'application/pdf' ? 'PDF · ' : ''}
+                    {fileSize(f.size)}
+                  </Text>
                 </View>
-                <Ionicons name="download-outline" size={20} color={BRAND.sub} />
+                {f.mime === 'application/pdf' ? (
+                  <Ionicons name="eye-outline" size={20} color={BRAND.sub} />
+                ) : f.canDownload !== false ? (
+                  <Ionicons name="download-outline" size={20} color={BRAND.sub} />
+                ) : null}
               </Pressable>
             ) : null}
             {shown ? (

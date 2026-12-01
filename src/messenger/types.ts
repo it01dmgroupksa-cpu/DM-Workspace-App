@@ -15,6 +15,9 @@ export type FileInfo = {
   width?: number;
   height?: number;
   url?: string;
+  // The panel's file rule (lib/messenger/file-policy.ts): false means "don't offer saving it".
+  // Missing (an older panel) means it may be saved. The panel refuses a download either way.
+  canDownload?: boolean;
 };
 export type Message = {
   id: string;
@@ -121,6 +124,8 @@ export type Limits = {
   callsEnabled: boolean;
   // This person approves air tickets (gets the card's buttons).
   travelApprover?: boolean;
+  // Only the people the panel names create groups; everyone else doesn't see "New group".
+  canCreateGroups?: boolean;
 };
 
 // An approval card the CEO agent prepared: the panel's write-request view
