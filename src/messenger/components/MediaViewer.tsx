@@ -1,6 +1,6 @@
-import React from 'react';
+import React, {useState} from 'react';
 import {
-  Image,
+  ActivityIndicator,
   Linking,
   Modal,
   Pressable,
@@ -11,6 +11,9 @@ import {
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
 import {useVideoPlayer, VideoView} from 'expo-video';
+import {WebView} from 'react-native-webview';
+import {Gesture, GestureDetector, GestureHandlerRootView} from 'react-native-gesture-handler';
+import Animated, {useAnimatedStyle, useSharedValue, withTiming} from 'react-native-reanimated';
 import type {Message} from '../types';
 
 function Video({url}: {url: string}) {
@@ -25,7 +28,89 @@ function Video({url}: {url: string}) {
   );
 }
 
-// Full-screen photo or video with a Back button; Android's back button closes it too.
+// A photo you can pinch to zoom (up to 6×), drag when zoomed, and double-tap to zoom in or back out.
+function ZoomableImage({url}: {url: string}) {
+  const scale = useSharedValue(1);
+  const saved = useSharedValue(1);
+  const x = useSharedValue(0);
+  const y = useSharedValue(0);
+  const startX = useSharedValue(0);
+  const startY = useSharedValue(0);
+  const reset = () => {
+    'worklet';
+    scale.value = withTiming(1);
+    saved.value = 1;
+    x.value = withTiming(0);
+    y.value = withTiming(0);
+  };
+  const pinch = Gesture.Pinch()
+    .onUpdate(e => {
+      scale.value = Math.min(6, Math.max(1, saved.value * e.scale));
+    })
+    .onEnd(() => {
+      if (scale.value <= 1.01) reset();
+      else saved.value = scale.value;
+    });
+  const pan = Gesture.Pan()
+    .averageTouches(true)
+    .onStart(() => {
+      startX.value = x.value;
+      startY.value = y.value;
+    })
+    .onUpdate(e => {
+      if (scale.value <= 1) return;
+      x.value = startX.value + e.translationX;
+      y.value = startY.value + e.translationY;
+    });
+  const doubleTap = Gesture.Tap()
+    .numberOfTaps(2)
+    .onEnd(() => {
+      if (scale.value > 1) reset();
+      else {
+        scale.value = withTiming(2.5);
+        saved.value = 2.5;
+      }
+    });
+  const style = useAnimatedStyle(() => ({
+    transform: [{translateX: x.value}, {translateY: y.value}, {scale: scale.value}],
+  }));
+  return (
+    <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, doubleTap)}>
+      <Animated.Image source={{uri: url}} style={[styles.media, style]} resizeMode="contain" />
+    </GestureDetector>
+  );
+}
+
+// The panel's PDF viewer for this file (same signed link, with /view): zoom, page by page, no download button.
+export function pdfViewerUrl(url: string) {
+  const [path, query] = url.split('?');
+  return `${path}/view${query ? '?' + query : ''}`;
+}
+function Pdf({url}: {url: string}) {
+  const [loading, setLoading] = useState(true);
+  return (
+    <View style={styles.media}>
+      <WebView
+        source={{uri: pdfViewerUrl(url)}}
+        style={styles.web}
+        onLoadEnd={() => setLoading(false)}
+        originWhitelist={['https://*']}
+        setSupportMultipleWindows={false}
+        allowsLinkPreview={false}
+        allowFileAccess={false}
+        // The viewer pinches inside the page; the WebView itself does not zoom.
+        scalesPageToFit={false}
+        bounces={false}
+      />
+      {loading ? (
+        <ActivityIndicator style={StyleSheet.absoluteFill} color="#fff" size="large" />
+      ) : null}
+    </View>
+  );
+}
+
+// Full-screen photo, video or PDF with a Back button; Android's back button closes it too. The download
+// button shows only when the panel allows saving this file.
 export function MediaViewer({
   message,
   from,
@@ -36,50 +121,51 @@ export function MediaViewer({
   onClose: () => void;
 }) {
   const f = message?.file;
+  const pdf = f?.mime === 'application/pdf';
   return (
     <Modal
       visible={!!f?.url}
       animationType="fade"
       onRequestClose={onClose}
       supportedOrientations={['portrait', 'landscape']}>
-      <SafeAreaView style={styles.root}>
-        <View style={styles.bar}>
-          <Pressable
-            onPress={onClose}
-            style={styles.back}
-            accessibilityLabel="Back">
-            <Ionicons name="chevron-back" size={22} color="#fff" />
-            <Text style={styles.backText}>Back</Text>
-          </Pressable>
-          <View style={{flex: 1}}>
-            <Text style={styles.from} numberOfLines={1}>
-              {from}
-            </Text>
-            <Text style={styles.name} numberOfLines={1}>
-              {f?.name}
-            </Text>
-          </View>
-          {f?.url ? (
+      <GestureHandlerRootView style={{flex: 1}}>
+        <SafeAreaView style={styles.root}>
+          <View style={styles.bar}>
             <Pressable
-              onPress={() => Linking.openURL(f.url + '&download=1')}
-              accessibilityLabel="Download"
-              style={{padding: 8}}>
-              <Ionicons name="download-outline" size={22} color="#fff" />
+              onPress={onClose}
+              style={styles.back}
+              accessibilityLabel="Back">
+              <Ionicons name="chevron-back" size={22} color="#fff" />
+              <Text style={styles.backText}>Back</Text>
             </Pressable>
-          ) : null}
-        </View>
-        <View style={styles.stage}>
-          {f?.url && /^video\//.test(f.mime || '') ? (
-            <Video url={f.url} />
-          ) : f?.url ? (
-            <Image
-              source={{uri: f.url}}
-              style={styles.media}
-              resizeMode="contain"
-            />
-          ) : null}
-        </View>
-      </SafeAreaView>
+            <View style={{flex: 1}}>
+              <Text style={styles.from} numberOfLines={1}>
+                {from}
+              </Text>
+              <Text style={styles.name} numberOfLines={1}>
+                {f?.name}
+              </Text>
+            </View>
+            {f?.url && f.canDownload !== false ? (
+              <Pressable
+                onPress={() => Linking.openURL(f.url + '&download=1')}
+                accessibilityLabel="Download"
+                style={{padding: 8}}>
+                <Ionicons name="download-outline" size={22} color="#fff" />
+              </Pressable>
+            ) : null}
+          </View>
+          <View style={styles.stage}>
+            {f?.url && pdf ? (
+              <Pdf url={f.url} />
+            ) : f?.url && /^video\//.test(f.mime || '') ? (
+              <Video url={f.url} />
+            ) : f?.url ? (
+              <ZoomableImage key={f.url} url={f.url} />
+            ) : null}
+          </View>
+        </SafeAreaView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -104,6 +190,7 @@ const styles = StyleSheet.create({
   backText: {color: '#fff', fontWeight: '600'},
   from: {color: '#fff', fontWeight: '600'},
   name: {color: '#aebac1', fontSize: 12},
-  stage: {flex: 1},
+  stage: {flex: 1, overflow: 'hidden'},
   media: {flex: 1, width: '100%'},
+  web: {flex: 1, backgroundColor: '#525659'},
 });

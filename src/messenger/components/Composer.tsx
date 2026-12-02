@@ -36,6 +36,7 @@ import {
 } from '../mentions';
 import {Avatar} from './Avatar';
 import type {Message, Person} from '../types';
+import {PollComposer} from './Poll';
 
 export type PickedFile = {
   uri: string;
@@ -62,6 +63,8 @@ type Props = {
     conversationId: string,
   ) => void;
   onTyping: () => void;
+  // Polls are offered where onPoll is given (not in the CEO agent's chat).
+  onPoll?: (poll: {question: string; options: string[]; multiple: boolean}) => void;
   // The chat's saved draft, kept while typing so it survives leaving and restarts.
   draft?: string;
   onDraft?: (text: string) => void;
@@ -108,6 +111,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     onDraft,
     mentionable,
     canMentionAll,
+    onPoll,
   },
   ref,
 ) {
@@ -120,6 +124,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     {start: number; end: number} | undefined
   >();
   const [menu, setMenu] = useState(false);
+  const [polling, setPolling] = useState(false);
   const [recording, setRecording] = useState<{
     started: number;
     conversationId: string;
@@ -468,9 +473,30 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 <Text style={styles.sheetText}>{label}</Text>
               </Pressable>
             ))}
+            {onPoll ? (
+              <Pressable
+                style={styles.sheetRow}
+                onPress={() => {
+                  setMenu(false);
+                  setPolling(true);
+                }}>
+                <Ionicons name="stats-chart" size={22} color={BRAND.accent} />
+                <Text style={styles.sheetText}>Poll</Text>
+              </Pressable>
+            ) : null}
           </View>
         </Pressable>
       </Modal>
+      {onPoll ? (
+        <PollComposer
+          visible={polling}
+          onClose={() => setPolling(false)}
+          onCreate={poll => {
+            setPolling(false);
+            onPoll(poll);
+          }}
+        />
+      ) : null}
     </View>
   );
 });

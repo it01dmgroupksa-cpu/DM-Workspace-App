@@ -440,11 +440,15 @@ export function ChatsScreen({
             icon: 'person-add-outline',
             onPress: () => navigation.navigate('NewChat', {}),
           },
-          {
-            label: 'New group',
-            icon: 'people-outline',
-            onPress: () => navigation.navigate('NewChat', {group: true}),
-          },
+          ...(messenger.state.limits.canCreateGroups
+            ? [
+                {
+                  label: 'New group',
+                  icon: 'people-outline' as const,
+                  onPress: () => navigation.navigate('NewChat', {group: true}),
+                },
+              ]
+            : []),
         ]}
       />
     </SafeAreaView>

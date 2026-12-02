@@ -15,14 +15,27 @@ export type FileInfo = {
   width?: number;
   height?: number;
   url?: string;
+  // The panel's file rule (lib/messenger/file-policy.ts): false means "don't offer saving it".
+  // Missing (an older panel) means it may be saved. The panel refuses a download either way.
+  canDownload?: boolean;
 };
+export type Poll = {
+  multiple: boolean;
+  options: {id: number; text: string}[];
+  votes: {user: string; option: number}[];
+};
+// The panel's POLL_LIMITS: checked here first so a poll is never refused after it shows.
+export const POLL_LIMITS = {question: 255, option: 100, minOptions: 2, maxOptions: 12} as const;
 export type Message = {
   id: string;
   conversationId: string;
   sender: string;
   clientId?: string;
-  kind: 'text' | 'image' | 'file' | 'voice' | 'system';
+  kind: 'text' | 'image' | 'file' | 'voice' | 'system' | 'poll';
   body: string;
+  // A poll (kind "poll"; body is the question): its options, whether several answers
+  // are allowed, and every vote (the panel's lib/messenger/store.ts, Poll).
+  poll?: Poll | null;
   forwarded?: boolean;
   byAssistant?: boolean;
   // Posted by the CEO agent: its chat, and the answer's run or the approval card's request.
@@ -121,6 +134,8 @@ export type Limits = {
   callsEnabled: boolean;
   // This person approves air tickets (gets the card's buttons).
   travelApprover?: boolean;
+  // Only the people the panel names create groups; everyone else doesn't see "New group".
+  canCreateGroups?: boolean;
 };
 
 // An approval card the CEO agent prepared: the panel's write-request view
