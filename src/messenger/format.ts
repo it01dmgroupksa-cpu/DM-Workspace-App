@@ -150,6 +150,8 @@ export function preview(
       ? '🎤 Voice message'
       : l.kind === 'file'
       ? `📄 ${l.file || 'File'}`
+      : l.kind === 'poll'
+      ? `📊 Poll: ${plain(l.body)}`
       : plain(l.body);
   const who =
     c.kind === 'group' && l.sender !== me

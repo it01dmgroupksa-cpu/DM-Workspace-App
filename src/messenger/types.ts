@@ -19,13 +19,23 @@ export type FileInfo = {
   // Missing (an older panel) means it may be saved. The panel refuses a download either way.
   canDownload?: boolean;
 };
+export type Poll = {
+  multiple: boolean;
+  options: {id: number; text: string}[];
+  votes: {user: string; option: number}[];
+};
+// The panel's POLL_LIMITS: checked here first so a poll is never refused after it shows.
+export const POLL_LIMITS = {question: 255, option: 100, minOptions: 2, maxOptions: 12} as const;
 export type Message = {
   id: string;
   conversationId: string;
   sender: string;
   clientId?: string;
-  kind: 'text' | 'image' | 'file' | 'voice' | 'system';
+  kind: 'text' | 'image' | 'file' | 'voice' | 'system' | 'poll';
   body: string;
+  // A poll (kind "poll"; body is the question): its options, whether several answers
+  // are allowed, and every vote (the panel's lib/messenger/store.ts, Poll).
+  poll?: Poll | null;
   forwarded?: boolean;
   byAssistant?: boolean;
   // Posted by the CEO agent: its chat, and the answer's run or the approval card's request.

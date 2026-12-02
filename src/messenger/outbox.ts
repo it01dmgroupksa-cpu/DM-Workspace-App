@@ -23,6 +23,8 @@ export type OutItem = {
     size: number;
     voice: boolean;
   };
+  // A poll: sent through the same queue as a message, so it survives going offline.
+  poll?: {question: string; options: string[]; multiple: boolean};
   fileId?: string; // uploaded already: a retry only sends the message
   uploadId?: string; // a resumable upload in progress: a retry or restart continues it
   state: 'queued' | 'failed';

@@ -669,8 +669,17 @@ export function createMessenger(me: string, render: () => void) {
           : /^image\//.test(f.mime)
           ? 'image'
           : 'file'
+        : item.poll
+        ? 'poll'
         : 'text',
       body: item.body,
+      poll: item.poll
+        ? {
+            multiple: item.poll.multiple,
+            options: item.poll.options.map((text, id) => ({id, text})),
+            votes: [],
+          }
+        : null,
       mentions: item.mentions,
       mentionAll: item.mentionAll,
       createdAt: item.createdAt,
@@ -772,7 +781,7 @@ export function createMessenger(me: string, render: () => void) {
       saveQueue();
     }
     // A question for the CEO agent: through durar_ai_relay, same queue, same client id.
-    if (routeToAgent(item, state.agent?.conversationId ?? null))
+    if (!item.poll && routeToAgent(item, state.agent?.conversationId ?? null))
       return askAgent(item.clientId, item.body, languageOf(item.body));
     const {message} = await relay('messages.send', {
       conversationId: item.conversationId,
@@ -782,8 +791,50 @@ export function createMessenger(me: string, render: () => void) {
       ...(item.mentionAll ? {mentionAll: true} : {}),
       ...(item.replyTo ? {replyTo: item.replyTo.id} : {}),
       ...(item.fileId ? {fileId: item.fileId, voice: !!item.file?.voice} : {}),
+      ...(item.poll ? {poll: item.poll} : {}),
     });
     return message;
+  }
+  // A poll: shows at once and goes through the queue like a message.
+  function sendPoll(
+    conversationId: string,
+    input: {question: string; options: string[]; multiple: boolean},
+  ) {
+    const question = input.question.trim();
+    const options = input.options.map(o => o.trim()).filter(Boolean);
+    enqueue({
+      clientId: uid(),
+      conversationId,
+      createdAt: new Date().toISOString(),
+      body: question,
+      poll: {question, options, multiple: input.multiple},
+      state: 'queued',
+      attempts: 0,
+    });
+  }
+  // My answer to a poll: the options I chose now ([] takes my vote back). Shown at once;
+  // the panel's answer (and its push to every member) has everyone's counts.
+  async function vote(m: Message, options: number[]) {
+    if (!m.poll) return;
+    upsert({
+      ...m,
+      poll: {
+        ...m.poll,
+        votes: [
+          ...m.poll.votes.filter(v => v.user !== me),
+          ...options.map(option => ({user: me, option})),
+        ],
+      },
+    });
+    bump();
+    try {
+      const {message} = await relay('messages.vote', {messageId: m.id, options});
+      if (message) upsert(message);
+      bump();
+    } catch (error) {
+      loadMessages(m.conversationId);
+      throw error;
+    }
   }
   async function send(
     conversationId: string,
@@ -1139,6 +1190,8 @@ export function createMessenger(me: string, render: () => void) {
     loadMessages,
     send,
     sendFile,
+    sendPoll,
+    vote,
     retryMessage,
     discard,
     pendingCount,

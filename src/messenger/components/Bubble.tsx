@@ -17,6 +17,7 @@ import {pieces} from '../mentions';
 import {VoicePlayer} from './VoicePlayer';
 import {AgentCard} from './AgentCard';
 import {TravelCard} from './TravelCard';
+import {PollCard} from './Poll';
 
 type Props = {
   m: Message;
@@ -35,6 +36,9 @@ type Props = {
   progress?: number;
   // This person approves air tickets: the approval card shows its buttons.
   travelApprover?: boolean;
+  // Polls: my answer, and whether I can still answer (not after leaving the chat).
+  onVote?: (m: Message, options: number[]) => void;
+  canVote?: boolean;
 };
 
 // Web addresses in a message open in the browser; everything else stays plain text.
@@ -108,6 +112,8 @@ export const Bubble = memo(function Bubble({
   onOriginal,
   progress,
   travelApprover,
+  onVote,
+  canVote,
 }: Props) {
   // An approval card from the CEO agent: its own bubble with Approve / Reject.
   if (m.sender === ASSISTANT && m.agent?.requestId && !m.deleted) return <AgentCard m={m} />;
@@ -329,7 +335,15 @@ export const Bubble = memo(function Bubble({
                 ) : null}
               </Pressable>
             ) : null}
-            {shown ? (
+            {m.kind === 'poll' && m.poll ? (
+              <PollCard
+                m={m}
+                me={me}
+                people={people}
+                canVote={!!canVote && !!onVote}
+                onVote={(msg, options) => onVote?.(msg, options)}
+              />
+            ) : shown ? (
               <Linked text={shown} names={mentionNames} meNames={meNames} />
             ) : null}
             {m.translation ? (

@@ -284,6 +284,15 @@ export function ChatScreen({
         .sendFile(target, f, voice)
         .catch(error => Alert.alert('Messenger', error.message));
   }
+  function sendPoll(poll: {question: string; options: string[]; multiple: boolean}) {
+    list.current?.scrollToOffset({offset: 0, animated: true});
+    messenger.sendPoll(id, poll);
+  }
+  function vote(m: Message, options: number[]) {
+    messenger
+      .vote(m, options)
+      .catch(error => Alert.alert('Poll', error.message));
+  }
   async function runSearch() {
     if (query.trim().length < 2) return;
     try {
@@ -685,6 +694,8 @@ export function ChatScreen({
                   onCallBack={video => callable && call(video)}
                   onOriginal={m => translate(m, null)}
                   travelApprover={!!limits.travelApprover}
+                  canVote={!c.left}
+                  onVote={vote}
                   progress={
                     item.m!.clientId
                       ? messenger.progress.get(item.m!.clientId)
@@ -727,6 +738,7 @@ export function ChatScreen({
             }}
             onSend={send}
             onFiles={sendFiles}
+            onPoll={c.peer === ASSISTANT ? undefined : sendPoll}
             onTyping={() => messenger.sendTyping(id)}
             draft={messenger.draftOf(id)}
             onDraft={text => messenger.setDraft(id, text)}
