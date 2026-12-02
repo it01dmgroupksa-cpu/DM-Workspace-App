@@ -98,6 +98,7 @@ export function TravelCard({m, isApprover}: {m: Message; isApprover: boolean}) {
                 {leg}
               </Text>
             ))}
+            {v.baggage ? <Text style={[styles.leg, dir]}>{v.baggage}</Text> : null}
             {v.price ? <Text style={[styles.price, dir]}>{v.price}</Text> : null}
             {choosing && !busy && !rejecting ? (
               <Pressable
