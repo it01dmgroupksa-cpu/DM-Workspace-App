@@ -24,7 +24,9 @@ export async function relayAI<T = any>(
   }
 }
 
-// One answer per signed-in person. A network failure is not an answer: ask again later.
+// One answer per signed-in person. Only a real answer is remembered: ERP said which agent,
+// or refused (403). No connection, an expired session (401) or the panel restarting (5xx)
+// is not an answer: say "not now" and ask again the next time (foreground, reconnect).
 let known: {user: string; value: boolean} | null = null;
 export async function agentAvailable(): Promise<boolean> {
   const user = currentSession()?.user;
@@ -34,7 +36,7 @@ export async function agentAvailable(): Promise<boolean> {
     const boot = await relayAI<{agent?: string}>('bootstrap');
     known = {user, value: boot?.agent === 'ceo'};
   } catch (error: any) {
-    if (!error.status) return false;
+    if (error.status !== 403) return false;
     known = {user, value: false};
   }
   return known.value;

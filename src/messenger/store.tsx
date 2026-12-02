@@ -456,6 +456,7 @@ export function createMessenger(me: string, render: () => void) {
     if (foreground) {
       failures = 0;
       connect();
+      if (!state.agent) loadAgent();
       delivered();
       if (state.active) markRead(state.active);
     } else {
@@ -476,7 +477,10 @@ export function createMessenger(me: string, render: () => void) {
     if (up && state.foreground) {
       failures = 0;
       if (!state.ready || state.cached) start();
-      else if (!stream) connect();
+      else {
+        if (!stream) connect();
+        if (!state.agent) loadAgent();
+      }
       kick(true);
     }
   });
