@@ -17,6 +17,7 @@ export type TravelApproval = {
   itinerary: {from?: string | null; to?: string | null; departure?: string | null}[];
   offer?: {
     airline?: {name?: string};
+    baggage?: string | null;
     slices?: {stops?: number; segments?: {flight?: string; departAt?: string; arriveAt?: string}[]}[];
   } | null;
   summary?: string | null;
@@ -41,6 +42,8 @@ export type TravelOption = {
   priceVerified?: boolean;
   offer?: {
     airline?: {name?: string};
+    // What Google Flights lists for the fare, e.g. "1 free carry-on · checked bags not listed".
+    baggage?: string | null;
     slices?: {
       origin?: string;
       destination?: string;
@@ -65,6 +68,7 @@ const T = {
     route: 'Route',
     flight: 'Flight',
     price: 'Price',
+    baggage: 'Baggage',
     allowance: 'Allowance',
     reason: 'Reason',
     approvedBy: 'Approved by',
@@ -103,6 +107,7 @@ const T = {
     route: 'المسار',
     flight: 'الرحلة',
     price: 'السعر',
+    baggage: 'الأمتعة',
     allowance: 'البدل',
     reason: 'السبب',
     approvedBy: 'وافق عليها',
@@ -172,6 +177,8 @@ export const canChooseOption = (a: TravelApproval, isApprover: boolean) =>
 
 const clock = (iso?: string) => (iso ? iso.slice(11, 16) : '');
 const day = (iso?: string) => (iso ? iso.slice(0, 10) : '');
+const bagsOf = (offer?: {baggage?: string | null} | null) =>
+  typeof offer?.baggage === 'string' ? offer.baggage.trim().slice(0, 200) : '';
 const money = (total?: number | null, currency?: string | null) =>
   total == null ? '' : `${total} ${currency || ''}`.trim();
 
@@ -197,6 +204,7 @@ export function optionView(o: TravelOption, lang: Lang = 'en') {
     legs: legs.length ? legs : o.summary ? [o.summary] : [],
     amount,
     price: amount ? `${amount} · ${how}` : '',
+    baggage: bagsOf(o.offer) ? `${t.baggage}: ${bagsOf(o.offer)}` : '',
   };
 }
 
@@ -223,6 +231,7 @@ export function travelLines(a: TravelApproval, lang: Lang = 'en'): [string, stri
       .join('\n');
     lines.push([t.flight, text]);
   } else if (a.summary) lines.push([t.flight, a.summary]);
+  if (!shortlist && bagsOf(a.offer)) lines.push([t.baggage, bagsOf(a.offer)]);
   if (a.total != null && !shortlist) {
     const how = a.priceVerified && a.priceCheckedAt
       ? t.checkedAt(a.priceCheckedAt.slice(0, 16))

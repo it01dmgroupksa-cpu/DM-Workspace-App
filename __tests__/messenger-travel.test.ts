@@ -102,10 +102,21 @@ describe('air ticket shortlist', () => {
       legs: ['RUH → COK · 2026-12-20 01:10 → 09:20 · direct · SV 780', 'COK → RUH · 2027-01-10 11:00 → 19:45 · 1 stop · AI 933, AI 921'],
       amount: '1840 SAR',
       price: '1840 SAR · price checked',
+      baggage: '',
     });
     expect(optionView(manual).legs).toEqual(['Flynas via JED']);
     expect(optionView(manual).price).toBe('1500 SAR · entered by the coordinator');
     expect(optionView(saudia, 'ar').legs[0]).toContain('مباشرة');
+  });
+
+  it('shows the baggage Google Flights lists, under each option and on a single flight', () => {
+    const bags = {...saudia, offer: {...saudia.offer, baggage: ' 1 free carry-on · checked bags not listed '}};
+    expect(optionView(bags).baggage).toBe('Baggage: 1 free carry-on · checked bags not listed');
+    expect(optionView(bags, 'ar').baggage).toBe('الأمتعة: 1 free carry-on · checked bags not listed');
+    expect(optionView(manual).baggage).toBe('');
+    const single = travelLines({...base, offer: bags.offer});
+    expect(single.find(l => l[0] === 'Baggage')![1]).toBe('1 free carry-on · checked bags not listed');
+    expect(travelLines({...base, offer: bags.offer, options: [bags]}).map(l => l[0])).not.toContain('Baggage');
   });
 
   it('with a shortlist the flight and price move into the options', () => {
