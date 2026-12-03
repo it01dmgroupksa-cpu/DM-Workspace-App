@@ -57,4 +57,16 @@ describe('chat list screen', () => {
     expect(r.root.findAll(n => n.props.accessibilityLabel === 'Sign out of Messenger')).toHaveLength(0);
     expect(r.root.findAll(n => n.props.accessibilityLabel === 'More options').length).toBeGreaterThan(0);
   });
+
+  it('draws each row on a solid background, so a swipe action never shows through the names', async () => {
+    let r!: ReactTestRenderer;
+    const navigation: any = {navigate: jest.fn(), canGoBack: () => false, goBack: jest.fn()};
+    await act(async () => {
+      r = create(<ChatsScreen navigation={navigation} route={{} as any} />);
+    });
+    const rows = r.root.findAll(n => typeof n.type === 'string' && n.props.accessibilityLabel === 'Chat: Sara Ali');
+    expect(rows.length).toBeGreaterThan(0);
+    const style = Object.assign({}, ...[rows[0].props.style].flat(5).filter(Boolean));
+    expect(style.backgroundColor).toBe('#fff');
+  });
 });
