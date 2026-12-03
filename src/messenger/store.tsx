@@ -334,17 +334,39 @@ export function createMessenger(me: string, render: () => void) {
   }
 
   // ---------- live stream ----------
+  // Ends the current stream on purpose. Its listeners go first: react-native-sse's close()
+  // fires 'close' synchronously, and the stream's own drop handler would take that for a
+  // lost connection and queue a reconnect, which replaced the next, healthy stream the
+  // same way: a new stream every 1-2 s, forever.
+  function endStream(why = 'replaced') {
+    const s = stream;
+    if (s) lastEnd = why;
+    stream = null;
+    if (healthy) clearTimeout(healthy);
+    healthy = null;
+    if (!s) return;
+    s.removeAllEventListeners();
+    s.close();
+  }
+  let attempt = 0;
+  let lastEnd = 'start';
   async function connect() {
     if (closed || !state.foreground) return;
-    stream?.close();
-    stream = null;
+    // Only the latest connect opens a stream; a reconnect still waiting is not needed.
+    const mine = ++attempt;
+    if (retry) clearTimeout(retry);
+    retry = null;
+    endStream();
     let url: string;
     try {
       url = (await relay<{url: string}>('stream.ticket')).url;
+      // Why the last stream ended, for the proxy log (the panel ignores it).
+      url += `${url.includes('?') ? '&' : '?'}why=${encodeURIComponent(lastEnd)}`;
     } catch {
-      return reconnectLater();
+      if (mine === attempt) reconnectLater();
+      return;
     }
-    if (closed || !state.foreground) return;
+    if (closed || !state.foreground || mine !== attempt) return;
     const source = new EventSource<
       | 'ready'
       | 'message'
@@ -396,8 +418,9 @@ export function createMessenger(me: string, render: () => void) {
       callEvents.set(call.id, Date.now());
       onCall(call);
     });
-    const drop = () => {
+    const drop = (e?: {type?: string; xhrStatus?: number}) => {
       if (stream !== source) return;
+      lastEnd = `${e?.type || 'drop'}${e?.xhrStatus != null ? `-${e.xhrStatus}` : ''}`;
       source.removeAllEventListeners();
       source.close();
       stream = null;
@@ -493,8 +516,9 @@ export function createMessenger(me: string, render: () => void) {
       delivered();
       if (state.active) markRead(state.active);
     } else {
-      stream?.close();
-      stream = null;
+      endStream('background');
+      if (grace) clearTimeout(grace);
+      grace = null;
       streamUp = false;
       setConnection();
       stopPolling();
@@ -1196,7 +1220,8 @@ export function createMessenger(me: string, render: () => void) {
       clearTimeout(draftTimer);
       saveDrafts(me, drafts);
     }
-    stream?.close();
+    endStream('stop');
+    if (grace) clearTimeout(grace);
     stopPolling();
     if (retry) clearTimeout(retry);
     appState.remove();
