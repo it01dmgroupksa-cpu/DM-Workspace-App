@@ -966,7 +966,7 @@ export function createMessenger(me: string, render: () => void) {
   // The chat is fixed when the file is chosen.
   async function sendFile(
     conversationId: string,
-    file: {uri: string; name: string; mime: string; size: number},
+    file: {uri: string; name: string; mime: string; size: number; original?: boolean},
     voice = false,
     replyTo?: Message | null,
   ) {
