@@ -1,5 +1,4 @@
-import React, { useContext, useState, useEffect, useMemo } from 'react';
-import { Linking } from 'react-native';
+import React, { useContext, useState, useMemo } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
@@ -34,7 +33,6 @@ import MaterialsServiceRequestForm from './src/components/MaterialsServiceReques
 import DeliveryTrip from './src/components/DeliveryTrip';
 import DMWebView from './src/components/DMWebViewScreen';
 import { EmployeeProvider, EmployeeContext } from './src/context/EmployeeContext';
-import SplashScreen from './src/components/SplashScreen'; // Import SplashScreen
 import { MessengerRoot, MessengerScreen, navigationRef, useUnread } from './src/messenger';
 import { AppShell, BRAND_BLUE, MenuButton, type MenuItem } from './src/components/AppShell';
 
@@ -123,28 +121,12 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
 
 const AppContent: React.FC = () => {
   const { employeeDetails } = useContext(EmployeeContext);
-  const [isSplashLoading, setIsSplashLoading] = useState(true);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsSplashLoading(false);
-    }, 3000); // Splash screen delay of 3 seconds
-    // Opened from a call (Answer, Decline or the call alert): skip the splash, every
-    // second counts while the caller waits.
-    Linking.getInitialURL()
-      .then(url => {
-        if (url?.startsWith('dmworkspace://call')) setIsSplashLoading(false);
-      })
-      .catch(() => {});
-    return () => clearTimeout(timer);
-  }, []);
-
+  // No opening animation: the app goes straight in (the phone's own launch screen covers
+  // the start). It used to hold every start for 3 seconds, calls included.
   return (
     <NavigationContainer ref={navigationRef}>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
-        {isSplashLoading ? (
-          <Stack.Screen name="Splash" component={SplashScreen} />
-        ) : !employeeDetails ? (
+        {!employeeDetails ? (
           <>
             <Stack.Screen name="Login" component={LoginScreen} />
             {/* Messenger keeps its own 30-day sign-in, so it opens from here too. */}
