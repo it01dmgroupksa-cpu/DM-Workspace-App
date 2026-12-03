@@ -17,6 +17,8 @@ import {pieces} from '../mentions';
 import {VoicePlayer} from './VoicePlayer';
 import {AgentCard} from './AgentCard';
 import {TravelCard} from './TravelCard';
+import {DocumentCard} from './DocumentCard';
+import {isDocumentApproval} from '../documents';
 import {PollCard} from './Poll';
 import {saveFile} from '../downloads';
 
@@ -129,6 +131,8 @@ export const Bubble = memo(function Bubble({
   if (m.sender === ASSISTANT && m.agent?.requestId && !m.deleted) return <AgentCard m={m} />;
   // An air ticket sent for the CEO's approval.
   if (m.approval?.doctype === 'Travel Request' && !m.deleted) return <TravelCard m={m} isApprover={!!travelApprover} />;
+  // A Sales Order, Quotation, Purchase Order or vehicle expense in its approvals group.
+  if (isDocumentApproval(m.approval) && !m.deleted) return <DocumentCard m={m} />;
   if (m.kind === 'system') {
     const call = callEntry(m);
     const pinned = pinEntry(m);
