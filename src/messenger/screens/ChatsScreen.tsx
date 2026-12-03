@@ -128,7 +128,16 @@ export function ChatsScreen({
         : new Date(
             Date.now() + (hours < 0 ? 100 * 365 * 24 : hours) * 3_600_000,
           ).toISOString();
+    const unreadNow = !!c.unread || !!c.markedUnread;
     return [
+      {
+        // As in WhatsApp: a reminder to come back to the chat. It changes nothing for
+        // the others (their ticks stay blue); opening the chat clears it.
+        label: unreadNow ? 'Mark as read' : 'Mark as unread',
+        icon: unreadNow ? 'checkmark-done-outline' : 'mail-unread-outline',
+        onPress: () =>
+          unreadNow ? messenger.markChatRead(c.id) : change({unread: true}),
+      },
       {
         label: c.pinned ? 'Unpin chat' : 'Pin chat',
         icon: 'pin-outline',
@@ -192,6 +201,8 @@ export function ChatsScreen({
     const hiddenLast =
       !!c.last && c.last.sender !== me && messenger.isBlocked(c.last.sender);
     const unread = blockedChat ? 0 : c.unread;
+    // Marked unread by hand: a dot without a number.
+    const marked = !blockedChat && !unread && !!c.markedUnread;
     return (
       <Pressable
         style={({pressed}) => [
@@ -219,7 +230,7 @@ export function ChatsScreen({
             <Text
               style={[
                 styles.when,
-                unread && !quiet ? {color: BRAND.accent} : null,
+                (unread || marked) && !quiet ? {color: BRAND.accent} : null,
               ]}>
               {c.last ? listTime(c.last.at) : ''}
             </Text>
@@ -268,6 +279,11 @@ export function ChatsScreen({
                 style={[styles.badge, quiet && {backgroundColor: BRAND.muted}]}>
                 {unread > 99 ? '99+' : unread}
               </Text>
+            ) : marked ? (
+              <View
+                style={[styles.markedDot, quiet && {backgroundColor: BRAND.muted}]}
+                accessibilityLabel="Marked as unread"
+              />
             ) : null}
           </View>
         </View>
@@ -547,6 +563,12 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
     borderRadius: 10,
     overflow: 'hidden',
+  },
+  markedDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: BRAND.accent,
   },
   archivedRow: {
     flexDirection: 'row',

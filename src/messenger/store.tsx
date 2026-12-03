@@ -47,6 +47,10 @@ type Thread = {
 };
 type Mode = 'latest' | 'older' | 'newer' | {around: string};
 type CallListener = (call: Call) => void;
+// The live stream counts as healthy after staying up this long (then a drop retries fast again).
+const HEALTHY_AFTER = 30_000;
+// How long a dropped stream may take to come back before "Connecting…" shows.
+const QUIET_RECONNECT = 4_000;
 
 const DEFAULT_LIMITS: Limits = {
   body: 4000,
@@ -138,6 +142,8 @@ export function createMessenger(me: string, render: () => void) {
   }
   let stream: EventSource<any> | null = null;
   let failures = 0;
+  let healthy: ReturnType<typeof setTimeout> | null = null;
+  let grace: ReturnType<typeof setTimeout> | null = null;
   let poll: ReturnType<typeof setInterval> | null = null;
   let retry: ReturnType<typeof setTimeout> | null = null;
   let closed = false;
@@ -307,12 +313,24 @@ export function createMessenger(me: string, render: () => void) {
     if (!c || !state.foreground || thread(id).newer) return;
     c.unread = 0;
     c.mentioned = false;
+    c.markedUnread = false;
     if (readTimer) clearTimeout(readTimer);
     readTimer = setTimeout(
       () => relay('messages.read', {conversationId: id}).catch(() => {}),
       400,
     );
     bump();
+  }
+
+  // "Mark as read" from the chat list: everything in it is read now (the chat isn't open).
+  function markChatRead(id: string) {
+    const c = convs.get(id);
+    if (!c) return;
+    c.unread = 0;
+    c.mentioned = false;
+    c.markedUnread = false;
+    bump();
+    relay('messages.read', {conversationId: id}).catch(() => refreshConv(id));
   }
 
   // ---------- live stream ----------
@@ -348,7 +366,15 @@ export function createMessenger(me: string, render: () => void) {
       }
     };
     source.addEventListener('ready', () => {
-      failures = 0;
+      // Healthy only once it has stayed up a while: a stream that drops right after
+      // "ready" must back off (up to 30 s), not retry every second or two forever.
+      if (healthy) clearTimeout(healthy);
+      healthy = setTimeout(() => {
+        healthy = null;
+        if (stream === source) failures = 0;
+      }, HEALTHY_AFTER);
+      if (grace) clearTimeout(grace);
+      grace = null;
       streamUp = true;
       setConnection();
       stopPolling();
@@ -377,7 +403,14 @@ export function createMessenger(me: string, render: () => void) {
       stream = null;
       streamUp = false;
       state.recovering = true;
-      setConnection();
+      if (healthy) clearTimeout(healthy);
+      healthy = null;
+      // A short blip reconnects quietly; "Connecting…" shows only if it lasts.
+      if (!grace)
+        grace = setTimeout(() => {
+          grace = null;
+          setConnection();
+        }, QUIET_RECONNECT);
       reconnectLater();
     };
     source.addEventListener('reconnect', drop);
@@ -1208,6 +1241,7 @@ export function createMessenger(me: string, render: () => void) {
     groupAction,
     settings,
     markRead,
+    markChatRead,
     sendTyping,
     refreshPresence,
     isBlocked,
@@ -1291,7 +1325,7 @@ export function totalUnread(m: Messenger) {
       !c.archived &&
       !(c.kind === 'direct' && m.isBlocked(c.peer))
     )
-      n += c.unread || 0;
+      n += c.unread || (c.markedUnread ? 1 : 0);
   return n;
 }
 // The Chat tab's badge; 0 while Messenger is signed out.

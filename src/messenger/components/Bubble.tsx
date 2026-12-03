@@ -42,14 +42,19 @@ type Props = {
 };
 
 // Web addresses in a message open in the browser; everything else stays plain text.
+// How long a hold takes to open a message's menu.
+const HOLD = 300;
+
 function Linked({
   text,
   names,
   meNames,
+  onHold,
 }: {
   text: string;
   names: string[];
   meNames: string[];
+  onHold?: () => void;
 }) {
   const parts = pieces(text, names);
   if (parts.length === 1 && parts[0].kind === 'text')
@@ -62,6 +67,7 @@ function Linked({
             key={i}
             style={styles.link}
             accessibilityRole="link"
+            onLongPress={onHold}
             onPress={() => Linking.openURL(part.text).catch(() => {})}>
             {part.text}
           </Text>
@@ -184,17 +190,22 @@ export const Bubble = memo(function Bubble({
     ...(m.mentionAll ? ['@all'] : []),
   ];
   const mentionsMe = !mine && (m.mentionAll || !!m.mentions?.includes(me));
+  // Holding anywhere on the message opens its menu: the bubble, its picture, file, quote
+  // or link, and the empty space beside it, as in WhatsApp.
+  const hold = () => !m.deleted && onMenu(m);
   return (
-    <View
+    <Pressable
+      onLongPress={hold}
+      delayLongPress={HOLD}
       style={[
         styles.row,
         mine ? styles.right : styles.left,
         first && {marginTop: 8},
       ]}>
       <Pressable
-        onLongPress={() => !m.deleted && onMenu(m)}
+        onLongPress={hold}
         onPress={() => m.failed && onRetry(m)}
-        delayLongPress={300}
+        delayLongPress={HOLD}
         style={[
           styles.bubble,
           mine ? styles.mine : styles.theirs,
@@ -238,6 +249,8 @@ export const Bubble = memo(function Bubble({
             {m.reply ? (
               <Pressable
                 style={styles.quote}
+                onLongPress={hold}
+                delayLongPress={HOLD}
                 onPress={() => onQuote(m.reply!.id)}>
                 <Text style={styles.quoteWho}>
                   {m.reply.sender === me
@@ -284,7 +297,7 @@ export const Bubble = memo(function Bubble({
                 </View>
               </View>
             ) : f && m.kind === 'image' ? (
-              <Pressable onPress={() => onView(m)}>
+              <Pressable onPress={() => onView(m)} onLongPress={hold} delayLongPress={HOLD}>
                 <Image
                   source={{uri: f.url}}
                   style={[
@@ -301,7 +314,7 @@ export const Bubble = memo(function Bubble({
             ) : f && m.kind === 'voice' ? (
               <VoicePlayer id={m.id} url={f.url!} />
             ) : f && /^video\//.test(f.mime || '') ? (
-              <Pressable onPress={() => onView(m)} style={styles.video}>
+              <Pressable onPress={() => onView(m)} onLongPress={hold} delayLongPress={HOLD} style={styles.video}>
                 <Ionicons name="play-circle" size={54} color="#fff" />
                 <Text style={styles.videoName} numberOfLines={1}>
                   {f.name} · {fileSize(f.size)}
@@ -311,6 +324,8 @@ export const Bubble = memo(function Bubble({
               // A PDF opens in Messenger's viewer; another file is saved only when the panel allows it.
               <Pressable
                 style={styles.file}
+                onLongPress={hold}
+                delayLongPress={HOLD}
                 onPress={() =>
                   f.mime === 'application/pdf'
                     ? onView(m)
@@ -344,10 +359,10 @@ export const Bubble = memo(function Bubble({
                 onVote={(msg, options) => onVote?.(msg, options)}
               />
             ) : shown ? (
-              <Linked text={shown} names={mentionNames} meNames={meNames} />
+              <Linked text={shown} names={mentionNames} meNames={meNames} onHold={hold} />
             ) : null}
             {m.translation ? (
-              <Pressable style={styles.tag} onPress={() => onOriginal(m)}>
+              <Pressable style={styles.tag} onPress={() => onOriginal(m)} onLongPress={hold} delayLongPress={HOLD}>
                 <Ionicons name="language" size={12} color={BRAND.muted} />
                 <Text style={[styles.tagText, {color: BRAND.muted}]}>
                   Translated to{' '}
@@ -383,7 +398,7 @@ export const Bubble = memo(function Bubble({
           </Text>
         </View>
       ) : null}
-    </View>
+    </Pressable>
   );
 });
 
