@@ -12,6 +12,7 @@ import {nativeCalls} from './nativeCalls';
 import {callKit, type CallKitAction} from './callKit';
 import {thisDevice} from './device';
 import {updateInfo} from './appUpdate';
+import {installedApp, versionLabel} from './appInstaller';
 import {onNativeHangUp} from './nativeCalls';
 import {DeviceEventEmitter} from 'react-native';
 import {onBeforeSignOut} from './session';
@@ -156,8 +157,11 @@ async function registerFcm(given?: string) {
 // panel rings each phone once and its call trail names the phone. Also the app update it runs.
 async function deviceInfo() {
   const deviceId = await nativeCalls.deviceId();
+  // The installed APK's version, from builds with the in-app updater (the App updates page).
+  const app = await installedApp();
   return {
     ...(deviceId ? {deviceId} : {}),
+    ...(app?.updater ? {appVersion: versionLabel(app)} : {}),
     ...(Device.modelName ? {model: Device.modelName.slice(0, 80)} : {}),
     // Which app update this phone runs (the panel's App updates page).
     ...updateInfo(),

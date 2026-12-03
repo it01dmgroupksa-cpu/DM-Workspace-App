@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import type {AppOffer} from './appInstaller';
 import {AppState} from 'react-native';
 import EventSource from 'react-native-sse';
 import NetInfo from '@react-native-community/netinfo';
@@ -93,6 +94,8 @@ export function createMessenger(me: string, render: () => void) {
     syncing: false,
     // Showing the phone's saved copy; the server hasn't answered yet.
     cached: false,
+    // The newest Android app (APK) the panel offers (AppUpdatePrompt, appInstaller.ts).
+    androidApp: null as AppOffer | null,
     // The live connection dropped; the next catch-up shows "Syncing messages".
     recovering: false,
   };
@@ -612,6 +615,7 @@ export function createMessenger(me: string, render: () => void) {
         travelApprover: !!boot.travelApprover,
         canCreateGroups: !!boot.canCreateGroups,
       };
+      state.androidApp = boot.androidApp ?? null;
       people.set(me, {...boot.me});
       const seen = new Set<string>();
       for (const c of boot.conversations) {

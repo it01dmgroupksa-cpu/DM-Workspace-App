@@ -36,6 +36,24 @@
 
 Always install the **release** build to test; debug builds are large and load JS from a dev server.
 
+## Sending a new build to every Android phone (in-app updater)
+From version 2 (`versionCode 2`, "1.1") the app updates itself:
+1. Raise `versionCode` (and `versionName`) in `android/app/build.gradle` and build the signed
+   **release** APK with the same keystore as always (a different key: Android refuses the update).
+2. Send the APK in any Durar Messenger chat (for example to yourself or the IT group).
+3. On the panel: **Messenger > App updates > Android app (APK)**, your APK is listed with the version
+   read from it. Add a short "What's new" if you like and press **Publish to Android phones**.
+4. Each Android phone sees it the next time Durar opens: on Wi-Fi it downloads in the background,
+   then asks **Update application**; on mobile data it asks first and shows the size. Update opens
+   Android's installer; one more tap on **Update** replaces the app. Chats and sign-in stay.
+   The first time, Android asks to allow "Install unknown apps" for DM Workspace.
+5. Phones still on version 1 (no updater) get the same message; Update downloads the APK in the
+   browser and they open it to install. After that they have the updater.
+
+A bad build can be **Withdrawn** on the same page; phones are then offered the newest one left.
+Silent JavaScript updates (EAS) still work as before and need none of this; an APK is only needed
+when native code changes.
+
 ## Why an installer may block an APK
 - Not signed with your release key (debug-signed or unsigned): use the signed release build.
 - `versionCode` not higher than the installed version: update refused.
