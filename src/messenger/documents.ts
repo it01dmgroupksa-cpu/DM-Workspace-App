@@ -39,7 +39,11 @@ export type DocumentApproval = {
     division?: Person; divisionOn?: string | null;
     ceo?: Person; ceoOn?: string | null;
     rejected?: Person; rejectedOn?: string | null;
+    sentBack?: Person; sentBackOn?: string | null;
   };
+  // The CEO sent it back: on the cancelled document its amended copy, on the copy the old one.
+  sentBackAs?: string | null;
+  amendedFrom?: string | null;
   owner?: Person;
   history?: {state: string; by?: Person; at?: string | null}[];
   lines?: DocLine[];
@@ -71,13 +75,14 @@ const T = {
       Approved: 'Approved',
       ApprovedCeo: 'Approved by the CEO',
       Rejected: 'Rejected',
-      'Rejected by CEO': 'Rejected by the CEO',
+      'Sent Back by CEO': 'Sent back by the CEO',
     } as Record<string, string>,
     customer: 'Customer', supplier: 'Supplier', vehicle: 'Vehicle', amount: 'Amount', date: 'Date',
     total: 'Total', withVat: 'with VAT', weight: 'Weight', noWeights: 'No weights in ERP',
     weighed: (n: number, of: number) => `${n} of ${of} lines weighed`,
     terms: 'Terms', due: 'due', overdue: 'Overdue', checkedBy: 'Checked by', approvedBy: 'Approved by',
     ceo: 'CEO', rejectedBy: 'Rejected by', reason: 'Reason', reject: 'Reject',
+    sentBackBy: 'Sent back by', now: 'Now', waitingAgain: (name: string) => `${name}, waiting for approval again`, replaces: 'Replaces',
     blocked: (why: string) => `Not possible any more: already ${why}`,
     popups: {items: 'Items', account: 'Account', pdf: 'PDF', history: 'History', details: 'Details', receipt: 'Receipt'} as Record<DocPopup, string>,
     item: 'Item', qty: 'Qty', rate: 'Rate', net: 'Net', perKg: 'Per kg', noWeight: 'no weight',
@@ -85,7 +90,7 @@ const T = {
     moreLines: (shown: number, all: number) => `Showing ${shown} of ${all} lines; the rest are in ERP.`,
     outstanding: 'Outstanding', lastPayment: 'Last payment', none: 'None', paymentHistory: 'Payment history in ERP',
     invoice: 'Invoice', requestedBy: 'Requested by', noAccount: 'No account to show.',
-    approve: 'Approve', rejectApproval: 'Reject approval', cancel: 'Cancel', close: 'Close',
+    approve: 'Approve', sendBack: 'Send back', cancel: 'Cancel', close: 'Close',
     reasonPlaceholder: 'Reason (required)', needReason: 'Write the reason first.',
     confirm: (name: string) => `Approve ${name}?`, confirmBody: 'ERP records the approval under your name.',
     notDone: 'Not done', tryAgain: 'Try again.',
@@ -99,13 +104,14 @@ const T = {
       Approved: 'تمت الموافقة',
       ApprovedCeo: 'وافق الرئيس التنفيذي',
       Rejected: 'مرفوض',
-      'Rejected by CEO': 'رفضه الرئيس التنفيذي',
+      'Sent Back by CEO': 'أعاده الرئيس التنفيذي للموافقة',
     } as Record<string, string>,
     customer: 'العميل', supplier: 'المورد', vehicle: 'المركبة', amount: 'المبلغ', date: 'التاريخ',
     total: 'الإجمالي', withVat: 'شامل الضريبة', weight: 'الوزن', noWeights: 'لا أوزان في ERP',
     weighed: (n: number, of: number) => `${n} من ${of} بنود موزونة`,
     terms: 'الشروط', due: 'الاستحقاق', overdue: 'متأخر', checkedBy: 'دققه', approvedBy: 'وافق',
     ceo: 'الرئيس التنفيذي', rejectedBy: 'رفضه', reason: 'السبب', reject: 'الرفض',
+    sentBackBy: 'أعاده', now: 'الآن', waitingAgain: (name: string) => `${name} بانتظار الموافقة مجدداً`, replaces: 'بدلاً من',
     blocked: (why: string) => `لم يعد ممكناً: تم ${why}`,
     popups: {items: 'البنود', account: 'الحساب', pdf: 'PDF', history: 'السجل', details: 'التفاصيل', receipt: 'الإيصال'} as Record<DocPopup, string>,
     item: 'الصنف', qty: 'الكمية', rate: 'السعر', net: 'الصافي', perKg: 'للكيلو', noWeight: 'بلا وزن',
@@ -113,7 +119,7 @@ const T = {
     moreLines: (shown: number, all: number) => `عرض ${shown} من ${all} بنود؛ البقية في ERP.`,
     outstanding: 'المستحق', lastPayment: 'آخر دفعة', none: 'لا يوجد', paymentHistory: 'سجل الدفعات في ERP',
     invoice: 'الفاتورة', requestedBy: 'الطالب', noAccount: 'لا يوجد حساب لعرضه.',
-    approve: 'موافقة', rejectApproval: 'رفض بعد الموافقة', cancel: 'إلغاء', close: 'إغلاق',
+    approve: 'موافقة', sendBack: 'إعادة للموافقة', cancel: 'إلغاء', close: 'إغلاق',
     reasonPlaceholder: 'السبب (مطلوب)', needReason: 'اكتب السبب أولاً.',
     confirm: (name: string) => `الموافقة على ${name}؟`, confirmBody: 'يسجّل ERP الموافقة باسمك.',
     notDone: 'لم يتم', tryAgain: 'حاول مرة أخرى.',
@@ -135,7 +141,7 @@ export const when = (iso?: string | null) => (iso ? `${day(iso)} ${iso.slice(11,
 export function docState(a: DocumentApproval, lang: Lang = 'en') {
   const t = T[lang];
   const key = a.state === 'Approved' && a.approvals?.ceo ? 'ApprovedCeo' : a.state;
-  const tone: 'ok' | 'no' | null = a.state === 'Approved' ? 'ok' : a.state.startsWith('Rejected') ? 'no' : null;
+  const tone: 'ok' | 'no' | null = a.state === 'Approved' ? 'ok' : a.state === 'Rejected' || a.state === 'Sent Back by CEO' ? 'no' : null;
   return {label: t.states[key] || a.state, tone};
 }
 
@@ -174,8 +180,11 @@ export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string
   if (ap.division) rows.push([t.approvedBy, `${ap.division.name} · ${when(ap.divisionOn)}`]);
   if (ap.ceo) rows.push([t.ceo, `${ap.ceo.name} · ${when(ap.ceoOn)}`]);
   if (ap.rejected) rows.push([t.rejectedBy, `${ap.rejected.name} · ${when(ap.rejectedOn)}`]);
-  if (a.note && a.state.startsWith('Rejected')) rows.push([t.reason, a.note]);
-  if (a.state === 'Approved' && a.rejectBlocked) rows.push([t.reject, t.blocked(a.rejectBlocked)]);
+  if (ap.sentBack) rows.push([t.sentBackBy, `${ap.sentBack.name} · ${when(ap.sentBackOn)}`]);
+  if (a.note && (a.state === 'Rejected' || ap.sentBack)) rows.push([t.reason, a.note]);
+  if (a.sentBackAs) rows.push([t.now, t.waitingAgain(a.sentBackAs)]);
+  if (a.amendedFrom) rows.push([t.replaces, a.amendedFrom]);
+  if (a.state === 'Approved' && a.rejectBlocked) rows.push([t.sendBack, t.blocked(a.rejectBlocked)]);
   return rows;
 }
 

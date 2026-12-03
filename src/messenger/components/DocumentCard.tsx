@@ -115,7 +115,7 @@ export function DocumentCard({m}: {m: Message}) {
           />
           <View style={styles.actions}>
             <Pressable style={[styles.button, styles.reject]} onPress={() => decide(rejecting)}>
-              <Text style={[styles.buttonText, styles.rejectText]}>{rejecting === 'CEO Reject' ? t.rejectApproval : t.reject}</Text>
+              <Text style={[styles.buttonText, styles.rejectText]}>{rejecting === 'CEO Reject' ? t.sendBack : t.reject}</Text>
             </Pressable>
             <Pressable style={styles.plain} onPress={() => setRejecting(null)}>
               <Text style={styles.plainText}>{t.cancel}</Text>
@@ -132,7 +132,7 @@ export function DocumentCard({m}: {m: Message}) {
                 </Pressable>
               ) : (
                 <Pressable key={action} style={[styles.button, styles.reject]} onPress={() => setRejecting(action)}>
-                  <Text style={[styles.buttonText, styles.rejectText]}>{action === 'CEO Reject' ? t.rejectApproval : t.reject}</Text>
+                  <Text style={[styles.buttonText, styles.rejectText]}>{action === 'CEO Reject' ? t.sendBack : t.reject}</Text>
                 </Pressable>
               ),
             )}

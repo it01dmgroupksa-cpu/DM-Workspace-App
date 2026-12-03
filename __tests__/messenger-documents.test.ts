@@ -67,11 +67,23 @@ describe('document approval cards', () => {
     expect(face[5][1]).toBe('Safa Nakwa · 1 Dec 09:12');
   });
 
-  it('says why an approved card can no longer be rejected', () => {
+  it('says why an approved card can no longer be sent back', () => {
     const face = docFace(order({state: 'Approved', rejectBlocked: 'delivered', actors: {}}));
-    expect(face[face.length - 1]).toEqual(['Reject', 'Not possible any more: already delivered']);
+    expect(face[face.length - 1]).toEqual(['Send back', 'Not possible any more: already delivered']);
     expect(docState(order({state: 'Approved', approvals: {ceo: {user: 'info@dm.sa', name: 'Samiulla'}}})).label).toBe('Approved by the CEO');
-    expect(docState(order({state: 'Rejected by CEO'})).tone).toBe('no');
+    expect(docState(order({state: 'Sent Back by CEO'}))).toEqual({label: 'Sent back by the CEO', tone: 'no'});
+  });
+
+  it('a sent-back order names its copy, and the copy says what it replaces', () => {
+    const approvals = {sentBack: {user: 'info@dm.sa', name: 'Samiulla'}, sentBackOn: '2026-12-03 10:00:00'};
+    const old = docFace(order({state: 'Sent Back by CEO', note: 'Wrong rate', sentBackAs: 'SO-DM-2026-19483-1', approvals}));
+    expect(old.slice(-3)).toEqual([
+      ['Sent back by', 'Samiulla · 3 Dec 10:00'],
+      ['Reason', 'Wrong rate'],
+      ['Now', 'SO-DM-2026-19483-1, waiting for approval again'],
+    ]);
+    const copy = docFace(order({name: 'SO-DM-2026-19483-1', state: 'Pending Division Approval', amendedFrom: 'SO-DM-2026-19483', approvals}));
+    expect(copy[copy.length - 1]).toEqual(['Replaces', 'SO-DM-2026-19483']);
   });
 
   it('shows vehicle popups and Arabic wording', () => {
@@ -88,7 +100,7 @@ describe('document approval cards', () => {
   });
 
   it('decides through durar_doc_approval_decide, and a reject needs a reason', async () => {
-    mockErpCall.mockResolvedValue({message: {state: 'Rejected by CEO'}});
+    mockErpCall.mockResolvedValue({message: {state: 'Sent Back by CEO'}});
     await decideDocument(order(), 'CEO Reject', '  Wrong customer ');
     expect(mockErpCall.mock.calls[0]).toEqual([
       'durar_doc_approval_decide',
