@@ -148,8 +148,6 @@ export function preview(
       ? '🖼️ Sticker'
       : l.kind === 'image'
       ? '📷 Photo'
-      : l.kind === 'sticker'
-      ? 'Sticker'
       : l.kind === 'voice'
       ? '🎤 Voice message'
       : l.kind === 'file' && VIDEO.test(l.file || '')

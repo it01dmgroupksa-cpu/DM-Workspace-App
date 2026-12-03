@@ -112,7 +112,7 @@ describe('chat list', () => {
   it('labels videos, stickers and air ticket cards in the preview', () => {
     expect(preview(conv({last: last({kind: 'file', file: 'site visit.MP4'})}), me, people)).toBe('🎥 Video');
     expect(preview(conv({last: last({kind: 'file', file: 'quote.pdf'})}), me, people)).toBe('📄 quote.pdf');
-    expect(preview(conv({last: last({kind: 'sticker'})}), me, people)).toBe('Sticker');
+    expect(preview(conv({last: last({kind: 'image', sticker: true})}), me, people)).toBe('🖼️ Sticker');
     expect(
       preview(conv({last: last({body: '✈️ Air ticket for approval: Ali\nRUH → DXB\n1) Saudia 900 SAR'})}), me, people),
     ).toBe('✈️ Air ticket for approval: Ali');
