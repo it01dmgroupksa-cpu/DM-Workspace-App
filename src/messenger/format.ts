@@ -144,7 +144,9 @@ export function preview(
     return systemText({body: l.body || '', sender: l.sender}, me, people);
   if (l.deleted) return 'This message was deleted';
   const label =
-    l.kind === 'image'
+    l.kind === 'image' && l.sticker
+      ? '🖼️ Sticker'
+      : l.kind === 'image'
       ? '📷 Photo'
       : l.kind === 'sticker'
       ? 'Sticker'

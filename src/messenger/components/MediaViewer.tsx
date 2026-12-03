@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
 import {
   ActivityIndicator,
-  Linking,
+  Alert,
   Modal,
   Pressable,
   StyleSheet,
@@ -14,7 +14,52 @@ import {useVideoPlayer, VideoView} from 'expo-video';
 import {WebView} from 'react-native-webview';
 import {Gesture, GestureDetector, GestureHandlerRootView} from 'react-native-gesture-handler';
 import Animated, {useAnimatedStyle, useSharedValue, withTiming} from 'react-native-reanimated';
-import type {Message} from '../types';
+import type {FileInfo, Message} from '../types';
+import {printFile, saveFile} from '../downloads';
+
+// Saving or printing the open file, inside the app (downloads.ts), one at a time.
+function FileActions({file}: {file: FileInfo}) {
+  const [busy, setBusy] = useState<'save' | 'print' | null>(null);
+  const video = /^video\//.test(file.mime || '');
+  async function run(kind: 'save' | 'print') {
+    setBusy(kind);
+    try {
+      await (kind === 'save' ? saveFile(file) : printFile(file));
+    } catch (error: any) {
+      Alert.alert(kind === 'save' ? 'Download' : 'Print', error?.message || 'Try again.');
+    } finally {
+      setBusy(null);
+    }
+  }
+  return (
+    <>
+      {!video ? (
+        <Pressable
+          onPress={() => run('print')}
+          disabled={!!busy}
+          accessibilityLabel="Print"
+          style={{padding: 8}}>
+          {busy === 'print' ? (
+            <ActivityIndicator color="#fff" />
+          ) : (
+            <Ionicons name="print-outline" size={22} color="#fff" />
+          )}
+        </Pressable>
+      ) : null}
+      <Pressable
+        onPress={() => run('save')}
+        disabled={!!busy}
+        accessibilityLabel="Download"
+        style={{padding: 8}}>
+        {busy === 'save' ? (
+          <ActivityIndicator color="#fff" />
+        ) : (
+          <Ionicons name="download-outline" size={22} color="#fff" />
+        )}
+      </Pressable>
+    </>
+  );
+}
 
 function Video({url}: {url: string}) {
   const player = useVideoPlayer({uri: url}, p => p.play());
@@ -146,14 +191,7 @@ export function MediaViewer({
                 {f?.name}
               </Text>
             </View>
-            {f?.url && f.canDownload !== false ? (
-              <Pressable
-                onPress={() => Linking.openURL(f.url + '&download=1')}
-                accessibilityLabel="Download"
-                style={{padding: 8}}>
-                <Ionicons name="download-outline" size={22} color="#fff" />
-              </Pressable>
-            ) : null}
+            {f?.url && f.canDownload !== false ? <FileActions file={f} /> : null}
           </View>
           <View style={styles.stage}>
             {f?.url && pdf ? (

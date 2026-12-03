@@ -1,0 +1,190 @@
+import React, {useState} from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import {Ionicons} from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import {BRAND} from '../config';
+import type {Sticker, StickerLibrary, StickerTab} from '../stickers/library';
+import {PACK_NAME} from '../stickers/pack';
+
+// The sticker tray under the message box, as in WhatsApp: tabs along the top, a grid of
+// stickers, tap to send, hold to star or remove. "+" makes a sticker from a photo.
+
+const TABS: {tab: StickerTab; icon: React.ComponentProps<typeof Ionicons>['name']; label: string}[] = [
+  {tab: 'recent', icon: 'time-outline', label: 'Recent'},
+  {tab: 'favourites', icon: 'star-outline', label: 'Favourites'},
+  {tab: 'mine', icon: 'albums-outline', label: 'My stickers'},
+  {tab: 'pack', icon: 'happy-outline', label: PACK_NAME},
+];
+const EMPTY: Record<StickerTab, string> = {
+  recent: 'Stickers you send show here.',
+  favourites: 'Hold a sticker and tap Add to favourites. You can also star a sticker someone sent you.',
+  mine: 'Tap + to make a sticker from a photo.',
+  pack: '',
+};
+export const TRAY_HEIGHT = 300;
+const COLUMNS = 4;
+
+export function StickerTray({
+  library,
+  onSend,
+}: {
+  library: StickerLibrary;
+  onSend: (sticker: Sticker) => void;
+}) {
+  const [tab, setTab] = useState<StickerTab>(() =>
+    library.list('recent').length ? 'recent' : 'pack',
+  );
+  const [making, setMaking] = useState(false);
+  const {width} = useWindowDimensions();
+  const size = Math.floor(width / COLUMNS);
+  const items = library.list(tab);
+
+  function hold(s: Sticker) {
+    const starred = library.isFavourite(s.id);
+    Alert.alert('Sticker', undefined, [
+      {
+        text: starred ? 'Remove from favourites' : 'Add to favourites',
+        onPress: () => library.setFavourite(s.id, !starred),
+      },
+      ...(s.source !== 'pack'
+        ? [
+            {
+              text: 'Delete sticker',
+              style: 'destructive' as const,
+              onPress: () => library.remove(s.id),
+            },
+          ]
+        : []),
+      {text: 'Cancel', style: 'cancel' as const},
+    ]);
+  }
+  async function make() {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.9,
+      });
+      if (result.canceled) return;
+      setMaking(true);
+      const a = result.assets[0];
+      const sticker = await library.addFromFile(a.uri, a.mimeType || 'image/jpeg');
+      setTab('mine');
+      onSend(sticker);
+    } catch (error: any) {
+      Alert.alert('Sticker', error?.message || 'That photo could not be made into a sticker.');
+    } finally {
+      setMaking(false);
+    }
+  }
+
+  return (
+    <View style={styles.tray}>
+      <View style={styles.tabs}>
+        {TABS.map(t => (
+          <Pressable
+            key={t.tab}
+            onPress={() => setTab(t.tab)}
+            style={[styles.tab, tab === t.tab && styles.tabOn]}
+            accessibilityRole="tab"
+            accessibilityState={{selected: tab === t.tab}}
+            accessibilityLabel={t.label}>
+            <Ionicons
+              name={t.icon}
+              size={22}
+              color={tab === t.tab ? BRAND.accent : BRAND.sub}
+            />
+          </Pressable>
+        ))}
+        <View style={styles.grow} />
+        <Pressable
+          onPress={make}
+          disabled={making}
+          style={styles.tab}
+          accessibilityLabel="Make a sticker from a photo">
+          {making ? (
+            <ActivityIndicator color={BRAND.accent} />
+          ) : (
+            <Ionicons name="add-circle-outline" size={24} color={BRAND.accent} />
+          )}
+        </Pressable>
+      </View>
+      {items.length ? (
+        <FlatList
+          key={tab}
+          data={items}
+          numColumns={COLUMNS}
+          keyExtractor={s => s.id}
+          keyboardShouldPersistTaps="handled"
+          renderItem={({item}) => (
+            <Pressable
+              onPress={() => onSend(item)}
+              onLongPress={() => hold(item)}
+              delayLongPress={300}
+              style={[styles.cell, {width: size, height: size}]}
+              accessibilityLabel={item.emoji ? `Sticker ${item.emoji}` : 'Sticker'}>
+              <Image
+                source={item.asset ?? {uri: item.uri}}
+                style={styles.image}
+                resizeMode="contain"
+              />
+              {library.isFavourite(item.id) && tab !== 'favourites' ? (
+                <Ionicons name="star" size={12} color="#f5b400" style={styles.star} />
+              ) : null}
+            </Pressable>
+          )}
+        />
+      ) : (
+        <View style={styles.empty}>
+          <Text style={styles.emptyText}>{EMPTY[tab]}</Text>
+          {tab === 'mine' ? (
+            <Pressable onPress={make} style={styles.makeButton}>
+              <Ionicons name="add" size={18} color="#fff" />
+              <Text style={styles.makeText}>Make a sticker</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  grow: {flex: 1},
+  tray: {height: TRAY_HEIGHT, backgroundColor: '#f0f2f5'},
+  tabs: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: BRAND.line,
+  },
+  tab: {paddingHorizontal: 12, paddingVertical: 9, borderBottomWidth: 2, borderBottomColor: 'transparent'},
+  tabOn: {borderBottomColor: BRAND.accent},
+  cell: {padding: 8, alignItems: 'center', justifyContent: 'center'},
+  image: {width: '100%', height: '100%'},
+  star: {position: 'absolute', top: 6, right: 6},
+  empty: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14},
+  emptyText: {color: BRAND.sub, textAlign: 'center', fontSize: 14, lineHeight: 20},
+  makeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: BRAND.accent,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+  },
+  makeText: {color: '#fff', fontWeight: '700'},
+});

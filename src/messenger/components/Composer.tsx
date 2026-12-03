@@ -7,6 +7,7 @@ import React, {
 } from 'react';
 import {
   Alert,
+  Keyboard,
   Modal,
   Pressable,
   StyleSheet,
@@ -37,6 +38,8 @@ import {
 import {Avatar} from './Avatar';
 import type {Message, Person} from '../types';
 import {PollComposer} from './Poll';
+import {StickerTray} from './StickerTray';
+import type {Sticker, StickerLibrary} from '../stickers/library';
 
 export type PickedFile = {
   uri: string;
@@ -65,6 +68,9 @@ type Props = {
   onTyping: () => void;
   // Polls are offered where onPoll is given (not in the CEO agent's chat).
   onPoll?: (poll: {question: string; options: string[]; multiple: boolean}) => void;
+  // Stickers are offered where both are given (not in the CEO agent's chat).
+  stickers?: StickerLibrary;
+  onSticker?: (sticker: Sticker) => void;
   // The chat's saved draft, kept while typing so it survives leaving and restarts.
   draft?: string;
   onDraft?: (text: string) => void;
@@ -112,6 +118,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     mentionable,
     canMentionAll,
     onPoll,
+    stickers,
+    onSticker,
   },
   ref,
 ) {
@@ -125,6 +133,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   >();
   const [menu, setMenu] = useState(false);
   const [polling, setPolling] = useState(false);
+  // The sticker tray shows in place of the keyboard.
+  const [tray, setTray] = useState(false);
+  const input = useRef<TextInput>(null);
+  function toggleTray() {
+    if (tray) {
+      setTray(false);
+      input.current?.focus();
+    } else {
+      Keyboard.dismiss();
+      setTray(true);
+    }
+  }
   const [recording, setRecording] = useState<{
     started: number;
     conversationId: string;
@@ -366,7 +386,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 : personOf(people, target.sender).name}
             </Text>
             <Text numberOfLines={1} style={styles.replyText}>
-              {target.body || target.file?.name || 'Attachment'}
+              {target.sticker ? 'Sticker' : target.body || target.file?.name || 'Attachment'}
             </Text>
           </View>
           <Pressable
@@ -394,6 +414,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           </View>
         ) : (
           <View style={styles.box}>
+            {!editing && stickers && onSticker ? (
+              <Pressable
+                onPress={toggleTray}
+                style={styles.icon}
+                accessibilityLabel={tray ? 'Keyboard' : 'Stickers'}>
+                <Ionicons
+                  name={tray ? 'keypad-outline' : 'happy-outline'}
+                  size={23}
+                  color={tray ? BRAND.accent : BRAND.sub}
+                />
+              </Pressable>
+            ) : null}
             {!editing ? (
               <Pressable
                 onPress={() => setMenu(true)}
@@ -403,6 +435,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               </Pressable>
             ) : null}
             <TextInput
+              ref={input}
+              onFocus={() => setTray(false)}
               style={styles.input}
               value={text}
               selection={forced}
@@ -451,6 +485,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           />
         </Pressable>
       </View>
+      {tray && stickers && onSticker && !editing && !recording ? (
+        <StickerTray library={stickers} onSend={onSticker} />
+      ) : null}
       <Modal
         visible={menu}
         transparent
