@@ -83,6 +83,9 @@ type CallsApi = {
   start: (conversationId: string, video: boolean) => void;
   // answer: pressed Answer on a ringing call (refused if answered on another device).
   join: (call: Call, video: boolean, answer?: boolean, title?: string) => void;
+  // A call known to be ringing for me (the call alert was tapped): show it now, as if the
+  // live stream had just brought it, without waiting for Messenger to catch up.
+  present: (call: Call) => void;
   current: Session | null;
 };
 const Context = createContext<CallsApi | null>(null);
@@ -589,7 +592,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       deactivateKeepAwake('call');
     };
   }, [s?.url]);
-  const api = useMemo(() => ({start, join, current: s}), [start, join, s]);
+  const present = useCallback((call: Call) => onEvent.current(call), []);
+  const api = useMemo(() => ({start, join, present, current: s}), [start, join, present, s]);
   // Always the same Provider, signed in or not, so signing in or out of Messenger never
   // remounts the app below it.
   if (!messenger)
@@ -864,8 +868,8 @@ function Stage({
       : s.answeredAt
       ? clock((now - s.answeredAt) / 1000)
       : status;
-  // Android shows an incoming call on its own native screen (IncomingCallActivity).
-  if (s.mode === 'incoming' && nativeCalls.nativeIncoming) return null;
+  // Android also has its own native screen (IncomingCallActivity) for a locked phone; with
+  // the app open, the call shows here too, with Answer and Decline, as on WhatsApp.
   // The floating window is too small for buttons: just the video.
   if (pip && s.url)
     return (

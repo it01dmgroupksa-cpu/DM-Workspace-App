@@ -304,8 +304,25 @@ function openCallChat(messenger: Messenger, data: any) {
     if (!openChat(data.conversationId) && left > 0)
       setTimeout(() => tryOpen(left - 1), 300);
   };
-  tryOpen(20); // the splash screen shows for 3 seconds
+  tryOpen(20); // the app may still be starting
   if (data.type === 'call') messenger.resync();
+}
+
+// The call alert itself was tapped (not Answer or Decline): if the call is still ringing
+// for me, its screen comes up at once with Answer and Decline, instead of only the chat
+// opening while the ring stays in the notification.
+async function showRingingCall(me: string, present: (call: Call) => void, data: any) {
+  if (data.type !== 'call' || !data.callId) return;
+  const live = () => relay<{calls: Call[]}>('calls.live').then(r => r.calls);
+  let calls: Call[] | null = await live().catch(() => null);
+  if (!calls)
+    calls = await new Promise<Call[] | null>(resolve =>
+      setTimeout(() => live().then(resolve, () => resolve(null)), 1000),
+    );
+  const call = calls?.find(x => x.id === data.callId);
+  const mine = call?.members.find(m => m.user === me)?.state;
+  reportEvent(`call_alert_tapped ${data.callId}: ${call ? `mine ${mine}` : calls ? 'over' : 'unreachable'}`);
+  if (call && !call.endedAt && mine === 'ringing') present(call);
 }
 
 export function PushBridge() {
@@ -377,6 +394,8 @@ export function PushBridge() {
         );
         if (settled) return;
       }
+      if (data.type === 'call')
+        void showRingingCall(messenger.me, c => callsRef.current.present(c), data);
       openCallChat(messenger, data);
     }
     Notifications.getLastNotificationResponseAsync().then(handle);
@@ -454,6 +473,7 @@ export function PushBridge() {
         );
         if (settled) return;
       }
+      void showRingingCall(messenger.me, c => callsRef.current.present(c), link.data);
       openCallChat(messenger, link.data);
     }
     Linking.getInitialURL().then(onLink, () => {});
