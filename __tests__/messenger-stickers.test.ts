@@ -1,9 +1,16 @@
 import {describe, expect, it, jest} from '@jest/globals';
 
 jest.mock('expo-asset', () => ({Asset: {fromModule: jest.fn()}}));
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  getItem: jest.fn(async () => null),
+  setItem: jest.fn(async () => {}),
+}));
+jest.mock('react-native-blob-util', () => ({fs: {dirs: {DocumentDir: '/docs'}}}));
 
 import {
   MAX_RECENT,
+  companyId,
+  createStickerLibrary,
   receivedId,
   withFavourite,
   withoutSticker,
@@ -39,6 +46,20 @@ describe('Messenger stickers', () => {
       recent: ['mine:1'],
     };
     expect(withoutSticker(d, 'mine:1')).toEqual({saved: [], favourites: ['noto:1f44d'], recent: []});
+  });
+
+  it('company stickers come from the panel, first tab, sendable, starrable but not deletable', () => {
+    const set = [{id: 'u1', name: 'Thanks', url: 'https://panel/s/u1'}];
+    const lib = createStickerLibrary('me@x', () => {}, () => set);
+    expect(lib.list('company')).toEqual([
+      {id: companyId('u1'), source: 'company', uri: 'https://panel/s/u1', emoji: 'Thanks'},
+    ]);
+    lib.setFavourite(companyId('u1'), true);
+    expect(lib.list('favourites').map(s => s.id)).toEqual(['company:u1']);
+    // Taken out of the set on the panel: it disappears from Favourites and Recent too.
+    set.length = 0;
+    expect(lib.list('favourites')).toEqual([]);
+    expect(lib.byId(companyId('u1'))).toBeNull();
   });
 
   it('a received sticker is kept under its panel file id', () => {

@@ -11,7 +11,7 @@ import type {AppOffer} from './appInstaller';
 import {AppState} from 'react-native';
 import EventSource from 'react-native-sse';
 import NetInfo from '@react-native-community/netinfo';
-import {cancelRemoteUpload, relay, uploadFile, withStatus} from './api';
+import {cancelRemoteUpload, relay, removeBackground, uploadFile, withStatus} from './api';
 import {uid} from './format';
 import {
   backoff,
@@ -36,7 +36,7 @@ import {
   routeToAgent,
 } from './agent';
 import {loadBlocked, saveBlocked, sendReport, syncBlockedCalls} from './blocks';
-import {createStickerLibrary, type Sticker} from './stickers/library';
+import {createStickerLibrary, type CompanySticker, type Sticker} from './stickers/library';
 import type {Call, Conversation, Limits, Message, Person} from './types';
 
 type Thread = {
@@ -78,8 +78,32 @@ export function createMessenger(me: string, render: () => void) {
   const blocked = new Set<string>();
   const callListeners = new Set<CallListener>();
   const callEvents = new Map<string, number>(); // call id -> when its last live event came
-  // This employee's stickers on this phone (recent, favourites, my stickers, the pack).
-  const stickers = createStickerLibrary(me, () => render());
+  // The company sticker set (bootstrap). Its picture links last a day: once they are 12 hours
+  // old, the next look at the tray asks the panel for fresh ones.
+  let companyStickers: CompanySticker[] = [];
+  let companyAt = 0;
+  function setCompanyStickers(list: unknown) {
+    companyStickers = Array.isArray(list)
+      ? list.filter((x: any) => x && typeof x.id === 'string' && typeof x.url === 'string')
+      : [];
+    companyAt = Date.now();
+  }
+  function currentCompanyStickers() {
+    if (companyAt && Date.now() - companyAt > 12 * 3_600_000) {
+      companyAt = Date.now();
+      relay('bootstrap')
+        .then(b => {
+          setCompanyStickers(b.companyStickers);
+          render();
+        })
+        .catch(() => {
+          companyAt = 1; // try again next time
+        });
+    }
+    return companyStickers;
+  }
+  // This employee's stickers on this phone (company, recent, favourites, my stickers, the pack).
+  const stickers = createStickerLibrary(me, () => render(), currentCompanyStickers);
   const state = {
     ready: false,
     error: '',
@@ -616,6 +640,7 @@ export function createMessenger(me: string, render: () => void) {
         canCreateGroups: !!boot.canCreateGroups,
       };
       state.androidApp = boot.androidApp ?? null;
+      setCompanyStickers(boot.companyStickers);
       people.set(me, {...boot.me});
       const seen = new Set<string>();
       for (const c of boot.conversations) {
@@ -728,7 +753,9 @@ export function createMessenger(me: string, render: () => void) {
       clientId: item.clientId,
       conversationId: item.conversationId,
       sender: me,
-      kind: f
+      kind: item.companySticker
+        ? 'image'
+        : f
         ? f.voice
           ? 'voice'
           : /^image\//.test(f.mime)
@@ -750,12 +777,20 @@ export function createMessenger(me: string, render: () => void) {
       mentionAll: item.mentionAll,
       createdAt: item.createdAt,
       reply: item.replyTo || null,
-      file: f ? {name: f.name, size: f.size, mime: f.mime} : null,
+      file: f
+        ? {name: f.name, size: f.size, mime: f.mime}
+        : item.companySticker
+        ? {name: 'Sticker', size: 0, mime: 'image/webp'}
+        : null,
       reactions: [],
       pending: item.state === 'queued',
       failed: item.state === 'failed',
       error: item.error,
-      upload: f ? {...f} : undefined,
+      upload: f
+        ? {...f}
+        : item.companySticker
+        ? {uri: item.companySticker.url, name: 'Sticker', mime: 'image/webp', size: 0, voice: false}
+        : undefined,
     };
   }
   const saveQueue = () => saveOutbox(me, outbox);
@@ -870,6 +905,7 @@ export function createMessenger(me: string, render: () => void) {
       ...(item.fileId ? {fileId: item.fileId, voice: !!item.file?.voice} : {}),
       ...(item.poll ? {poll: item.poll} : {}),
       ...(item.sticker ? {sticker: true} : {}),
+      ...(item.companySticker ? {companySticker: item.companySticker.id} : {}),
     });
     return message;
   }
@@ -877,6 +913,21 @@ export function createMessenger(me: string, render: () => void) {
   // A sticker: its picture goes through the queue like a photo, and the panel makes the
   // WebP everyone sees. Sent stickers go to the top of Recent.
   async function sendSticker(conversationId: string, sticker: Sticker, replyTo?: Message | null) {
+    // A company sticker goes by its id: nothing to upload.
+    if (sticker.source === 'company') {
+      stickers.used(sticker.id);
+      return enqueue({
+        clientId: uid(),
+        conversationId,
+        createdAt: new Date().toISOString(),
+        body: '',
+        sticker: true,
+        companySticker: {id: sticker.id.slice('company:'.length), url: sticker.uri || ''},
+        replyTo: replyTo ? quoteOf(replyTo) : null,
+        state: 'queued',
+        attempts: 0,
+      });
+    }
     const file = await stickers.fileFor(sticker);
     stickers.used(sticker.id);
     const clientId = uid();
@@ -1293,6 +1344,9 @@ export function createMessenger(me: string, render: () => void) {
     sendFile,
     sendPoll,
     sendSticker,
+    // Making a sticker: the picture with its background removed by the panel.
+    removeBackground: (conversationId: string, file: {uri: string; mime: string}) =>
+      removeBackground(conversationId, file),
     stickers,
     vote,
     retryMessage,

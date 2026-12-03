@@ -782,6 +782,7 @@ export function ChatScreen({
             onPoll={c.peer === ASSISTANT ? undefined : sendPoll}
             stickers={c.peer === ASSISTANT ? undefined : messenger.stickers}
             onSticker={c.peer === ASSISTANT ? undefined : sendSticker}
+            onCutout={file => messenger.removeBackground(id, file)}
             onTyping={() => messenger.sendTyping(id)}
             draft={messenger.draftOf(id)}
             onDraft={text => messenger.setDraft(id, text)}
