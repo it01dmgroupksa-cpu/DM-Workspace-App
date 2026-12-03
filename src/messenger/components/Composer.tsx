@@ -40,6 +40,8 @@ import type {Message, Person} from '../types';
 import {PollComposer} from './Poll';
 import {StickerTray} from './StickerTray';
 import type {Sticker, StickerLibrary} from '../stickers/library';
+import {PhotoReview} from '../photo/PhotoReview';
+import {isPhoto} from '../photo/files';
 
 export type PickedFile = {
   uri: string;
@@ -132,6 +134,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     {start: number; end: number} | undefined
   >();
   const [menu, setMenu] = useState(false);
+  // Photos picked to send, shown in the preview until sent or cancelled.
+  const [review, setReview] = useState<{files: PickedFile[]; target: string} | null>(null);
   const [polling, setPolling] = useState(false);
   // The sticker tray shows in place of the keyboard.
   const [tray, setTray] = useState(false);
@@ -302,7 +306,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           size: a.fileSize || (await sizeOf(a.uri)),
         })),
       );
-      onFiles(files, false, target);
+      // Photos open in the preview first (crop, pen, drop some); videos alone go straight.
+      if (files.some(isPhoto)) setReview({files, target});
+      else onFiles(files, false, target);
     } catch {
       Alert.alert('Attach', 'That file could not be opened.');
     }
@@ -534,6 +540,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           }}
         />
       ) : null}
+      <PhotoReview
+        files={review?.files || null}
+        onCancel={() => setReview(null)}
+        onSend={files => {
+          const target = review!.target;
+          setReview(null);
+          onFiles(files, false, target);
+        }}
+      />
     </View>
   );
 });

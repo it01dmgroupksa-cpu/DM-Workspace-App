@@ -282,11 +282,17 @@ export function ChatScreen({
       Alert.alert('Messenger', error.message);
     }
   }
+  // A reply being written goes with the first file (photo, document or voice note), as in
+  // WhatsApp; the rest of a batch are plain.
   function sendFiles(files: PickedFile[], voice: boolean, target: string) {
-    for (const f of files)
+    const reply = target === id ? replyTo : null;
+    if (reply) setReplyTo(null);
+    list.current?.scrollToOffset({offset: 0, animated: true});
+    files.forEach((f, i) =>
       messenger
-        .sendFile(target, f, voice)
-        .catch(error => Alert.alert('Messenger', error.message));
+        .sendFile(target, f, voice, i === 0 ? reply : null)
+        .catch(error => Alert.alert('Messenger', error.message)),
+    );
   }
   function sendSticker(sticker: Sticker) {
     const reply = replyTo;

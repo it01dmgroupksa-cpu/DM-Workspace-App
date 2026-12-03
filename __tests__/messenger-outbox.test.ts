@@ -226,6 +226,37 @@ describe('uploads in the queue', () => {
     (cancelRemoteUpload as unknown as jest.Mock).mockReset();
   });
 
+  it('a reply sent as a photo or file still quotes the message', async () => {
+    const m = await open();
+    await m.send('c1', 'which pipe?');
+    await flush();
+    const question = mine(m)[0];
+    upload.mockResolvedValue({id: 'f1'});
+    await m.sendFile('c1', {...file, name: 'pipe.jpg', mime: 'image/jpeg'}, false, question);
+    await flush();
+    const call = mockRelay.mock.calls.filter(([op]) => op === 'messages.send')[1][1];
+    expect(call).toMatchObject({fileId: 'f1', replyTo: question.id});
+    m.stop();
+  });
+
+  it('a reply to my own message that was still sending quotes it by its real id', async () => {
+    const m = await open();
+    accept = 'no';
+    await m.send('c1', 'first');
+    await flush();
+    const pending = mine(m)[0];
+    expect(pending.id.startsWith('local-')).toBe(true);
+    await m.send('c1', 'about that', pending);
+    await flush();
+    accept = 'yes';
+    await jest.advanceTimersByTimeAsync(60_000);
+    await flush();
+    const calls = mockRelay.mock.calls.filter(([op]) => op === 'messages.send').map(c => c[1]);
+    const reply = calls.filter(c => c.body === 'about that').pop();
+    expect(reply.replyTo).toBe('m1');
+    m.stop();
+  });
+
   it("frees the server's copy of an upload the server refused", async () => {
     const m = await open();
     upload.mockImplementation(async (_c, _f, _p, _t, resume) => {
