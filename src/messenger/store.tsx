@@ -779,6 +779,11 @@ export function createMessenger(me: string, render: () => void) {
         try {
           const message = await deliver(item);
           outbox = outbox.filter(i => i.clientId !== item.clientId);
+          // Replies written to this message while it was still sending now quote it by its
+          // real id (the queue sends in order, so they go after it).
+          for (const later of outbox)
+            if (later.replyTo?.id === 'local-' + item.clientId)
+              later.replyTo = {...later.replyTo, id: message.id};
           saveQueue();
           dropFile(item);
           progress.delete(item.clientId);
@@ -854,7 +859,10 @@ export function createMessenger(me: string, render: () => void) {
       body: item.body,
       ...(item.mentions?.length ? {mentions: item.mentions} : {}),
       ...(item.mentionAll ? {mentionAll: true} : {}),
-      ...(item.replyTo ? {replyTo: item.replyTo.id} : {}),
+      // A quoted message that never reached the server can't be quoted there.
+      ...(item.replyTo && !item.replyTo.id.startsWith('local-')
+        ? {replyTo: item.replyTo.id}
+        : {}),
       ...(item.fileId ? {fileId: item.fileId, voice: !!item.file?.voice} : {}),
       ...(item.poll ? {poll: item.poll} : {}),
       ...(item.sticker ? {sticker: true} : {}),
@@ -876,9 +884,7 @@ export function createMessenger(me: string, render: () => void) {
       file: await keepFile(clientId, {...file, voice: false}),
       sticker: true,
       stickerId: sticker.source === 'mine' ? sticker.id : undefined,
-      replyTo: replyTo
-        ? {id: replyTo.id, sender: replyTo.sender, body: replyTo.body, file: replyTo.sticker ? 'Sticker' : replyTo.file?.name}
-        : null,
+      replyTo: replyTo ? quoteOf(replyTo) : null,
       state: 'queued',
       attempts: 0,
     });
@@ -923,6 +929,13 @@ export function createMessenger(me: string, render: () => void) {
       throw error;
     }
   }
+  // What a reply shows of the message it answers, until the server's copy arrives.
+  const quoteOf = (m: Message) => ({
+    id: m.id,
+    sender: m.sender,
+    body: m.body,
+    file: m.sticker ? 'Sticker' : m.file?.name,
+  });
   async function send(
     conversationId: string,
     body: string,
@@ -941,14 +954,7 @@ export function createMessenger(me: string, render: () => void) {
       body,
       mentions: mention?.users,
       mentionAll: mention?.all,
-      replyTo: replyTo
-        ? {
-            id: replyTo.id,
-            sender: replyTo.sender,
-            body: replyTo.body,
-            file: replyTo.file?.name,
-          }
-        : null,
+      replyTo: replyTo ? quoteOf(replyTo) : null,
       state: 'queued',
       attempts: 0,
     });
@@ -958,6 +964,7 @@ export function createMessenger(me: string, render: () => void) {
     conversationId: string,
     file: {uri: string; name: string; mime: string; size: number},
     voice = false,
+    replyTo?: Message | null,
   ) {
     if (file.size > state.limits.fileBytes)
       throw new Error(
@@ -972,6 +979,7 @@ export function createMessenger(me: string, render: () => void) {
       createdAt: new Date().toISOString(),
       body: '',
       file: await keepFile(clientId, {...file, voice}),
+      replyTo: replyTo ? quoteOf(replyTo) : null,
       state: 'queued',
       attempts: 0,
     });

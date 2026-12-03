@@ -1,0 +1,42 @@
+import RNBlobUtil from 'react-native-blob-util';
+import type {PickedFile} from '../components/Composer';
+
+// Photos picked to send open in the preview first (crop, pen); videos and documents go
+// straight through as before. Pure helpers here, the screen in PhotoReview.tsx.
+export const isPhoto = (f: {mime: string}) => /^image\//i.test(f.mime);
+
+export const plainPath = (uri: string) =>
+  decodeURIComponent(uri.replace(/^file:\/\//, ''));
+
+// The picked photo as a data URL for the editor page.
+export async function photoDataUrl(f: PickedFile) {
+  const base64 = await RNBlobUtil.fs.readFile(plainPath(f.uri), 'base64');
+  return `data:${f.mime || 'image/jpeg'};base64,${base64}`;
+}
+
+// "IMG_0042.HEIC" edited -> "IMG_0042-edited.jpg": the editor always gives back a JPEG.
+export function editedName(name: string) {
+  const stem = name.replace(/\.[^./\\]+$/, '') || 'photo';
+  return `${stem.replace(/-edited$/, '')}-edited.jpg`;
+}
+
+// The editor's JPEG (a data URL) saved next to the app's other temporary files.
+export async function saveEdited(
+  original: PickedFile,
+  dataUrl: string,
+): Promise<PickedFile> {
+  const comma = dataUrl.indexOf(',');
+  if (!/^data:image\/jpeg;base64,/.test(dataUrl) || comma < 0)
+    throw new Error('The edited photo could not be saved.');
+  const path = `${RNBlobUtil.fs.dirs.CacheDir}/photo-${Date.now()}-${Math.round(
+    Math.random() * 1e6,
+  )}.jpg`;
+  await RNBlobUtil.fs.writeFile(path, dataUrl.slice(comma + 1), 'base64');
+  const size = Number((await RNBlobUtil.fs.stat(path)).size) || 0;
+  return {
+    uri: 'file://' + path,
+    name: editedName(original.name),
+    mime: 'image/jpeg',
+    size,
+  };
+}
