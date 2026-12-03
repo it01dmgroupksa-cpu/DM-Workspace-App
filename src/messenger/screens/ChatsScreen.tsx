@@ -10,6 +10,7 @@ import React, {
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   FlatList,
   Platform,
   Pressable,
@@ -597,6 +598,9 @@ const sameRow = (a: RowProps, b: RowProps) =>
     k => a.data[k] === b.data[k],
   );
 
+// How far a row slides to show its swipe action.
+const SWIPE_WIDTH = 88;
+
 // One chat in the list. Swipe right: read / unread; swipe left: archive.
 const ChatRow = memo(function ChatRow({
   data: d,
@@ -611,36 +615,60 @@ const ChatRow = memo(function ChatRow({
     swipe.current?.close();
     fn(d.id);
   };
+  // The action under the row grows in as the row slides away (as in WhatsApp): its icon and
+  // label start small and faint and are full size once the whole button shows.
+  const grow = (dragX: Animated.AnimatedInterpolation<number>, side: 1 | -1) => {
+    const range = side === 1 ? [0, SWIPE_WIDTH] : [-SWIPE_WIDTH, 0];
+    return {
+      opacity: dragX.interpolate({inputRange: range, outputRange: side === 1 ? [0.3, 1] : [1, 0.3], extrapolate: 'clamp'}),
+      transform: [{scale: dragX.interpolate({inputRange: range, outputRange: side === 1 ? [0.6, 1] : [1, 0.6], extrapolate: 'clamp'})}],
+    };
+  };
   return (
     <Swipeable
       ref={swipe}
       friction={2}
-      overshootFriction={8}
-      renderLeftActions={() => (
+      overshootLeft={false}
+      overshootRight={false}
+      leftThreshold={SWIPE_WIDTH / 2}
+      rightThreshold={SWIPE_WIDTH / 2}
+      renderLeftActions={(_progress, dragX) => (
         <Pressable
           style={[styles.swipeAction, {backgroundColor: BRAND.accent}]}
           onPress={act(onToggleRead)}
           accessibilityLabel={unreadNow ? 'Mark as read' : 'Mark as unread'}>
-          <Ionicons
-            name={unreadNow ? 'checkmark-done' : 'mail-unread'}
-            size={22}
-            color="#fff"
-          />
-          <Text style={styles.swipeText}>{unreadNow ? 'Read' : 'Unread'}</Text>
+          <Animated.View style={[styles.swipeInner, grow(dragX, 1)]}>
+            <Ionicons
+              name={unreadNow ? 'checkmark-done' : 'mail-unread'}
+              size={22}
+              color="#fff"
+            />
+            <Text style={styles.swipeText} numberOfLines={1}>
+              {unreadNow ? 'Read' : 'Unread'}
+            </Text>
+          </Animated.View>
         </Pressable>
       )}
-      renderRightActions={() => (
+      renderRightActions={(_progress, dragX) => (
         <Pressable
           style={[styles.swipeAction, {backgroundColor: BRAND.sub}]}
           onPress={act(onArchive)}
           accessibilityLabel={d.archived ? 'Unarchive' : 'Archive'}>
-          <Ionicons name="archive" size={22} color="#fff" />
-          <Text style={styles.swipeText}>
-            {d.archived ? 'Unarchive' : 'Archive'}
-          </Text>
+          <Animated.View style={[styles.swipeInner, grow(dragX, -1)]}>
+            <Ionicons
+              name={d.archived ? 'arrow-undo' : 'archive'}
+              size={22}
+              color="#fff"
+            />
+            <Text style={styles.swipeText} numberOfLines={1}>
+              {d.archived ? 'Unarchive' : 'Archive'}
+            </Text>
+          </Animated.View>
         </Pressable>
       )}>
+      {/* Solid white (styles.row): the swipe action lies under the row and must not show through it. */}
       <Pressable
+        accessibilityLabel={`Chat: ${d.title}`}
         style={({pressed}) => [
           styles.row,
           pressed && {backgroundColor: BRAND.bg},
@@ -765,7 +793,8 @@ const styles = StyleSheet.create({
     borderRadius: 22,
   },
   startText: {color: '#fff', fontWeight: '700', fontSize: 15},
-  swipeAction: {width: 88, alignItems: 'center', justifyContent: 'center', gap: 4},
+  swipeAction: {width: SWIPE_WIDTH, alignItems: 'center', justifyContent: 'center'},
+  swipeInner: {alignItems: 'center', justifyContent: 'center', gap: 4},
   swipeText: {color: '#fff', fontSize: 12.5, fontWeight: '600'},
   heading: {color: '#fff', fontSize: 21, fontWeight: '700'},
   list: {flex: 1, backgroundColor: '#fff'},
@@ -785,6 +814,7 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
+    backgroundColor: '#fff',
   },
   dot: {
     position: 'absolute',
