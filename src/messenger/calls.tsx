@@ -30,6 +30,7 @@ import {
   type AudioPlayer,
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
+import {beforeCallAudio, ringBack, shouldRingBack} from './ringback';
 import {
   AudioSession,
   LiveKitRoom,
@@ -147,27 +148,6 @@ function ring(on: boolean, callId?: string) {
   }
 }
 
-// The ring-back tone the caller hears while the other side rings (425 Hz, 1 s on, 3 s
-// off). It plays on the call's own audio route, so the audio mode is left as it is: the
-// call's audio session (LiveKit) owns it.
-let ringback: AudioPlayer | null = null;
-function ringBack(on: boolean) {
-  try {
-    if (!on) {
-      ringback?.pause();
-      ringback?.remove();
-      ringback = null;
-      return;
-    }
-    if (ringback) return;
-    ringback = createAudioPlayer(require('./sounds/ringback.wav'));
-    ringback.loop = true;
-    ringback.volume = 0.6;
-    ringback.play();
-  } catch {
-    ringback = null; // the screen still says "Ringing…"
-  }
-}
 
 // The id this phone rings a call under: its own, or, rung again in a group call, the id
 // that ring went out under (Android rings each id once).
@@ -609,13 +589,6 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       deactivateKeepAwake('call');
     };
   }, [s?.url]);
-
-  // The caller hears the ring-back tone until someone answers (or the call ends).
-  const outgoing = s?.mode === 'outgoing';
-  useEffect(() => {
-    ringBack(outgoing);
-    return () => ringBack(false);
-  }, [outgoing]);
   const api = useMemo(() => ({start, join, current: s}), [start, join, s]);
   // Always the same Provider, signed in or not, so signing in or out of Messenger never
   // remounts the app below it.
@@ -714,6 +687,9 @@ function CallView(p: ViewProps) {
     setAudioReady(false);
     (async () => {
       try {
+        // Android: the ring-back tone mixes with the call instead of taking audio focus
+        // (ringback.ts). Before the call's audio session, which then sets the call's route.
+        await beforeCallAudio();
         // Voice calls start on the earpiece and video calls on the speaker, as on a phone.
         await AudioSession.configureAudio({
           android: {
@@ -739,6 +715,13 @@ function CallView(p: ViewProps) {
       AudioSession.stopAudioSession().catch(() => {});
     };
   }, [s.url, s.video, s.call?.id]);
+  // The caller hears the ring-back tone until someone answers (or the call ends), started
+  // once the call's audio is ready so the call's audio session doesn't silence it.
+  const ringing = shouldRingBack(s.mode, audioReady);
+  useEffect(() => {
+    ringBack(ringing);
+    return () => ringBack(false);
+  }, [ringing]);
   const status =
     s.mode === 'incoming'
       ? p.group && p.caller
