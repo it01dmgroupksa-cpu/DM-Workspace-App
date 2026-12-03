@@ -79,6 +79,38 @@ export async function uploadGroupImage(
   });
   return singleUpload(url, file, {});
 }
+// Making a sticker: the picture goes to the panel, which sends it back with its background
+// removed (a PNG; nothing is kept there). Uses the chat's upload ticket, like sending a file.
+export async function removeBackground(
+  conversationId: string,
+  file: {uri: string; mime: string},
+): Promise<{uri: string; mime: string}> {
+  const {url} = await relay<{url: string}>('files.ticket', {conversationId});
+  const target = url.replace('/api/messenger/v1/files?', '/api/messenger/v1/stickers/cutout?');
+  const path = `${RNBlobUtil.fs.dirs.CacheDir}/cutout-${Date.now()}.png`;
+  let response;
+  try {
+    response = await RNBlobUtil.config({path}).fetch(
+      'POST',
+      target,
+      {'Content-Type': file.mime || 'image/jpeg'},
+      RNBlobUtil.wrap(plainPath(file.uri)),
+    );
+  } catch {
+    await RNBlobUtil.fs.unlink(path).catch(() => {});
+    throw withStatus('The background could not be removed. Check your connection.', 0);
+  }
+  const status = response.info().status;
+  if (status !== 200) {
+    let message = 'The background could not be removed.';
+    try {
+      message = JSON.parse(await RNBlobUtil.fs.readFile(path, 'utf8'))?.error || message;
+    } catch {}
+    await RNBlobUtil.fs.unlink(path).catch(() => {});
+    throw withStatus(message, status);
+  }
+  return {uri: 'file://' + path, mime: 'image/png'};
+}
 const plainPath = (uri: string) =>
   decodeURIComponent(uri.replace(/^file:\/\//, ''));
 // Cancel a half-done upload so the server frees its space.

@@ -16,16 +16,19 @@ import {BRAND} from '../config';
 import type {Sticker, StickerLibrary, StickerTab} from '../stickers/library';
 import {PACK_NAME} from '../stickers/pack';
 
-// The sticker tray under the message box, as in WhatsApp: tabs along the top, a grid of
-// stickers, tap to send, hold to star or remove. "+" makes a sticker from a photo.
+// The sticker tray under the message box, as in WhatsApp: tabs along the top (the company's
+// own set first), a grid of stickers, tap to send, hold to star or remove. "+" makes a sticker
+// from a photo, with its background removed if wanted.
 
 const TABS: {tab: StickerTab; icon: React.ComponentProps<typeof Ionicons>['name']; label: string}[] = [
+  {tab: 'company', icon: 'business-outline', label: 'Company'},
   {tab: 'recent', icon: 'time-outline', label: 'Recent'},
   {tab: 'favourites', icon: 'star-outline', label: 'Favourites'},
   {tab: 'mine', icon: 'albums-outline', label: 'My stickers'},
   {tab: 'pack', icon: 'happy-outline', label: PACK_NAME},
 ];
 const EMPTY: Record<StickerTab, string> = {
+  company: 'The company has not added stickers yet.',
   recent: 'Stickers you send show here.',
   favourites: 'Hold a sticker and tap Add to favourites. You can also star a sticker someone sent you.',
   mine: 'Tap + to make a sticker from a photo.',
@@ -37,12 +40,14 @@ const COLUMNS = 4;
 export function StickerTray({
   library,
   onSend,
+  onCutout,
 }: {
   library: StickerLibrary;
   onSend: (sticker: Sticker) => void;
+  onCutout?: (file: {uri: string; mime: string}) => Promise<{uri: string; mime: string}>;
 }) {
   const [tab, setTab] = useState<StickerTab>(() =>
-    library.list('recent').length ? 'recent' : 'pack',
+    library.list('recent').length ? 'recent' : library.list('company').length ? 'company' : 'pack',
   );
   const [making, setMaking] = useState(false);
   const {width} = useWindowDimensions();
@@ -56,7 +61,7 @@ export function StickerTray({
         text: starred ? 'Remove from favourites' : 'Add to favourites',
         onPress: () => library.setFavourite(s.id, !starred),
       },
-      ...(s.source !== 'pack'
+      ...(s.source !== 'pack' && s.source !== 'company'
         ? [
             {
               text: 'Delete sticker',
@@ -77,9 +82,22 @@ export function StickerTray({
         quality: 0.9,
       });
       if (result.canceled) return;
-      setMaking(true);
       const a = result.assets[0];
-      const sticker = await library.addFromFile(a.uri, a.mimeType || 'image/jpeg');
+      let file = {uri: a.uri, mime: a.mimeType || 'image/jpeg'};
+      // As in WhatsApp: keep the photo as it is, or cut out what is in it.
+      const cut = onCutout
+        ? await new Promise<boolean | null>(resolve =>
+            Alert.alert('Make sticker', 'Remove the background?', [
+              {text: 'Remove background', onPress: () => resolve(true)},
+              {text: 'Keep as it is', onPress: () => resolve(false)},
+              {text: 'Cancel', style: 'cancel', onPress: () => resolve(null)},
+            ], {cancelable: true, onDismiss: () => resolve(null)}),
+          )
+        : false;
+      if (cut === null) return;
+      setMaking(true);
+      if (cut && onCutout) file = await onCutout(file);
+      const sticker = await library.addFromFile(file.uri, file.mime);
       setTab('mine');
       onSend(sticker);
     } catch (error: any) {

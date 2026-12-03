@@ -77,6 +77,8 @@ type Props = {
   // Stickers are offered where both are given (not in the CEO agent's chat).
   stickers?: StickerLibrary;
   onSticker?: (sticker: Sticker) => void;
+  // Making a sticker: remove the picture's background (the panel does it).
+  onCutout?: (file: {uri: string; mime: string}) => Promise<{uri: string; mime: string}>;
   // The chat's saved draft, kept while typing so it survives leaving and restarts.
   draft?: string;
   onDraft?: (text: string) => void;
@@ -126,6 +128,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     onPoll,
     stickers,
     onSticker,
+    onCutout,
   },
   ref,
 ) {
@@ -524,7 +527,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         </Pressable>
       </View>
       {tray && stickers && onSticker && !editing && !recording ? (
-        <StickerTray library={stickers} onSend={onSticker} />
+        <StickerTray library={stickers} onSend={onSticker} onCutout={onCutout} />
       ) : null}
       <Modal
         visible={menu}

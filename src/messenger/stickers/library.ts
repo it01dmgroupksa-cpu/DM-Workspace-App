@@ -3,12 +3,14 @@ import RNBlobUtil from 'react-native-blob-util';
 import {Asset} from 'expo-asset';
 import {PACK, type PackSticker} from './pack';
 
-// Stickers, as in WhatsApp: kept on this phone for this employee. Recent (the last 30 sent),
-// Favourites (starred, from the tray or from a sticker someone sent), My stickers (made from
-// a photo, or a received sticker that was starred), and the built-in pack. Sending uploads
-// the picture; the panel turns it into the 512 x 512 WebP everyone sees.
+// Stickers, as in WhatsApp: kept on this phone for this employee. Company (the set uploaded on
+// the panel, first in the tray), Recent (the last 30 sent), Favourites (starred, from the tray
+// or from a sticker someone sent), My stickers (made from a photo, or a received sticker that
+// was starred), and the built-in pack. Sending uploads the picture; the panel turns it into the
+// 512 x 512 WebP everyone sees. A company sticker is sent by its id, with no upload.
 
-export type StickerSource = 'pack' | 'mine' | 'saved';
+export type StickerSource = 'company' | 'pack' | 'mine' | 'saved';
+export type CompanySticker = {id: string; name: string; url: string};
 export type Sticker = {
   id: string;
   source: StickerSource;
@@ -19,7 +21,7 @@ export type Sticker = {
 };
 type Saved = {id: string; path: string; source: 'mine' | 'saved'; addedAt: string};
 export type StickerData = {saved: Saved[]; favourites: string[]; recent: string[]};
-export type StickerTab = 'recent' | 'favourites' | 'mine' | 'pack';
+export type StickerTab = 'company' | 'recent' | 'favourites' | 'mine' | 'pack';
 
 export const MAX_RECENT = 30;
 export const MAX_SAVED = 200;
@@ -42,11 +44,18 @@ export function withoutSticker(data: StickerData, id: string): StickerData {
 }
 // The id a received sticker is kept under: its file on the panel.
 export const receivedId = (fileId: string) => 'file:' + fileId;
+// A company sticker's id in Recent and Favourites.
+export const companyId = (id: string) => 'company:' + id;
 const safe = (value: string) => value.replace(/[^\w.@-]+/g, '_');
 const fileUri = (path: string) => 'file://' + path;
 const plain = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ''));
 
-export function createStickerLibrary(user: string, onChange: () => void) {
+export function createStickerLibrary(
+  user: string,
+  onChange: () => void,
+  // The company set from the panel (bootstrap); asking may refresh links that are getting old.
+  company: () => CompanySticker[] = () => [],
+) {
   const key = `messenger.${user}.stickers`;
   const dir = `${RNBlobUtil.fs.dirs.DocumentDir}/stickers/${safe(user)}`;
   const pack = new Map<string, PackSticker>(PACK.map(p => [p.id, p]));
@@ -74,6 +83,10 @@ export function createStickerLibrary(user: string, onChange: () => void) {
     if (!(await RNBlobUtil.fs.isDir(dir))) await RNBlobUtil.fs.mkdir(dir);
   }
   function byId(id: string): Sticker | null {
+    if (id.startsWith('company:')) {
+      const c = company().find(x => companyId(x.id) === id);
+      return c ? {id, source: 'company', uri: c.url, emoji: c.name || undefined} : null;
+    }
     const p = pack.get(id);
     if (p) return {id, source: 'pack', asset: p.asset, emoji: p.emoji};
     const s = data.saved.find(x => x.id === id);
@@ -83,6 +96,7 @@ export function createStickerLibrary(user: string, onChange: () => void) {
 
   function list(tab: StickerTab): Sticker[] {
     if (tab === 'pack') return PACK.map(p => byId(p.id)!);
+    if (tab === 'company') return present(company().map(c => companyId(c.id)));
     if (tab === 'recent') return present(data.recent);
     if (tab === 'favourites') return present(data.favourites);
     return present(data.saved.map(s => s.id));
