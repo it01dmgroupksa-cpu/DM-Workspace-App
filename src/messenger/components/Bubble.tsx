@@ -1,5 +1,6 @@
 import React, {memo} from 'react';
-import {Alert, Image, Linking, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Alert, Image, Linking, Pressable, StyleSheet, Text, View} from 'react-native';
+import Svg, {Circle} from 'react-native-svg';
 import {Ionicons} from '@expo/vector-icons';
 import {ASSISTANT, BRAND} from '../config';
 import {
@@ -43,6 +44,84 @@ type Props = {
   // Tapping a sticker: add it to (or remove it from) my favourites.
   onSticker?: (m: Message) => void;
 };
+
+// A photo or video on its way: the picture from this phone, a ring that fills with the
+// upload, and a Retry button if it failed, as on WhatsApp.
+function PendingMedia({
+  m,
+  progress,
+  onRetry,
+}: {
+  m: Message;
+  progress?: number;
+  onRetry: (m: Message) => void;
+}) {
+  const uri = m.upload!.uri;
+  const video = /^video\//.test(m.upload!.mime);
+  const [ratio, setRatio] = React.useState(video ? 1.78 : 1.33);
+  React.useEffect(() => {
+    if (video) return;
+    let live = true;
+    Image.getSize(
+      uri,
+      (w, h) => live && w && h && setRatio(Math.max(0.6, Math.min(1.8, w / h))),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [uri, video]);
+  const R = 20;
+  const C = 2 * Math.PI * R;
+  const pct = progress !== undefined && progress < 1 ? progress : undefined;
+  return (
+    <View style={[styles.image, styles.pending, {aspectRatio: ratio}]}>
+      {video ? (
+        <View style={[StyleSheet.absoluteFill, styles.pendingVideo]}>
+          <Ionicons name="videocam" size={40} color="rgba(255,255,255,0.7)" />
+        </View>
+      ) : (
+        <Image source={{uri}} style={StyleSheet.absoluteFill} blurRadius={m.failed ? 0 : 2} />
+      )}
+      <View style={styles.pendingShade}>
+        {m.failed ? (
+          <Pressable
+            accessibilityLabel="Retry"
+            style={styles.retry}
+            onPress={() => onRetry(m)}>
+            <Ionicons name="refresh" size={18} color="#fff" />
+            <Text style={styles.retryText}>Retry</Text>
+          </Pressable>
+        ) : pct !== undefined ? (
+          <Svg width={48} height={48} viewBox="0 0 48 48">
+            <Circle cx={24} cy={24} r={R} stroke="rgba(255,255,255,0.35)" strokeWidth={4} fill="rgba(0,0,0,0.35)" />
+            <Circle
+              cx={24}
+              cy={24}
+              r={R}
+              stroke="#fff"
+              strokeWidth={4}
+              fill="none"
+              strokeLinecap="round"
+              strokeDasharray={`${C} ${C}`}
+              strokeDashoffset={C * (1 - pct)}
+              transform="rotate(-90 24 24)"
+            />
+          </Svg>
+        ) : (
+          <ActivityIndicator color="#fff" size="large" />
+        )}
+        <Text style={styles.pendingText}>
+          {m.failed
+            ? 'Not sent'
+            : pct !== undefined
+            ? `Sending ${Math.round(pct * 100)}%`
+            : 'Sending…'}
+        </Text>
+      </View>
+    </View>
+  );
+}
 
 // Web addresses in a message open in the browser; everything else stays plain text.
 // How long a hold takes to open a message's menu.
@@ -182,6 +261,8 @@ export const Bubble = memo(function Bubble({
   const mine = m.sender === me;
   const sender = personOf(people, m.sender);
   const f = m.file;
+  // A photo or video still on its way shows itself (see PendingMedia).
+  const pendingMedia = !!f && !f.url && !!m.upload?.uri && !m.upload.voice && /^(image|video)\//.test(m.upload.mime);
   const shown = m.translation?.body || m.body;
   const state = mine ? ticks(m, conv) : null;
   // "@Name" for each person mentioned, and "@all". Mentions of me stand out.
@@ -329,7 +410,9 @@ export const Bubble = memo(function Bubble({
                 </Text>
               </Pressable>
             ) : null}
-            {f && !f.url ? (
+            {pendingMedia ? (
+              <PendingMedia m={m} progress={progress} onRetry={onRetry} />
+            ) : f && !f.url ? (
               <View style={styles.file}>
                 <Ionicons
                   name={m.failed ? 'alert-circle' : 'cloud-upload-outline'}
@@ -447,7 +530,7 @@ export const Bubble = memo(function Bubble({
         </View>
         {m.failed ? (
           <Text style={styles.failed}>
-            {m.error ? `Not sent: ${m.error}` : 'Not sent.'} Tap to retry.
+            {m.error ? `Not sent: ${m.error}` : 'Not sent.'}{pendingMedia ? '' : ' Tap to retry.'}
           </Text>
         ) : null}
       </Pressable>
@@ -558,6 +641,12 @@ const styles = StyleSheet.create({
   },
   metaText: {fontSize: 11, color: BRAND.muted},
   failed: {color: BRAND.danger, fontSize: 11.5, marginTop: 2},
+  pending: {overflow: 'hidden', backgroundColor: '#1f2a30'},
+  pendingVideo: {alignItems: 'center', justifyContent: 'center', backgroundColor: '#1f2a30'},
+  pendingShade: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: 'rgba(0,0,0,0.2)'},
+  pendingText: {color: '#fff', fontSize: 12, fontWeight: '600', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, overflow: 'hidden', backgroundColor: 'rgba(0,0,0,0.45)'},
+  retry: {flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.6)'},
+  retryText: {color: '#fff', fontWeight: '700', fontSize: 14},
   reactions: {
     marginTop: -4,
     backgroundColor: '#fff',

@@ -969,6 +969,7 @@ export function createMessenger(me: string, render: () => void) {
     file: {uri: string; name: string; mime: string; size: number; original?: boolean},
     voice = false,
     replyTo?: Message | null,
+    caption = '',
   ) {
     if (file.size > state.limits.fileBytes)
       throw new Error(
@@ -981,7 +982,7 @@ export function createMessenger(me: string, render: () => void) {
       clientId,
       conversationId,
       createdAt: new Date().toISOString(),
-      body: '',
+      body: caption,
       file: await keepFile(clientId, {...file, voice}),
       replyTo: replyTo ? quoteOf(replyTo) : null,
       state: 'queued',

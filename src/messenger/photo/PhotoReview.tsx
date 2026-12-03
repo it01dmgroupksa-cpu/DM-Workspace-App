@@ -3,11 +3,14 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import {WebView} from 'react-native-webview';
@@ -18,14 +21,15 @@ import {EDITOR_HTML} from './editorHtml';
 import {isPhoto, photoDataUrl, saveEdited} from './files';
 
 // Before photos are sent: see them, crop or draw on any of them, drop the ones not wanted,
-// then send. Videos picked with them are shown and sent unchanged.
+// add a caption (it goes with the first one), then send. Videos picked with them are shown
+// and sent unchanged.
 export function PhotoReview({
   files,
   onSend,
   onCancel,
 }: {
   files: PickedFile[] | null;
-  onSend: (files: PickedFile[]) => void;
+  onSend: (files: PickedFile[], caption: string) => void;
   onCancel: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -33,6 +37,7 @@ export function PhotoReview({
   const [index, setIndex] = useState(0);
   const [editing, setEditing] = useState<string | null>(null); // the photo as a data URL
   const [busy, setBusy] = useState(false);
+  const [caption, setCaption] = useState('');
   const web = useRef<WebView>(null);
 
   useEffect(() => {
@@ -40,6 +45,7 @@ export function PhotoReview({
     setIndex(0);
     setEditing(null);
     setBusy(false);
+    setCaption('');
   }, [files]);
 
   const current = items[Math.min(index, items.length - 1)];
@@ -153,6 +159,17 @@ export function PhotoReview({
                 <ActivityIndicator style={StyleSheet.absoluteFill} color="#fff" size="large" />
               ) : null}
             </View>
+            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <TextInput
+              value={caption}
+              onChangeText={setCaption}
+              placeholder="Add a caption"
+              placeholderTextColor="rgba(255,255,255,0.55)"
+              style={styles.caption}
+              multiline
+              maxLength={4000}
+              accessibilityLabel="Caption"
+            />
             <View style={[styles.bottom, {paddingBottom: insets.bottom + 10}]}>
               <ScrollView horizontal contentContainerStyle={styles.thumbs}>
                 {items.length > 1
@@ -174,11 +191,12 @@ export function PhotoReview({
                 accessibilityLabel="Send"
                 style={styles.send}
                 disabled={busy || !items.length}
-                onPress={() => onSend(items)}>
+                onPress={() => onSend(items, caption.trim())}>
                 <Ionicons name="send" size={22} color="#fff" />
                 {items.length > 1 ? <Text style={styles.sendText}>{items.length}</Text> : null}
               </Pressable>
             </View>
+            </KeyboardAvoidingView>
           </>
         )}
       </View>
@@ -199,6 +217,7 @@ const styles = StyleSheet.create({
   photo: {flex: 1, width: '100%'},
   other: {alignItems: 'center', gap: 10},
   otherText: {color: '#fff'},
+  caption: {marginHorizontal: 12, marginTop: 8, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, maxHeight: 110, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.14)', color: '#fff', fontSize: 16},
   bottom: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 10, gap: 10},
   thumbs: {gap: 8, alignItems: 'center'},
   thumb: {width: 52, height: 52, borderRadius: 8, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#222', borderWidth: 2, borderColor: 'transparent'},

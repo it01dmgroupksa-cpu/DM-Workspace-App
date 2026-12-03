@@ -69,6 +69,7 @@ type Props = {
     files: PickedFile[],
     voice: boolean,
     conversationId: string,
+    caption?: string,
   ) => void;
   onTyping: () => void;
   // Polls are offered where onPoll is given (not in the CEO agent's chat).
@@ -574,10 +575,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       <PhotoReview
         files={review?.files || null}
         onCancel={() => setReview(null)}
-        onSend={files => {
+        onSend={(files, caption) => {
           const target = review!.target;
           setReview(null);
-          onFiles(files, false, target);
+          onFiles(files, false, target, caption);
         }}
       />
     </View>
