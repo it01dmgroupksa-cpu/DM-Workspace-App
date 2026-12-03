@@ -142,6 +142,34 @@ describe('air ticket shortlist', () => {
     expect(mockErpCall.mock.calls[0]).toEqual(['durar_air_ticket_decide', {name: 'HR-TRQ-2', option: 2}, 's1']);
   });
 
+  it('an approval whose answer was lost on a bad connection still counts when ERP has it', async () => {
+    mockErpCall
+      .mockRejectedValueOnce(new Error('No connection. Check your network.'))
+      .mockResolvedValueOnce({message: {name: 'HR-TRQ-2', workflow_state: 'Approved', custom_chosen_option: 2}});
+    await expect(decideTravelOption('HR-TRQ-2', 1)).resolves.toMatchObject({state: 'Approved'});
+    expect(mockErpCall.mock.calls[1]).toEqual(['frappe.client.get', {doctype: 'Travel Request', name: 'HR-TRQ-2'}, 's1']);
+  });
+
+  it('a failed approval still fails when ERP has another option or is still waiting', async () => {
+    mockErpCall
+      .mockRejectedValueOnce(new Error('No connection. Check your network.'))
+      .mockResolvedValueOnce({message: {name: 'HR-TRQ-2', workflow_state: 'Approved', custom_chosen_option: 1}});
+    await expect(decideTravelOption('HR-TRQ-2', 1)).rejects.toThrow('No connection');
+    mockErpCall
+      .mockRejectedValueOnce(new Error('No connection. Check your network.'))
+      .mockResolvedValueOnce({message: {name: 'HR-TRQ-2', workflow_state: 'Pending Approval by CEO'}});
+    await expect(decideTravelOption('HR-TRQ-2', 1)).rejects.toThrow('No connection');
+  });
+
+  it('a lost answer to Approve or Reject counts when ERP shows that state', async () => {
+    const doc = {name: 'HR-TRQ-1', workflow_state: 'Pending Approval by CEO'};
+    mockErpCall
+      .mockResolvedValueOnce({message: doc})
+      .mockRejectedValueOnce(new Error('No connection. Check your network.'))
+      .mockResolvedValueOnce({message: {...doc, workflow_state: 'Approved'}});
+    await expect(decideTravel('HR-TRQ-1', 'Approve')).resolves.toMatchObject({state: 'Approved'});
+  });
+
   it('once chosen, the card says who approved it', () => {
     const lines = travelLines({...base, options: [saudia, manual], chosen: 0, approvedBy: 'CEO', approvedOn: '2026-11-26 10:15:00'});
     expect(lines.find(l => l[0] === 'Approved by')![1]).toBe('CEO · 2026-11-26 10:15');

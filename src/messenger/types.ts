@@ -86,6 +86,8 @@ export type Conversation = {
   archived: boolean;
   mutedUntil?: string | null;
   unread: number;
+  // Marked unread by hand from the chat list (shows a dot until the chat is opened).
+  markedUnread?: boolean;
   // Someone @mentioned me in what I haven't read yet.
   mentioned?: boolean;
   memberCount: number;
