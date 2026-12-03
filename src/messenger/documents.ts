@@ -1,0 +1,204 @@
+import {currentSession, erpCall} from './session';
+import {withStatus} from './errors';
+import {ERP_ORIGIN} from './config';
+import type {Lang} from '../twoFactor';
+
+// Document approval cards: a Sales Order, Quotation, Purchase Order or Vehicle Expense Request
+// in its approvals group. The panel keeps the snapshot current from ERP. The face stays short;
+// Items, Account, PDF and History (Details and Receipt for a vehicle) open in a sheet. Only the
+// people ERP names in `actors` get buttons, and each runs ERP's durar_doc_approval_decide with
+// Messenger's own ERP session, so ERP checks the role, the limit and the reason.
+export type DocLine = {
+  code?: string | null;
+  name?: string | null;
+  qty: number;
+  uom?: string | null;
+  kg?: number | null;
+  rate: number;
+  net: number;
+  perKg?: number | null;
+};
+type Person = {user: string; name: string} | null | undefined;
+export type DocumentApproval = {
+  kind: 'document';
+  doctype: 'Sales Order' | 'Quotation' | 'Purchase Order' | 'Vehicle Expense Request';
+  name: string;
+  state: string;
+  date?: string | null;
+  currency?: string | null;
+  total: number;
+  partyName?: string | null;
+  division?: string | null;
+  paymentTerms?: string | null;
+  schedule?: {due?: string | null}[];
+  note?: string | null;
+  rejectBlocked?: string | null;
+  actors?: Partial<Record<DocAction, string[]>>;
+  approvals?: {
+    checked?: Person; checkedOn?: string | null;
+    division?: Person; divisionOn?: string | null;
+    ceo?: Person; ceoOn?: string | null;
+    rejected?: Person; rejectedOn?: string | null;
+  };
+  owner?: Person;
+  history?: {state: string; by?: Person; at?: string | null}[];
+  lines?: DocLine[];
+  lineCount?: number | null;
+  weighedLines?: number;
+  totalKg?: number | null;
+  account?: {
+    party: string;
+    partyType: 'Customer' | 'Supplier';
+    outstanding: number;
+    overdue: number;
+    lastPaymentDate?: string | null;
+    lastPaymentAmount?: number | null;
+  } | null;
+  vehicle?: {plate: string; category?: string | null; details?: string | null; invoiceNo?: string | null; receipt?: string | null} | null;
+};
+export type DocAction = 'Approve' | 'Reject' | 'CEO Reject';
+export type DocPopup = 'items' | 'account' | 'pdf' | 'history' | 'details' | 'receipt';
+export const isDocumentApproval = (a: unknown): a is DocumentApproval =>
+  !!a && typeof a === 'object' && (a as {kind?: unknown}).kind === 'document';
+
+const T = {
+  en: {
+    titles: {'Sales Order': 'Sales order', Quotation: 'Quotation', 'Purchase Order': 'Purchase order', 'Vehicle Expense Request': 'Vehicle expense'},
+    states: {
+      'Pending Check': 'Waiting for the check',
+      'Pending Division Approval': 'Waiting for approval',
+      'Pending CEO Approval': 'Waiting for the CEO',
+      Approved: 'Approved',
+      ApprovedCeo: 'Approved by the CEO',
+      Rejected: 'Rejected',
+      'Rejected by CEO': 'Rejected by the CEO',
+    } as Record<string, string>,
+    customer: 'Customer', supplier: 'Supplier', vehicle: 'Vehicle', amount: 'Amount', date: 'Date',
+    total: 'Total', withVat: 'with VAT', weight: 'Weight', noWeights: 'No weights in ERP',
+    weighed: (n: number, of: number) => `${n} of ${of} lines weighed`,
+    terms: 'Terms', due: 'due', overdue: 'Overdue', checkedBy: 'Checked by', approvedBy: 'Approved by',
+    ceo: 'CEO', rejectedBy: 'Rejected by', reason: 'Reason', reject: 'Reject',
+    blocked: (why: string) => `Not possible any more: already ${why}`,
+    popups: {items: 'Items', account: 'Account', pdf: 'PDF', history: 'History', details: 'Details', receipt: 'Receipt'} as Record<DocPopup, string>,
+    item: 'Item', qty: 'Qty', rate: 'Rate', net: 'Net', perKg: 'Per kg', noWeight: 'no weight',
+    perKgHint: "Per kg = the line's amount before VAT ÷ its weight.",
+    moreLines: (shown: number, all: number) => `Showing ${shown} of ${all} lines; the rest are in ERP.`,
+    outstanding: 'Outstanding', lastPayment: 'Last payment', none: 'None', paymentHistory: 'Payment history in ERP',
+    invoice: 'Invoice', requestedBy: 'Requested by', noAccount: 'No account to show.',
+    approve: 'Approve', rejectApproval: 'Reject approval', cancel: 'Cancel', close: 'Close',
+    reasonPlaceholder: 'Reason (required)', needReason: 'Write the reason first.',
+    confirm: (name: string) => `Approve ${name}?`, confirmBody: 'ERP records the approval under your name.',
+    notDone: 'Not done', tryAgain: 'Try again.',
+  },
+  ar: {
+    titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة'},
+    states: {
+      'Pending Check': 'بانتظار التدقيق',
+      'Pending Division Approval': 'بانتظار الموافقة',
+      'Pending CEO Approval': 'بانتظار الرئيس التنفيذي',
+      Approved: 'تمت الموافقة',
+      ApprovedCeo: 'وافق الرئيس التنفيذي',
+      Rejected: 'مرفوض',
+      'Rejected by CEO': 'رفضه الرئيس التنفيذي',
+    } as Record<string, string>,
+    customer: 'العميل', supplier: 'المورد', vehicle: 'المركبة', amount: 'المبلغ', date: 'التاريخ',
+    total: 'الإجمالي', withVat: 'شامل الضريبة', weight: 'الوزن', noWeights: 'لا أوزان في ERP',
+    weighed: (n: number, of: number) => `${n} من ${of} بنود موزونة`,
+    terms: 'الشروط', due: 'الاستحقاق', overdue: 'متأخر', checkedBy: 'دققه', approvedBy: 'وافق',
+    ceo: 'الرئيس التنفيذي', rejectedBy: 'رفضه', reason: 'السبب', reject: 'الرفض',
+    blocked: (why: string) => `لم يعد ممكناً: تم ${why}`,
+    popups: {items: 'البنود', account: 'الحساب', pdf: 'PDF', history: 'السجل', details: 'التفاصيل', receipt: 'الإيصال'} as Record<DocPopup, string>,
+    item: 'الصنف', qty: 'الكمية', rate: 'السعر', net: 'الصافي', perKg: 'للكيلو', noWeight: 'بلا وزن',
+    perKgHint: 'للكيلو = مبلغ البند قبل الضريبة ÷ وزنه.',
+    moreLines: (shown: number, all: number) => `عرض ${shown} من ${all} بنود؛ البقية في ERP.`,
+    outstanding: 'المستحق', lastPayment: 'آخر دفعة', none: 'لا يوجد', paymentHistory: 'سجل الدفعات في ERP',
+    invoice: 'الفاتورة', requestedBy: 'الطالب', noAccount: 'لا يوجد حساب لعرضه.',
+    approve: 'موافقة', rejectApproval: 'رفض بعد الموافقة', cancel: 'إلغاء', close: 'إغلاق',
+    reasonPlaceholder: 'السبب (مطلوب)', needReason: 'اكتب السبب أولاً.',
+    confirm: (name: string) => `الموافقة على ${name}؟`, confirmBody: 'يسجّل ERP الموافقة باسمك.',
+    notDone: 'لم يتم', tryAgain: 'حاول مرة أخرى.',
+  },
+};
+export const documentText = (lang: Lang = 'en') => T[lang];
+
+export const money = (n?: number | null, currency?: string | null) =>
+  n == null ? '' : `${Number(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} ${currency || 'SAR'}`;
+export const num = (n?: number | null, places = 2) => (n == null ? '' : Number(n).toLocaleString('en-US', {maximumFractionDigits: places}));
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// "16 Dec": the same on every phone, whatever its locale data.
+export const day = (iso?: string | null) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+  return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]}` : iso || '';
+};
+export const when = (iso?: string | null) => (iso ? `${day(iso)} ${iso.slice(11, 16)}`.trim() : '');
+
+export function docState(a: DocumentApproval, lang: Lang = 'en') {
+  const t = T[lang];
+  const key = a.state === 'Approved' && a.approvals?.ceo ? 'ApprovedCeo' : a.state;
+  const tone: 'ok' | 'no' | null = a.state === 'Approved' ? 'ok' : a.state.startsWith('Rejected') ? 'no' : null;
+  return {label: t.states[key] || a.state, tone};
+}
+
+const ACTIONS: DocAction[] = ['Approve', 'Reject', 'CEO Reject'];
+// The buttons this person gets now: only what ERP named them for.
+export const docActions = (a: DocumentApproval, user?: string | null): DocAction[] =>
+  user ? ACTIONS.filter(action => (a.actors?.[action] || []).includes(user)) : [];
+
+export const docPopups = (a: DocumentApproval): DocPopup[] =>
+  a.vehicle
+    ? (['details', 'receipt', 'history'] as DocPopup[]).filter(k => k !== 'receipt' || !!a.vehicle?.receipt)
+    : ['items', 'account', 'pdf', 'history'];
+
+// The card's face: what the CEO needs at a glance. [label, value, red?]
+export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string, boolean?][] {
+  const t = T[lang];
+  const rows: [string, string, boolean?][] = [];
+  if (a.vehicle) {
+    rows.push([t.vehicle, [a.vehicle.plate, a.vehicle.category].filter(Boolean).join(' · ')]);
+    rows.push([t.amount, money(a.total, a.currency)]);
+    if (a.date) rows.push([t.date, day(a.date)]);
+  } else {
+    rows.push([a.doctype === 'Purchase Order' ? t.supplier : t.customer, [a.partyName, a.division].filter(Boolean).join(' · ')]);
+    rows.push([t.total, `${money(a.total, a.currency)} ${t.withVat}`]);
+    const lines = a.lines || [];
+    if (a.totalKg != null) {
+      const part = (a.weighedLines ?? 0) < lines.length ? ` · ${t.weighed(a.weighedLines ?? 0, lines.length)}` : '';
+      rows.push([t.weight, `${num(a.totalKg)} kg${part}`]);
+    } else if (lines.length) rows.push([t.weight, t.noWeights]);
+    const due = a.schedule?.[0]?.due;
+    if (a.paymentTerms || due) rows.push([t.terms, [a.paymentTerms, due && `${t.due} ${day(due)}`].filter(Boolean).join(' · ')]);
+    if ((a.account?.overdue ?? 0) > 0) rows.push([t.overdue, money(a.account!.overdue, a.currency), true]);
+  }
+  const ap = a.approvals || {};
+  if (ap.checked) rows.push([t.checkedBy, `${ap.checked.name} · ${when(ap.checkedOn)}`]);
+  if (ap.division) rows.push([t.approvedBy, `${ap.division.name} · ${when(ap.divisionOn)}`]);
+  if (ap.ceo) rows.push([t.ceo, `${ap.ceo.name} · ${when(ap.ceoOn)}`]);
+  if (ap.rejected) rows.push([t.rejectedBy, `${ap.rejected.name} · ${when(ap.rejectedOn)}`]);
+  if (a.note && a.state.startsWith('Rejected')) rows.push([t.reason, a.note]);
+  if (a.state === 'Approved' && a.rejectBlocked) rows.push([t.reject, t.blocked(a.rejectBlocked)]);
+  return rows;
+}
+
+// ERP pages behind the session: the print view (PDF button), the receipt photo, payment history.
+const withSid = (url: string) => {
+  const sid = currentSession()?.sid;
+  return sid ? `${url}${url.includes('?') ? '&' : '?'}sid=${encodeURIComponent(sid)}` : url;
+};
+export const docPdfUrl = (a: DocumentApproval) =>
+  withSid(`${ERP_ORIGIN}/printview?doctype=${encodeURIComponent(a.doctype)}&name=${encodeURIComponent(a.name)}&trigger_print=0`);
+export const receiptUrl = (path?: string | null) =>
+  !path ? '' : withSid(/^https?:/.test(path) ? path : `${ERP_ORIGIN}${path.startsWith('/') ? '' : '/'}${path}`);
+export const paymentHistoryUrl = (acc: NonNullable<DocumentApproval['account']>) =>
+  `${ERP_ORIGIN}/app/payment-entry?party_type=${encodeURIComponent(acc.partyType)}&party=${encodeURIComponent(acc.party)}`;
+
+export async function decideDocument(a: Pick<DocumentApproval, 'doctype' | 'name'>, action: DocAction, reason = '') {
+  const sid = currentSession()?.sid;
+  if (!sid) throw new Error('Sign in to Messenger.');
+  const why = reason.trim().slice(0, 1000);
+  if (action !== 'Approve' && !why) throw new Error('Write the reason first.');
+  try {
+    return (await erpCall('durar_doc_approval_decide', {doctype: a.doctype, name: a.name, action, reason: why}, sid)).message;
+  } catch (error: any) {
+    throw withStatus(error.message, error.status ?? 0);
+  }
+}
