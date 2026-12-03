@@ -97,3 +97,55 @@ describe('chat list preview', () => {
     ).toBe('This message was deleted');
   });
 });
+
+import {chatMatches, groupCaller, lastTicks, typingText} from '../src/messenger/format';
+
+describe('chat list', () => {
+  const omar = 'omar@dm.sa';
+  const many = new Map<string, Person>([
+    ...people,
+    [omar, {user: omar, name: 'Omar Khan'}],
+    ['mona@dm.sa', {user: 'mona@dm.sa', name: 'Mona Saleh'}],
+  ]);
+  const last = (over: object) => ({id: 'l1', sender: me, kind: 'text', body: 'hi', at: '2026-11-05T10:00:00.000Z', ...over});
+
+  it('labels videos, stickers and air ticket cards in the preview', () => {
+    expect(preview(conv({last: last({kind: 'file', file: 'site visit.MP4'})}), me, people)).toBe('🎥 Video');
+    expect(preview(conv({last: last({kind: 'file', file: 'quote.pdf'})}), me, people)).toBe('📄 quote.pdf');
+    expect(preview(conv({last: last({kind: 'image', sticker: true})}), me, people)).toBe('🖼️ Sticker');
+    expect(
+      preview(conv({last: last({body: '✈️ Air ticket for approval: Ali\nRUH → DXB\n1) Saudia 900 SAR'})}), me, people),
+    ).toBe('✈️ Air ticket for approval: Ali');
+  });
+
+  it('says who is typing in a group, and just "typing…" in a direct chat', () => {
+    expect(typingText([], many, true)).toBe('');
+    expect(typingText([omar], many, false)).toBe('typing…');
+    expect(typingText([omar], many, true)).toBe('Omar is typing…');
+    expect(typingText([omar, 'sara@dm.sa'], many, true)).toBe('Omar and Sara are typing…');
+    expect(typingText([omar, 'sara@dm.sa', 'mona@dm.sa'], many, true)).toBe('3 people are typing…');
+  });
+
+  it('shows ticks only on my own last message', () => {
+    expect(lastTicks(conv({last: last({sender: 'sara@dm.sa'})}), me)).toBeNull();
+    expect(lastTicks(conv({last: last({})}), me)).toBe('sent');
+    expect(lastTicks(conv({last: last({}), othersDeliveredAt: '2026-11-05T10:00:01.000Z'}), me)).toBe('delivered');
+    expect(lastTicks(conv({last: last({}), othersReadAt: '2026-11-05T10:00:01.000Z'}), me)).toBe('read');
+    expect(lastTicks(conv({last: last({kind: 'system'})}), me)).toBeNull();
+    expect(lastTicks(conv({last: last({deleted: true})}), me)).toBeNull();
+  });
+
+  it('filters chats by All, Unread and Groups', () => {
+    expect(chatMatches(conv(), 'all')).toBe(true);
+    expect(chatMatches(conv(), 'unread')).toBe(false);
+    expect(chatMatches(conv({unread: 2}), 'unread')).toBe(true);
+    expect(chatMatches(conv({markedUnread: true}), 'unread')).toBe(true);
+    expect(chatMatches(conv(), 'groups')).toBe(false);
+    expect(chatMatches(conv({kind: 'group'}), 'groups')).toBe(true);
+  });
+
+  it('a group call rings with the group and who is calling', () => {
+    expect(groupCaller('Sales Team', 'Omar Khan')).toBe('Sales Team · Omar Khan');
+    expect(groupCaller('', 'Omar Khan')).toBe('Omar Khan');
+  });
+});

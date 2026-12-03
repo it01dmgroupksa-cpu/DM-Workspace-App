@@ -52,7 +52,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {relay} from './api';
 import {BRAND, RING_SECONDS} from './config';
-import {clock, convTitle, personOf} from './format';
+import {clock, convTitle, groupCaller, personOf} from './format';
 import {useMaybeMessenger} from './store';
 import {dismissCallNotifications} from './notify';
 import {nativeCalls, onNativeHangUp, usePictureInPicture} from './nativeCalls';
@@ -144,6 +144,28 @@ function ring(on: boolean, callId?: string) {
     ringer.play();
   } catch {
     ringer = null; // vibration still rings
+  }
+}
+
+// The ring-back tone the caller hears while the other side rings (425 Hz, 1 s on, 3 s
+// off). It plays on the call's own audio route, so the audio mode is left as it is: the
+// call's audio session (LiveKit) owns it.
+let ringback: AudioPlayer | null = null;
+function ringBack(on: boolean) {
+  try {
+    if (!on) {
+      ringback?.pause();
+      ringback?.remove();
+      ringback = null;
+      return;
+    }
+    if (ringback) return;
+    ringback = createAudioPlayer(require('./sounds/ringback.wav'));
+    ringback.loop = true;
+    ringback.volume = 0.6;
+    ringback.play();
+  } catch {
+    ringback = null; // the screen still says "Ringing…"
   }
 }
 
@@ -490,7 +512,13 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         nativeCalls.presentIncoming(
           ringIdOf(call, me)!,
           call.conversationId,
-          conv
+          // A group call names who is calling too ("Sales Team · Omar Khan").
+          conv?.kind === 'group'
+            ? groupCaller(
+                convTitle(conv, messenger.people),
+                personOf(messenger.people, call.startedBy).name,
+              )
+            : conv
             ? convTitle(conv, messenger.people)
             : personOf(messenger.people, call.startedBy).name,
           call.video,
@@ -582,6 +610,12 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     };
   }, [s?.url]);
 
+  // The caller hears the ring-back tone until someone answers (or the call ends).
+  const outgoing = s?.mode === 'outgoing';
+  useEffect(() => {
+    ringBack(outgoing);
+    return () => ringBack(false);
+  }, [outgoing]);
   const api = useMemo(() => ({start, join, current: s}), [start, join, s]);
   // Always the same Provider, signed in or not, so signing in or out of Messenger never
   // remounts the app below it.
@@ -603,6 +637,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           s={s}
           title={title}
           group={c?.kind === 'group'}
+          caller={
+            s.call?.startedBy
+              ? personOf(messenger.people, s.call.startedBy).name
+              : undefined
+          }
           peer={
             c?.peer
               ? personOf(messenger.people, c.peer)
@@ -648,6 +687,8 @@ type ViewProps = {
   title: string;
   group: boolean;
   peer?: ReturnType<typeof personOf>;
+  // Who started the call (a group call's ring says who is calling).
+  caller?: string;
   onAccept: () => void;
   onDecline: () => void;
   onHangUp: () => void;
@@ -700,7 +741,9 @@ function CallView(p: ViewProps) {
   }, [s.url, s.video, s.call?.id]);
   const status =
     s.mode === 'incoming'
-      ? s.video
+      ? p.group && p.caller
+        ? `${p.caller} is calling · ${s.video ? 'video' : 'voice'}`
+        : s.video
         ? 'Incoming video call'
         : 'Incoming voice call'
       : reconnecting

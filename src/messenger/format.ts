@@ -144,14 +144,21 @@ export function preview(
     return systemText({body: l.body || '', sender: l.sender}, me, people);
   if (l.deleted) return 'This message was deleted';
   const label =
-    l.kind === 'image'
+    l.kind === 'image' && l.sticker
+      ? '🖼️ Sticker'
+      : l.kind === 'image'
       ? '📷 Photo'
       : l.kind === 'voice'
       ? '🎤 Voice message'
+      : l.kind === 'file' && VIDEO.test(l.file || '')
+      ? '🎥 Video'
       : l.kind === 'file'
       ? `📄 ${l.file || 'File'}`
       : l.kind === 'poll'
       ? `📊 Poll: ${plain(l.body)}`
+      : // An air ticket card's text is long: its first line says what it is.
+      (l.body || '').startsWith('✈️')
+      ? plain((l.body || '').split('\n')[0])
       : plain(l.body);
   const who =
     c.kind === 'group' && l.sender !== me
@@ -159,6 +166,44 @@ export function preview(
       : '';
   return who + label;
 }
+const VIDEO = /\.(mp4|mov|m4v|3gp|webm|mkv|avi)$/i;
+
+// The chat list.
+export type ChatFilter = 'all' | 'unread' | 'groups';
+export const chatMatches = (c: Conversation, filter: ChatFilter) =>
+  filter === 'unread'
+    ? !!c.unread || !!c.markedUnread
+    : filter === 'groups'
+    ? c.kind === 'group'
+    : true;
+// "typing…" in a direct chat; in a group, who.
+export function typingText(
+  users: string[],
+  people: Map<string, Person>,
+  group: boolean,
+) {
+  if (!users.length) return '';
+  if (!group) return 'typing…';
+  const first = (u: string) => personOf(people, u).name.split(' ')[0];
+  if (users.length === 1) return `${first(users[0])} is typing…`;
+  if (users.length === 2)
+    return `${first(users[0])} and ${first(users[1])} are typing…`;
+  return `${users.length} people are typing…`;
+}
+// Ticks beside the preview when the last message is mine, as in WhatsApp.
+export function lastTicks(c: Conversation, me: string) {
+  const l = c.last;
+  if (!l || l.sender !== me || l.kind === 'system' || l.deleted) return null;
+  const at = new Date(l.at);
+  if (c.othersReadAt && new Date(c.othersReadAt) >= at) return 'read';
+  if (c.othersDeliveredAt && new Date(c.othersDeliveredAt) >= at)
+    return 'delivered';
+  return 'sent';
+}
+// A group call rings as the group and who is calling ("Sales Team · Omar Khan").
+export const groupCaller = (group: string, caller: string) =>
+  group.trim() ? `${group.trim()} · ${caller}` : caller;
+
 // One tick sent, two delivered, blue read.
 export function ticks(
   m: Message,

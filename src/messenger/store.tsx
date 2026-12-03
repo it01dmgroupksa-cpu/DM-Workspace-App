@@ -35,6 +35,7 @@ import {
   routeToAgent,
 } from './agent';
 import {loadBlocked, saveBlocked, sendReport, syncBlockedCalls} from './blocks';
+import {createStickerLibrary, type Sticker} from './stickers/library';
 import type {Call, Conversation, Limits, Message, Person} from './types';
 
 type Thread = {
@@ -76,6 +77,8 @@ export function createMessenger(me: string, render: () => void) {
   const blocked = new Set<string>();
   const callListeners = new Set<CallListener>();
   const callEvents = new Map<string, number>(); // call id -> when its last live event came
+  // This employee's stickers on this phone (recent, favourites, my stickers, the pack).
+  const stickers = createStickerLibrary(me, () => render());
   const state = {
     ready: false,
     error: '',
@@ -595,6 +598,7 @@ export function createMessenger(me: string, render: () => void) {
     }
   }
   async function boot() {
+    stickers.load();
     await restore();
     if (closed) return;
     try {
@@ -730,6 +734,7 @@ export function createMessenger(me: string, render: () => void) {
         ? 'poll'
         : 'text',
       body: item.body,
+      sticker: !!item.sticker,
       poll: item.poll
         ? {
             multiple: item.poll.multiple,
@@ -778,6 +783,9 @@ export function createMessenger(me: string, render: () => void) {
           dropFile(item);
           progress.delete(item.clientId);
           onMessage(message, true);
+          // A sticker made from a photo: keep the panel's small WebP in the tray from now on.
+          if (item.stickerId && message.sticker && message.file?.url)
+            stickers.replaceWith(item.stickerId, message.file.url).catch(() => {});
         } catch (error: any) {
           progress.delete(item.clientId);
           if (!outbox.includes(item)) continue; // cancelled meanwhile
@@ -849,10 +857,32 @@ export function createMessenger(me: string, render: () => void) {
       ...(item.replyTo ? {replyTo: item.replyTo.id} : {}),
       ...(item.fileId ? {fileId: item.fileId, voice: !!item.file?.voice} : {}),
       ...(item.poll ? {poll: item.poll} : {}),
+      ...(item.sticker ? {sticker: true} : {}),
     });
     return message;
   }
   // A poll: shows at once and goes through the queue like a message.
+  // A sticker: its picture goes through the queue like a photo, and the panel makes the
+  // WebP everyone sees. Sent stickers go to the top of Recent.
+  async function sendSticker(conversationId: string, sticker: Sticker, replyTo?: Message | null) {
+    const file = await stickers.fileFor(sticker);
+    stickers.used(sticker.id);
+    const clientId = uid();
+    enqueue({
+      clientId,
+      conversationId,
+      createdAt: new Date().toISOString(),
+      body: '',
+      file: await keepFile(clientId, {...file, voice: false}),
+      sticker: true,
+      stickerId: sticker.source === 'mine' ? sticker.id : undefined,
+      replyTo: replyTo
+        ? {id: replyTo.id, sender: replyTo.sender, body: replyTo.body, file: replyTo.sticker ? 'Sticker' : replyTo.file?.name}
+        : null,
+      state: 'queued',
+      attempts: 0,
+    });
+  }
   function sendPoll(
     conversationId: string,
     input: {question: string; options: string[]; multiple: boolean},
@@ -1249,6 +1279,8 @@ export function createMessenger(me: string, render: () => void) {
     send,
     sendFile,
     sendPoll,
+    sendSticker,
+    stickers,
     vote,
     retryMessage,
     discard,
