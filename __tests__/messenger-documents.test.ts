@@ -67,6 +67,11 @@ describe('document approval cards', () => {
     expect(face[5][1]).toBe('Safa Nakwa · 1 Dec 09:12');
   });
 
+  it('shows a foreign-currency total with its SAR value', () => {
+    const face = docFace(order({doctype: 'Purchase Order', currency: 'USD', total: 20000, baseTotal: 75100}));
+    expect(face[1]).toEqual(['Total', '20,000.00 USD with VAT · ≈ 75,100.00 SAR']);
+  });
+
   it('says why an approved card can no longer be sent back', () => {
     const face = docFace(order({state: 'Approved', rejectBlocked: 'delivered', actors: {}}));
     expect(face[face.length - 1]).toEqual(['Send back', 'Not possible any more: already delivered']);

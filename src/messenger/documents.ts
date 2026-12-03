@@ -27,6 +27,7 @@ export type DocumentApproval = {
   date?: string | null;
   currency?: string | null;
   total: number;
+  baseTotal?: number | null; // SAR, what the limits use, when the document is in USD, AED, ...
   partyName?: string | null;
   division?: string | null;
   paymentTerms?: string | null;
@@ -165,7 +166,8 @@ export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string
     if (a.date) rows.push([t.date, day(a.date)]);
   } else {
     rows.push([a.doctype === 'Purchase Order' ? t.supplier : t.customer, [a.partyName, a.division].filter(Boolean).join(' · ')]);
-    rows.push([t.total, `${money(a.total, a.currency)} ${t.withVat}`]);
+    const sar = a.currency && a.currency !== 'SAR' && a.baseTotal != null ? ` · ≈ ${money(a.baseTotal, 'SAR')}` : '';
+    rows.push([t.total, `${money(a.total, a.currency)} ${t.withVat}${sar}`]);
     const lines = a.lines || [];
     if (a.totalKg != null) {
       const part = (a.weighedLines ?? 0) < lines.length ? ` · ${t.weighed(a.weighedLines ?? 0, lines.length)}` : '';
