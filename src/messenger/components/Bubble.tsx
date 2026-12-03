@@ -18,6 +18,7 @@ import {VoicePlayer} from './VoicePlayer';
 import {AgentCard} from './AgentCard';
 import {TravelCard} from './TravelCard';
 import {PollCard} from './Poll';
+import {saveFile} from '../downloads';
 
 type Props = {
   m: Message;
@@ -39,6 +40,8 @@ type Props = {
   // Polls: my answer, and whether I can still answer (not after leaving the chat).
   onVote?: (m: Message, options: number[]) => void;
   canVote?: boolean;
+  // Tapping a sticker: add it to (or remove it from) my favourites.
+  onSticker?: (m: Message) => void;
 };
 
 // Web addresses in a message open in the browser; everything else stays plain text.
@@ -120,6 +123,7 @@ export const Bubble = memo(function Bubble({
   travelApprover,
   onVote,
   canVote,
+  onSticker,
 }: Props) {
   // An approval card from the CEO agent: its own bubble with Approve / Reject.
   if (m.sender === ASSISTANT && m.agent?.requestId && !m.deleted) return <AgentCard m={m} />;
@@ -193,6 +197,67 @@ export const Bubble = memo(function Bubble({
   // Holding anywhere on the message opens its menu: the bubble, its picture, file, quote
   // or link, and the empty space beside it, as in WhatsApp.
   const hold = () => !m.deleted && onMenu(m);
+  // A sticker: the picture on its own, no bubble, the time in a small chip, as in WhatsApp.
+  if (m.sticker && f && !m.deleted) {
+    const uri = f.url || m.upload?.uri;
+    return (
+      <Pressable
+        onLongPress={hold}
+        delayLongPress={HOLD}
+        style={[styles.row, mine ? styles.right : styles.left, first && {marginTop: 8}]}>
+        {conv.kind === 'group' && !mine && first ? (
+          <Text style={[styles.who, styles.stickerWho, {color: `hsl(${hue(m.sender)}, 55%, 38%)`}]}>
+            {sender.name}
+          </Text>
+        ) : null}
+        {m.reply ? (
+          <Pressable
+            style={[styles.quote, styles.stickerQuote]}
+            onLongPress={hold}
+            delayLongPress={HOLD}
+            onPress={() => onQuote(m.reply!.id)}>
+            <Text style={styles.quoteWho}>
+              {m.reply.sender === me ? 'You' : personOf(people, m.reply.sender).name}
+            </Text>
+            <Text numberOfLines={1} style={styles.quoteText}>
+              {m.reply.deleted ? 'Deleted message' : m.reply.body || m.reply.file || 'Attachment'}
+            </Text>
+          </Pressable>
+        ) : null}
+        <Pressable
+          onPress={() => (m.failed ? onRetry(m) : f.url ? onSticker?.(m) : undefined)}
+          onLongPress={hold}
+          delayLongPress={HOLD}
+          style={[styles.sticker, highlight && styles.flash]}
+          accessibilityLabel={m.forwarded ? 'Forwarded sticker' : 'Sticker'}>
+          {uri ? <Image source={{uri}} style={styles.stickerImage} resizeMode="contain" /> : null}
+          <View style={[styles.stickerMeta, mine ? {right: 2} : {left: 2}]}>
+            {m.forwarded ? <Ionicons name="arrow-redo" size={11} color="#fff" /> : null}
+            <Text style={styles.stickerTime}>{time(m.createdAt)}</Text>
+            {mine ? <Ticks state={state} /> : null}
+          </View>
+          {progress !== undefined && !m.failed ? (
+            <View style={styles.stickerProgress}>
+              <View style={[styles.fill, {width: `${Math.round(progress * 100)}%`}]} />
+            </View>
+          ) : null}
+        </Pressable>
+        {m.failed ? (
+          <Text style={styles.failed}>
+            {m.error ? `Not sent: ${m.error}` : 'Not sent.'} Tap to retry.
+          </Text>
+        ) : null}
+        {m.reactions?.length ? (
+          <View style={[styles.reactions, mine ? {alignSelf: 'flex-end'} : {alignSelf: 'flex-start'}]}>
+            <Text style={{fontSize: 13}}>
+              {[...new Set(m.reactions.map(r => r.emoji))].join(' ')}
+              {m.reactions.length > 1 ? ` ${m.reactions.length}` : ''}
+            </Text>
+          </View>
+        ) : null}
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       onLongPress={hold}
@@ -330,7 +395,7 @@ export const Bubble = memo(function Bubble({
                   f.mime === 'application/pdf'
                     ? onView(m)
                     : f.canDownload !== false
-                    ? Linking.openURL(f.url + '&download=1')
+                    ? saveFile(f).catch(error => Alert.alert('Download', error.message))
                     : Alert.alert('Downloads are not permitted.')
                 }>
                 <Ionicons name="document-text" size={26} color={BRAND.accent} />
@@ -520,4 +585,30 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   sysTime: {color: BRAND.muted, fontSize: 11},
+  sticker: {width: 160, height: 160, borderRadius: 10},
+  stickerImage: {width: 160, height: 160},
+  stickerWho: {marginLeft: 4},
+  stickerQuote: {maxWidth: 220, backgroundColor: '#fff'},
+  stickerMeta: {
+    position: 'absolute',
+    bottom: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    borderRadius: 9,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  stickerTime: {fontSize: 11, color: '#fff'},
+  stickerProgress: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    top: 76,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(0,0,0,0.15)',
+    overflow: 'hidden',
+  },
 });

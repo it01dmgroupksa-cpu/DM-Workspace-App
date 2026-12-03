@@ -32,6 +32,8 @@ export type Message = {
   sender: string;
   clientId?: string;
   kind: 'text' | 'image' | 'file' | 'voice' | 'system' | 'poll';
+  // A sticker (kind "image"): shown on its own, without a bubble, as in WhatsApp.
+  sticker?: boolean;
   body: string;
   // A poll (kind "poll"; body is the question): its options, whether several answers
   // are allowed, and every vote (the panel's lib/messenger/store.ts, Poll).
@@ -101,6 +103,7 @@ export type Conversation = {
     body?: string;
     file?: string;
     deleted?: boolean;
+    sticker?: boolean;
     at: string;
   } | null;
 };

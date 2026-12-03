@@ -25,6 +25,10 @@ export type OutItem = {
   };
   // A poll: sent through the same queue as a message, so it survives going offline.
   poll?: {question: string; options: string[]; multiple: boolean};
+  // A sticker: the file is its picture; the panel makes the WebP. stickerId: a sticker made
+  // from a photo on this phone, swapped for the panel's small WebP once sent.
+  sticker?: boolean;
+  stickerId?: string;
   fileId?: string; // uploaded already: a retry only sends the message
   uploadId?: string; // a resumable upload in progress: a retry or restart continues it
   state: 'queued' | 'failed';

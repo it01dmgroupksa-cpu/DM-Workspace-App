@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Image,
   KeyboardAvoidingView,
   Modal,
   Pressable,
@@ -33,6 +34,7 @@ import {
 import {MediaViewer} from '../components/MediaViewer';
 import {Picker, type Target} from '../components/Picker';
 import {Sheet, type SheetItem} from '../components/Sheet';
+import {receivedId, type Sticker} from '../stickers/library';
 import {ConnectionBar} from '../components/ConnectionBar';
 import {ReportModal, type ReportTarget} from '../components/ReportModal';
 
@@ -61,6 +63,8 @@ export function ChatScreen({
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
   const [menuFor, setMenuFor] = useState<Message | null>(null);
+  // A sticker tapped in the chat: its Add to favourites sheet.
+  const [stickerFor, setStickerFor] = useState<Message | null>(null);
   const [viewing, setViewing] = useState<Message | null>(null);
   const [forwarding, setForwarding] = useState<Message | null>(null);
   const [reporting, setReporting] = useState<ReportTarget | null>(null);
@@ -284,6 +288,34 @@ export function ChatScreen({
         .sendFile(target, f, voice)
         .catch(error => Alert.alert('Messenger', error.message));
   }
+  function sendSticker(sticker: Sticker) {
+    const reply = replyTo;
+    setReplyTo(null);
+    list.current?.scrollToOffset({offset: 0, animated: true});
+    messenger
+      .sendSticker(id, sticker, reply)
+      .catch(error => Alert.alert('Sticker', error.message));
+  }
+  // Star a sticker someone sent (it is kept on this phone, in My stickers), or un-star it.
+  function favouriteItem(m: Message): SheetItem | null {
+    const f = m.file;
+    if (!m.sticker || !f?.id || !f.url) return null;
+    const sid = receivedId(f.id);
+    const on = messenger.stickers.isFavourite(sid);
+    return {
+      label: on ? 'Remove from favourites' : 'Add to favourites',
+      icon: on ? 'star' : 'star-outline',
+      onPress: async () => {
+        try {
+          if (on) return messenger.stickers.setFavourite(sid, false);
+          await messenger.stickers.saveReceived(f.id!, f.url!);
+          messenger.stickers.setFavourite(sid, true);
+        } catch (error: any) {
+          Alert.alert('Sticker', error.message);
+        }
+      },
+    };
+  }
   function sendPoll(poll: {question: string; options: string[]; multiple: boolean}) {
     list.current?.scrollToOffset({offset: 0, animated: true});
     messenger.sendPoll(id, poll);
@@ -354,6 +386,8 @@ export function ChatScreen({
       icon: 'arrow-redo-outline',
       onPress: () => setForwarding(m),
     });
+    const star = favouriteItem(m);
+    if (star) items.push(star);
     // To a customer who isn't on Messenger; recorded for the monitor.
     if (canForwardToWhatsApp(m))
       items.push({
@@ -696,6 +730,7 @@ export function ChatScreen({
                   travelApprover={!!limits.travelApprover}
                   canVote={!c.left}
                   onVote={vote}
+                  onSticker={setStickerFor}
                   progress={
                     item.m!.clientId
                       ? messenger.progress.get(item.m!.clientId)
@@ -739,6 +774,8 @@ export function ChatScreen({
             onSend={send}
             onFiles={sendFiles}
             onPoll={c.peer === ASSISTANT ? undefined : sendPoll}
+            stickers={c.peer === ASSISTANT ? undefined : messenger.stickers}
+            onSticker={c.peer === ASSISTANT ? undefined : sendSticker}
             onTyping={() => messenger.sendTyping(id)}
             draft={messenger.draftOf(id)}
             onDraft={text => messenger.setDraft(id, text)}
@@ -746,6 +783,18 @@ export function ChatScreen({
         </SafeAreaView>
       </KeyboardAvoidingView>
 
+      <Sheet
+        visible={!!stickerFor}
+        onClose={() => setStickerFor(null)}
+        items={stickerFor ? [favouriteItem(stickerFor)].filter((x): x is SheetItem => !!x) : []}
+        header={
+          stickerFor?.file?.url ? (
+            <View style={styles.stickerHeader}>
+              <Image source={{uri: stickerFor.file.url}} style={styles.stickerPreview} resizeMode="contain" />
+            </View>
+          ) : null
+        }
+      />
       <Sheet
         visible={!!menuFor}
         onClose={() => setMenuFor(null)}
@@ -986,6 +1035,8 @@ const pinPreview = (m: Message) =>
     : m.body.replace(/\s+/g, ' ');
 
 const styles = StyleSheet.create({
+  stickerHeader: {alignItems: 'center', paddingVertical: 12},
+  stickerPreview: {width: 180, height: 180},
   pinBar: {
     flexDirection: 'row',
     alignItems: 'center',
