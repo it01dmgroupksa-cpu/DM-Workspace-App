@@ -11,7 +11,10 @@ export const SINGLE_REQUEST_BYTES = 2 * 1024 * 1024;
 const MAX_CHUNK_TRIES = 5;
 const MAX_FINISH_POLLS = 120;
 
-export type UploadFile = {uri: string; name: string; mime: string};
+export type UploadFile = {uri: string; name: string; mime: string; original?: boolean};
+// Sent as a document: the panel keeps a photo exactly as it is.
+const keep = (file: UploadFile): Record<string, string> =>
+  file.original ? {'X-File-Original': '1'} : {};
 export type UploadHooks = {
   uploadId?: string; // resuming an upload begun earlier
   onSession?: (id: string) => void; // keep the id, so a restart resumes
@@ -53,6 +56,7 @@ export async function singleUpload(
       {
         'Content-Type': file.mime || 'application/octet-stream',
         'X-File-Name': encodeURIComponent(file.name || 'file'),
+        ...keep(file),
       },
       RNBlobUtil.wrap(plain(file.uri)),
     );
@@ -140,6 +144,7 @@ export async function resumableUpload(
         'X-File-Name': encodeURIComponent(file.name || 'file'),
         'Content-Type': file.mime || 'application/octet-stream',
         'X-Upload-Sha256': sha256,
+        ...keep(file),
       }),
     ) as Promise<{id: string}>;
   }

@@ -22,6 +22,7 @@ export type OutItem = {
     mime: string;
     size: number;
     voice: boolean;
+    original?: boolean; // sent as a document: kept at full quality
   };
   // A poll: sent through the same queue as a message, so it survives going offline.
   poll?: {question: string; options: string[]; multiple: boolean};

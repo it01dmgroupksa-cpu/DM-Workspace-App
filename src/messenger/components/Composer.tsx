@@ -49,6 +49,8 @@ export type PickedFile = {
   name: string;
   mime: string;
   size: number;
+  // Sent as a document: a photo keeps its full size and quality (the panel doesn't shrink it).
+  original?: boolean;
 };
 type Props = {
   conversationId: string;
@@ -301,6 +303,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             name: a.name,
             mime: a.mimeType || 'application/octet-stream',
             size: a.size || 0,
+            original: true,
           })),
           false,
           target,
