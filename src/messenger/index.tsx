@@ -6,6 +6,7 @@ import {BRAND} from './config';
 import {MessengerProvider, useMaybeMessenger} from './store';
 import {CallProvider} from './calls';
 import {PushBridge} from './push';
+import {ShareBridge} from './share/ShareBridge';
 import {ChatSessionProvider, useChatSession} from './session';
 import {StandaloneContext, type MessengerStack} from './navigation';
 import {ChatsScreen} from './screens/ChatsScreen';
@@ -37,7 +38,12 @@ function Signed({children}: {children: React.ReactNode}) {
   );
 }
 function Push() {
-  return useMaybeMessenger() ? <PushBridge /> : null;
+  return useMaybeMessenger() ? (
+    <>
+      <PushBridge />
+      <ShareBridge />
+    </>
+  ) : null;
 }
 
 // Wraps the whole app. Messenger follows its own sign-in (session.tsx), not the

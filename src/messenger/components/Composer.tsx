@@ -42,6 +42,7 @@ import {StickerTray} from './StickerTray';
 import type {Sticker, StickerLibrary} from '../stickers/library';
 import {PhotoReview} from '../photo/PhotoReview';
 import {isPhoto} from '../photo/files';
+import {onHandOver, takeHandOver, type Shared} from '../share/inbox';
 
 export type PickedFile = {
   uri: string;
@@ -201,6 +202,33 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     recording: () => !!recordingRef.current,
     finish: () => stopRecording(false),
   }));
+
+  // Shared to this chat from another app (share/ShareBridge.tsx): photos and videos open in
+  // the preview when there is a photo among them, other files are sent, and text or a link
+  // waits in the message box to be sent or changed.
+  const latest = useRef({text, onFiles, onDraft});
+  latest.current = {text, onFiles, onDraft};
+  useEffect(() => {
+    const receive = (shared: Shared) => {
+      const now = latest.current;
+      if (shared.text) {
+        const next = now.text.trim() ? `${now.text.replace(/\s+$/, '')} ${shared.text}` : shared.text;
+        setText(next);
+        now.onDraft?.(next);
+      }
+      const media = shared.files.filter(f => /^(image|video)\//i.test(f.mime));
+      const others = shared.files.filter(f => !/^(image|video)\//i.test(f.mime));
+      if (others.length) now.onFiles(others, false, conversationId);
+      if (media.some(isPhoto)) setReview({files: media, target: conversationId});
+      else if (media.length) now.onFiles(media, false, conversationId);
+    };
+    const give = () => {
+      const shared = takeHandOver(conversationId);
+      if (shared) receive(shared);
+    };
+    give();
+    return onHandOver(give);
+  }, [conversationId]);
 
   async function startRecording() {
     if (starting.current || recording) return; // a double tap starts one recording

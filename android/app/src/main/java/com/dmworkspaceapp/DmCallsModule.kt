@@ -284,6 +284,12 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
     Telemetry.setUser(id)
   }
 
+  // "Share to Durar": what another app shared, copied into the cache (ShareInbox), or null.
+  @ReactMethod
+  fun takeShared(promise: Promise) {
+    ShareInbox.take(promise)
+  }
+
   // Required by React Native's NativeEventEmitter.
   @ReactMethod
   fun addListener(eventName: String) {}
