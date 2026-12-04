@@ -9,6 +9,7 @@ import {
   Alert,
   Keyboard,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -141,6 +142,20 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     {start: number; end: number} | undefined
   >();
   const [menu, setMenu] = useState(false);
+  // iOS will not open the photo or document picker while the attach menu is still closing (it
+  // does nothing, silently). A choice in the menu waits for the menu's onDismiss, or a timer.
+  const afterMenu = useRef<null | (() => void)>(null);
+  function runAfterMenu() {
+    const action = afterMenu.current;
+    afterMenu.current = null;
+    action?.();
+  }
+  function fromMenu(action: () => void) {
+    setMenu(false);
+    if (Platform.OS !== 'ios') return action();
+    afterMenu.current = action;
+    setTimeout(runAfterMenu, 800);
+  }
   // Photos picked to send, shown in the preview until sent or cancelled.
   const [review, setReview] = useState<{files: PickedFile[]; target: string} | null>(null);
   const [polling, setPolling] = useState(false);
@@ -533,7 +548,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         visible={menu}
         transparent
         animationType="fade"
-        onRequestClose={() => setMenu(false)}>
+        onRequestClose={() => setMenu(false)}
+        onDismiss={runAfterMenu}>
         <Pressable style={styles.backdrop} onPress={() => setMenu(false)}>
           <View style={styles.sheet}>
             {(
@@ -546,7 +562,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               <Pressable
                 key={kind}
                 style={styles.sheetRow}
-                onPress={() => pick(kind)}>
+                onPress={() => fromMenu(() => pick(kind))}>
                 <Ionicons name={icon} size={22} color={BRAND.accent} />
                 <Text style={styles.sheetText}>{label}</Text>
               </Pressable>
@@ -554,10 +570,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             {onPoll ? (
               <Pressable
                 style={styles.sheetRow}
-                onPress={() => {
-                  setMenu(false);
-                  setPolling(true);
-                }}>
+                onPress={() => fromMenu(() => setPolling(true))}>
                 <Ionicons name="stats-chart" size={22} color={BRAND.accent} />
                 <Text style={styles.sheetText}>Poll</Text>
               </Pressable>
