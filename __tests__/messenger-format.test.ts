@@ -70,6 +70,13 @@ describe('call entries', () => {
     expect(call(me, 'missed')).toBe('Voice call · No answer');
     expect(call(me, 'completed')).toBe('Voice call · 1:15');
   });
+  it('tells the caller the person was busy (they were on another call)', () => {
+    const body = JSON.stringify({event: 'call', video: true, reason: 'missed', seconds: 0, busy: true});
+    expect(systemText({sender: me, body}, me, people)).toBe('Video call · Busy');
+    expect(systemText({sender: 'sara@dm.sa', body}, me, people)).toBe(
+      'Missed video call from Sara Ali',
+    );
+  });
 });
 
 describe('chat list preview', () => {

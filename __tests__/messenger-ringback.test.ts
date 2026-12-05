@@ -24,7 +24,7 @@ jest.mock('expo-audio', () => ({
   setAudioModeAsync: (mode: any) => mockSetMode(mode),
 }));
 
-import {beforeCallAudio, ringBack, shouldRingBack} from '../src/messenger/ringback';
+import {beforeCallAudio, busyTone, ringBack, shouldRingBack} from '../src/messenger/ringback';
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -80,6 +80,21 @@ describe('ring-back tone', () => {
     await beforeCallAudio();
     expect(mockSetMode).not.toHaveBeenCalled();
     mockPlatform.OS = 'android';
+  });
+
+  it('plays the busy tone once (no loop), even with the ringer off, and frees it after', () => {
+    busyTone();
+    expect(mockPlayers).toHaveLength(1);
+    const p = mockPlayers[0];
+    expect(p.loop).toBe(false);
+    expect(p.play).toHaveBeenCalledTimes(1);
+    expect(mockSetMode).toHaveBeenCalledWith(expect.objectContaining({playsInSilentMode: true}));
+    jest.advanceTimersByTime(2600);
+    expect(p.removed).toBe(true);
+    // A new call stops one still sounding.
+    busyTone();
+    busyTone(false);
+    expect(mockPlayers[1].removed).toBe(true);
   });
 
   it('never throws when the player cannot be made', () => {

@@ -29,7 +29,7 @@ import {onNativeHangUp} from './nativeCalls';
 import {DeviceEventEmitter} from 'react-native';
 import {onBeforeSignOut} from './session';
 import {reportEvent, setReportUser} from './telemetry';
-import {useMessenger, type Messenger} from './store';
+import {totalUnread, useMessenger, type Messenger} from './store';
 import type {Call} from './types';
 
 const TOKEN_KEY = 'messenger.pushToken';
@@ -53,6 +53,15 @@ Notifications.setNotificationHandler({
         shouldPlaySound: true,
         shouldSetBadge: false,
       };
+    // The panel's silent app-icon count (read on another device): nothing to show. The
+    // open app keeps the icon right itself (setBadge below).
+    if (data.type === 'badge')
+      return {
+        shouldShowBanner: false,
+        shouldShowList: false,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+      };
     // Nothing from someone this employee blocked (their direct chat, or a sender the
     // push names).
     const c = messengerRef?.convs.get(data.conversationId);
@@ -64,6 +73,9 @@ Notifications.setNotificationHandler({
       (AppState.currentState === 'active' &&
         (data.type === 'call' ||
           messengerRef?.state.active === data.conversationId));
+    // The app icon's number: while the app is open it comes from the app's own unread count
+    // (setBadge below), never from the push. The push's count was taken before this phone
+    // read the message on screen, so applying it would flick the number up and back down.
     return {
       shouldShowBanner: !looking,
       shouldShowList: !looking,
@@ -72,6 +84,24 @@ Notifications.setNotificationHandler({
     };
   },
 });
+
+// The number on the app icon: the Chats tab's unread count (chats not muted or archived).
+// Set whenever it changes and when the app leaves the screen; while the app is closed the
+// panel's message pushes carry it (iPhone; an Android launcher shows what it supports).
+let badgeShown: number | null = null;
+function setBadge(count: number) {
+  const n = Math.max(0, Math.floor(count) || 0);
+  if (n === badgeShown) return;
+  badgeShown = n;
+  Notifications.setBadgeCountAsync(n).catch(() => {
+    badgeShown = null; // try again next time
+  });
+}
+// The count once the app knows it: not from the phone's saved copy before the server answered
+// (the pushes' number is newer then).
+function knownUnread(messenger: Messenger) {
+  return messenger.state.ready && !messenger.state.cached ? totalUnread(messenger) : null;
+}
 
 // Reply and Mark as read on message notifications, from the app's first moments.
 startNotificationActions();
@@ -223,6 +253,7 @@ export async function unregisterPush() {
   if (Device.isDevice)
     await Notifications.unregisterForNotificationsAsync().catch(() => {});
   await Notifications.dismissAllNotificationsAsync().catch(() => {});
+  setBadge(0);
 }
 
 onBeforeSignOut(unregisterPush);
@@ -387,6 +418,11 @@ export function PushBridge() {
     };
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') setTimeout(clean, 3000); // after the catch-up
+      // Leaving the app: the icon shows what is unread right now.
+      if (state === 'background') {
+        const n = knownUnread(messenger);
+        if (n !== null) setBadge(n);
+      }
     });
     setTimeout(clean, 5000);
     // Firebase rotates an Android phone's token now and then: register the new one at
@@ -402,6 +438,13 @@ export function PushBridge() {
       rotated.remove();
     };
   }, [messenger]);
+
+  // The app icon follows the unread count: a message arriving, a chat read here or on
+  // another device, muted, archived or marked unread.
+  const unread = knownUnread(messenger);
+  useEffect(() => {
+    if (unread !== null) setBadge(unread);
+  }, [unread]);
 
   // A chat read here or on another device while the app runs: its notifications leave
   // the tray. Opening a chat counts as reading it.
