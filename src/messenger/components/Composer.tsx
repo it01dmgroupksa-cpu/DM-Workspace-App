@@ -7,6 +7,7 @@ import React, {
 } from 'react';
 import {
   Alert,
+  AppState,
   Keyboard,
   Modal,
   Platform,
@@ -19,6 +20,7 @@ import {
 import {Ionicons} from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
+import * as Clipboard from 'expo-clipboard';
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
@@ -162,6 +164,52 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   // The sticker tray shows in place of the keyboard.
   const [tray, setTray] = useState(false);
   const input = useRef<TextInput>(null);
+  // A copied picture: the message box's own Paste menu offers text only, so a "Paste photo" chip
+  // appears above it and opens the photo preview, as pasting a picture does on WhatsApp. Pasted or
+  // closed, the chip stays away until the clipboard changes (or the app comes back to the front).
+  const [clipPhoto, setClipPhoto] = useState(false);
+  const clipDone = useRef(false);
+  function checkClip() {
+    if (clipDone.current) return setClipPhoto(false);
+    Clipboard.hasImageAsync()
+      .then(has => setClipPhoto(has && !clipDone.current))
+      .catch(() => setClipPhoto(false));
+  }
+  useEffect(() => {
+    checkClip();
+    const changed = Clipboard.addClipboardListener(() => {
+      clipDone.current = false;
+      checkClip();
+    });
+    const app = AppState.addEventListener('change', state => {
+      if (state !== 'active') return;
+      clipDone.current = false;
+      checkClip();
+    });
+    return () => {
+      changed.remove();
+      app.remove();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  async function pastePhoto() {
+    clipDone.current = true;
+    setClipPhoto(false);
+    const target = conversationId;
+    try {
+      const image = await Clipboard.getImageAsync({format: 'jpeg', jpegQuality: 0.9});
+      if (!image?.data) return;
+      const path = `${RNBlobUtil.fs.dirs.CacheDir}/pasted-${Date.now()}.jpg`;
+      await RNBlobUtil.fs.writeFile(path, image.data.replace(/^data:[^,]*,/, ''), 'base64');
+      const uri = `file://${path}`;
+      setReview({
+        files: [{uri, name: `photo-${Date.now()}.jpg`, mime: 'image/jpeg', size: await sizeOf(uri)}],
+        target,
+      });
+    } catch {
+      Alert.alert('Paste', 'That picture could not be pasted.');
+    }
+  }
   function toggleTray() {
     if (tray) {
       setTray(false);
@@ -431,6 +479,23 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           ))}
         </View>
       ) : null}
+      {clipPhoto && !editing && !recording ? (
+        <View style={styles.clip}>
+          <Pressable style={styles.clipPaste} onPress={pastePhoto} accessibilityLabel="Paste photo">
+            <Ionicons name="clipboard-outline" size={18} color={BRAND.accent} />
+            <Text style={styles.clipText}>Paste photo</Text>
+          </Pressable>
+          <Pressable
+            hitSlop={8}
+            accessibilityLabel="Hide"
+            onPress={() => {
+              clipDone.current = true;
+              setClipPhoto(false);
+            }}>
+            <Ionicons name="close" size={18} color={BRAND.sub} />
+          </Pressable>
+        </View>
+      ) : null}
       {target ? (
         <View style={styles.replying}>
           <View style={{flex: 1}}>
@@ -673,6 +738,9 @@ const styles = StyleSheet.create({
   },
   dot: {width: 10, height: 10, borderRadius: 5, backgroundColor: BRAND.danger},
   recTime: {fontVariant: ['tabular-nums'], color: BRAND.text, fontSize: 16},
+  clip: {flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 10, marginHorizontal: 8, marginTop: 6, paddingLeft: 12, paddingRight: 10, height: 36, borderRadius: 18, backgroundColor: '#fff'},
+  clipPaste: {flexDirection: 'row', alignItems: 'center', gap: 6},
+  clipText: {color: BRAND.accent, fontWeight: '600', fontSize: 15},
   replying: {
     flexDirection: 'row',
     alignItems: 'center',
