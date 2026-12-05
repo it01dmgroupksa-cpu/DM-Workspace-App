@@ -30,7 +30,12 @@ import {
 import {EmployeeContext} from '../context/EmployeeContext';
 import {EyeIcon, EyeOffIcon, UserAppIcon} from './icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {useChatSession, useUnread} from '../messenger';
+import {
+  navigationRef,
+  useChatSession,
+  useUnread,
+  whyMessengerSignInFailed,
+} from '../messenger';
 import {
   forgetCredentials,
   loadCredentials,
@@ -164,7 +169,8 @@ const finishLogin = async (username, pass, viaBiometric, otp = null) => {
         // One password entry also signs Messenger in (it then stays signed in for 30 days).
         // Messenger has its own ERP session, so a two-factor user's code is needed
         // there too: the one just entered is reused only while it's still the current
-        // code, so it can't count as a wrong attempt.
+        // code, so it can't count as a wrong attempt. It runs alongside: the app opens
+        // without waiting, and if Messenger doesn't sign in, the employee is told why.
         if (employeeDetails.custom_allow_chat_module && chat.status === 'signedOut') {
           chat
             .signIn(username, pass)
@@ -176,13 +182,33 @@ const finishLogin = async (username, pass, viaBiometric, otp = null) => {
               ) {
                 return chat.verifyOtp(error.challenge.tmpId, otp.code, username);
               }
+              throw error;
             })
-            .catch(() => {});
+            .catch(messengerNotSignedIn);
         }
         if (!viaBiometric) offerBiometric(username, pass);
         setEmployeeDetails(employeeDetails);
         navigation.navigate('Home', { screen: 'Attendance' });
       }
+};
+
+// The app is signed in but Messenger isn't: say why, and how to sign in (the chat
+// button opens Messenger's own sign-in, which shows the same reason).
+const messengerNotSignedIn = error => {
+  const reason = whyMessengerSignInFailed(error);
+  chat.explain(`Messenger didn't sign in. ${reason}`);
+  Alert.alert(
+    "Messenger isn't signed in",
+    `${reason}\n\nTap the chat button to sign in to Messenger.`,
+    [
+      {text: 'Later', style: 'cancel'},
+      {
+        text: 'Sign in',
+        onPress: () =>
+          navigationRef.isReady() && navigationRef.navigate('Messenger'),
+      },
+    ],
+  );
 };
 
 const loginFailed = async (error, viaBiometric) => {

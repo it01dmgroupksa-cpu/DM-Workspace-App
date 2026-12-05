@@ -9,7 +9,12 @@ import {AppState} from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {ERP_ORIGIN} from './config';
-import {TwoFactorNeeded, otpError, twoFactorFrom} from '../twoFactor';
+import {
+  OtpError,
+  TwoFactorNeeded,
+  otpError,
+  twoFactorFrom,
+} from '../twoFactor';
 
 // Messenger has its own ERP session, separate from the rest of the app (which asks for
 // the password every time it opens). It is a Frappe "mobile" session: ERP keeps it for
@@ -36,6 +41,23 @@ let onEnded: ((notice: string) => void) | null = null;
 const beforeSignOut = new Set<(wipe: boolean) => Promise<void>>();
 
 export const currentSession = () => current;
+// The saved session is read once at start. A notification's Reply or Mark as read can
+// arrive before that (the app was started for it), so it waits for the answer.
+let known = false;
+const whenKnown = new Set<() => void>();
+export const sessionKnown = () => known;
+export function sessionReady(timeoutMs = 10_000): Promise<Session | null> {
+  if (known) return Promise.resolve(current);
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      whenKnown.delete(done);
+      resolve(current);
+    };
+    const timer = setTimeout(done, timeoutMs);
+    whenKnown.add(done);
+  });
+}
 export const expired = (s: Session, now = Date.now()) =>
   now - s.signedInAt > SESSION_DAYS * 86_400_000 ||
   now < s.signedInAt - 86_400_000;
@@ -193,6 +215,21 @@ async function finishSignIn(sid: string): Promise<Session> {
   }
 }
 
+// Why the app's sign-in couldn't sign Messenger in too, in a few plain words.
+export function whyMessengerSignInFailed(error: any): string {
+  if (error instanceof TwoFactorNeeded) return 'It needs your authenticator code.';
+  if (error instanceof OtpError)
+    return error.kind === 'network'
+      ? 'No connection.'
+      : "The authenticator code didn't work for it.";
+  const message = String(error?.message || '');
+  if (error?.status === 0 || /no connection|network/i.test(message))
+    return 'No connection.';
+  if (/isn't turned on/i.test(message))
+    return 'Your account has no chat access. Ask HR to allow the chat module.';
+  return message || 'Something went wrong.';
+}
+
 const Context = createContext<{
   status: Status;
   session: Session | null;
@@ -200,6 +237,7 @@ const Context = createContext<{
   signIn: (username: string, password: string) => Promise<void>;
   verifyOtp: (tmpId: string, otp: string, username: string) => Promise<void>;
   signOut: (notice?: string) => Promise<void>;
+  explain: (notice: string) => void;
   lastUser: string;
 } | null>(null);
 
@@ -211,9 +249,16 @@ export function ChatSessionProvider({children}: {children: React.ReactNode}) {
 
   const apply = useCallback((next: Session | null, message = '') => {
     current = next;
+    known = true;
+    [...whenKnown].forEach(done => done());
     setSession(next);
     setStatus(next ? 'signedIn' : 'signedOut');
     setNotice(message);
+  }, []);
+  // Why Messenger isn't signed in, shown on its sign-in screen (the app's own sign-in
+  // tried to sign Messenger in too, and couldn't).
+  const explain = useCallback((message: string) => {
+    if (!current) setNotice(message);
   }, []);
   const signOut = useCallback(
     // No message: the employee chose to sign out, so their chats leave the phone.
@@ -322,6 +367,7 @@ export function ChatSessionProvider({children}: {children: React.ReactNode}) {
         signIn: doSignIn,
         verifyOtp,
         signOut,
+        explain,
         lastUser,
       }}>
       {children}

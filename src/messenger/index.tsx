@@ -21,9 +21,10 @@ import {installErrorReporting} from './telemetry';
 // JavaScript errors reach Crashlytics alongside native crashes (telemetry.ts).
 installErrorReporting();
 
-export {navigationRef} from './navigation';
+export {navigationRef, navigationReady} from './navigation';
+export {messengerStart, startPlace, watchPlace, type Place} from './entry';
 export {useUnread} from './store';
-export {useChatSession} from './session';
+export {useChatSession, whyMessengerSignInFailed} from './session';
 
 function Signed({children}: {children: React.ReactNode}) {
   const {session} = useChatSession();
