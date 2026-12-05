@@ -5,6 +5,7 @@ import {
   Image,
   KeyboardAvoidingView,
   Modal,
+  StatusBar,
   Platform,
   Pressable,
   ScrollView,
@@ -99,8 +100,14 @@ export function PhotoReview({
     <Modal
       visible={!!files}
       animationType="slide"
+      // The whole screen, as on WhatsApp: not an iOS card with the chat showing above it, and on
+      // Android under the status and navigation bars (the insets keep the buttons clear of them).
+      presentationStyle="fullScreen"
+      statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={() => (editing ? setEditing(null) : onCancel())}>
       <View style={[styles.screen, {paddingTop: insets.top}]}>
+        <StatusBar barStyle="light-content" />
         {editing ? (
           <WebView
             ref={web}

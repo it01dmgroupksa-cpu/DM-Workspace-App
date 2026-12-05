@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  StatusBar,
   Pressable,
   StyleSheet,
   Text,
@@ -172,8 +173,13 @@ export function MediaViewer({
       visible={!!f?.url}
       animationType="fade"
       onRequestClose={onClose}
+      // Edge to edge, as on WhatsApp; SafeAreaView keeps the bar clear of the notch and status bar.
+      presentationStyle="fullScreen"
+      statusBarTranslucent
+      navigationBarTranslucent
       supportedOrientations={['portrait', 'landscape']}>
       <GestureHandlerRootView style={{flex: 1}}>
+        <StatusBar barStyle="light-content" />
         <SafeAreaView style={styles.root}>
           <View style={styles.bar}>
             <Pressable
