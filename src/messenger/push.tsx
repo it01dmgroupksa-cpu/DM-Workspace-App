@@ -22,6 +22,7 @@ import {
 } from './notificationActions';
 import {nativeCalls} from './nativeCalls';
 import {callKit, type CallKitAction} from './callKit';
+import {takeCallKitActions, takeCallLinks} from './callEntry';
 import {thisDevice} from './device';
 import {updateInfo} from './appUpdate';
 import {installedApp, versionLabel} from './appInstaller';
@@ -540,7 +541,8 @@ export function PushBridge() {
         devices: thisDevice.tokens(),
       }).catch(() => {});
     }
-    callKit.pendingActions().forEach(a => void onAction(a));
+    // Kept by callEntry.ts while Messenger wasn't open, and CallKit's own leftovers.
+    takeCallKitActions().forEach(a => void onAction(a));
     const stop = callKit.onAction(a => void onAction(a));
     const token = callKit.onToken(t => void registerVoip(t).catch(() => {}));
     return () => {
@@ -581,6 +583,8 @@ export function PushBridge() {
       openCallChat(messenger, link.data);
     }
     Linking.getInitialURL().then(onLink, () => {});
+    // Links that came while Messenger wasn't open (callEntry.ts).
+    takeCallLinks().forEach(url => void onLink(url));
     const sub = Linking.addEventListener('url', ({url}) => void onLink(url));
     return () => sub.remove();
   }, [messenger]);

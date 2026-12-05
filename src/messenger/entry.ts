@@ -1,10 +1,12 @@
-import {AppState, Platform, type AppStateStatus} from 'react-native';
+import {AppState, Linking, Platform, type AppStateStatus} from 'react-native';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type {InitialState} from '@react-navigation/native';
 import {navigationRef, openChat} from './navigation';
 import {currentSession} from './session';
 import {REPLY} from './notificationActions';
+import {callKit} from './callKit';
+import {collectCallKit, keepActions, keepLink} from './callEntry';
 
 // Where the app opens. This is a workspace app first, so a normal start shows the ERP
 // sign-in. Two exceptions go straight to Messenger, with the sign-in page behind it
@@ -86,9 +88,38 @@ async function savedPlace(): Promise<Place | null> {
   return Promise.race([read, late]).finally(() => clearTimeout(timer));
 }
 
+// The chat of a call the app was opened for: an iPhone CallKit Answer from before
+// JavaScript started, or Android's call link. Never holds the start for long.
+async function calledChat(): Promise<string | null> {
+  const answered = collectCallKit();
+  if (answered) return answered;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>(resolve => {
+    timer = setTimeout(() => resolve(null), 800);
+  });
+  const url = await Promise.race([Linking.getInitialURL().catch(() => null), late]).finally(
+    () => clearTimeout(timer),
+  );
+  return keepLink(url);
+}
+
+// A call answered while the app shows something other than Messenger (the sign-in, a
+// workspace page): into Messenger, whose PushBridge joins it. In Messenger already, the
+// call screen comes up over whatever chat is open, so nothing moves.
+export function intoMessengerFor(chat: string | null) {
+  if (!chat) return;
+  const root = navigationRef.isReady() ? navigationRef.getRootState() : null;
+  if (root?.routes?.[root.index ?? 0]?.name === 'Messenger') return;
+  openChat(chat);
+}
+
 let startedHidden = false;
 // null: the usual ERP sign-in.
 export async function startPlace(): Promise<Place | null> {
+  // A call answered (or its alert tapped) from outside the app: straight into Messenger,
+  // where the call joins, instead of the sign-in and a second Answer (callEntry.ts).
+  const call = await calledChat();
+  if (call) return {chat: call};
   const chat = tappedChat();
   if (chat) return {chat};
   // An iPhone can start the app out of sight (a call, a notification button). Where it
@@ -124,11 +155,15 @@ export async function rememberPlace(now = Date.now()) {
 // Remembers the place each time the app leaves the front (swiping it away goes through
 // the background first), and settles an iPhone start that happened out of sight.
 export function watchPlace() {
+  // Calls answered from outside while the app runs (callEntry.ts).
+  const link = Linking.addEventListener('url', ({url}) => intoMessengerFor(keepLink(url)));
+  const stopCallKit = callKit.onAction(a => intoMessengerFor(keepActions([a])));
   let previous: AppStateStatus = AppState.currentState;
   const sub = AppState.addEventListener('change', async next => {
     const was = previous;
     previous = next;
     if (was === 'active' && next !== 'active') return void rememberPlace();
+    if (next === 'active') intoMessengerFor(collectCallKit());
     if (next !== 'active' || !startedHidden) return;
     startedHidden = false;
     const place = await savedPlace();
@@ -136,5 +171,9 @@ export function watchPlace() {
     if (place.chat) openChat(place.chat);
     else navigationRef.navigate('Messenger');
   });
-  return () => sub.remove();
+  return () => {
+    sub.remove();
+    link.remove();
+    stopCallKit();
+  };
 }
