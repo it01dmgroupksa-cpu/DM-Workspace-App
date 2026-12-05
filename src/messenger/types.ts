@@ -93,6 +93,9 @@ export type Conversation = {
   role: 'admin' | 'member';
   left?: boolean;
   onlyAdminsSend?: boolean;
+  // "Edit group info": true when only admins may change the name, description and picture.
+  // Missing (an older panel) means every member may, as before.
+  onlyAdminsEdit?: boolean;
   // A group's picture: a signed link to one of the chat's own images.
   image?: string | null;
   pinned: boolean;
