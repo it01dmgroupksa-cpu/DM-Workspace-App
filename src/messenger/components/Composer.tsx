@@ -381,6 +381,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         mediaTypes: ['images', 'videos'],
         quality: 0.8,
         allowsMultipleSelection: kind === 'gallery',
+        // iPhone videos go as 720p H.264, as WhatsApp sends them: a minute is about 15 MB instead
+        // of 100+. Android's picker has no such option, so its videos go as they are.
+        ...(Platform.OS === 'ios' && ImagePicker.VideoExportPreset
+          ? {videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720}
+          : {}),
       };
       if (kind === 'camera') {
         const permission = await ImagePicker.requestCameraPermissionsAsync();

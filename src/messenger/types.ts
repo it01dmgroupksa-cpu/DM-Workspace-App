@@ -15,6 +15,13 @@ export type FileInfo = {
   width?: number;
   height?: number;
   url?: string;
+  // When url (and thumbnail) stop working; the store asks for fresh ones before (links.ts).
+  // Missing on an older panel: the expiry is read from the link itself.
+  expiresAt?: string;
+  // A video's poster frame (a JPEG link signed like url), once the panel has made it.
+  thumbnail?: string;
+  // Seconds, for videos, voice notes and audio, once the panel has read the file.
+  duration?: number;
   // The panel's file rule (lib/messenger/file-policy.ts): false means "don't offer saving it".
   // Missing (an older panel) means it may be saved. The panel refuses a download either way.
   canDownload?: boolean;
