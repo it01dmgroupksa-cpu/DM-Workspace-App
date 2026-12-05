@@ -21,17 +21,10 @@ import {Ionicons} from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Clipboard from 'expo-clipboard';
-import {
-  RecordingPresets,
-  requestRecordingPermissionsAsync,
-  setAudioModeAsync,
-  useAudioRecorder,
-  useAudioRecorderState,
-} from 'expo-audio';
 import RNBlobUtil from 'react-native-blob-util';
 import {BRAND} from '../config';
-import {clock, personOf} from '../format';
-import {Waveform, levelOf} from './Waveform';
+import {personOf} from '../format';
+import {VoiceRecorder, type VoiceRecorderHandle} from './VoiceRecorder';
 import {
   insertMention,
   matchPeople,
@@ -47,7 +40,6 @@ import type {Sticker, StickerLibrary} from '../stickers/library';
 import {PhotoReview} from '../photo/PhotoReview';
 import {isPhoto} from '../photo/files';
 import {onHandOver, takeHandOver, type Shared} from '../share/inbox';
-import {close as stopVoice} from '../voice';
 
 export type PickedFile = {
   uri: string;
@@ -107,12 +99,10 @@ async function sizeOf(uri: string) {
 
 export type ComposerHandle = {
   recording: () => boolean;
-  finish: () => Promise<void>;
+  // Leaving the chat: a voice note being recorded is kept as the chat's draft, never sent.
+  leave: () => void;
   focus: () => void;
 };
-
-const BARS = 32;
-const RECORD_OPTIONS = {...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true};
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   {
@@ -222,16 +212,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       setTray(true);
     }
   }
-  const [recording, setRecording] = useState<{
-    started: number;
-    conversationId: string;
-  } | null>(null);
-  const [elapsed, setElapsed] = useState(0);
-  const recorder = useAudioRecorder(RECORD_OPTIONS);
-  const recState = useAudioRecorderState(recorder, 80);
-  const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0.08));
-  const starting = useRef(false);
-  const live = useRef(true);
+  // Voice notes (VoiceRecorder.tsx): recording, or a recorded one waiting to be sent.
+  const [recording, setRecording] = useState(false);
+  const voice = useRef<VoiceRecorderHandle>(null);
 
   useEffect(() => {
     if (editing) {
@@ -244,35 +227,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     } else setChosen(new Map());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
-  // Each reading of the microphone pushes a bar in from the right, like WhatsApp.
-  useEffect(() => {
-    if (!recording) return;
-    setLevels(old => [...old.slice(1), levelOf(recState.metering)]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recState.metering, recState.durationMillis]);
-  useEffect(() => {
-    if (!recording) return;
-    const timer = setInterval(() => {
-      const secs = (Date.now() - recording.started) / 1000;
-      setElapsed(secs);
-      if (secs >= 300) stopRecording(false);
-    }, 250);
-    return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recording]);
-  useEffect(
-    () => () => {
-      live.current = false;
-    },
-    [],
-  );
-  // The chat screen calls finish() before leaving, so a voice note in progress is sent
-  // to the chat it was recorded in rather than lost.
-  const recordingRef = useRef(recording);
-  recordingRef.current = recording;
+  // The chat screen calls leave() before closing: a voice note being recorded is kept as
+  // the chat's draft (shown again on coming back), never sent by leaving.
   useImperativeHandle(ref, () => ({
-    recording: () => !!recordingRef.current,
-    finish: () => stopRecording(false),
+    recording: () => !!voice.current?.recording(),
+    leave: () => voice.current?.leave(),
     focus: () => input.current?.focus(),
   }));
 
@@ -302,62 +261,6 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     give();
     return onHandOver(give);
   }, [conversationId]);
-
-  async function startRecording() {
-    if (starting.current || recording) return; // a double tap starts one recording
-    if (inCall)
-      return Alert.alert(
-        'In a call',
-        "You can't record a voice message during a call.",
-      );
-    const target = conversationId; // fixed before the permission prompt
-    starting.current = true;
-    try {
-      const permission = await requestRecordingPermissionsAsync();
-      if (!permission.granted)
-        return Alert.alert(
-          'Microphone',
-          'Allow microphone access to record a voice message.',
-        );
-      if (!live.current) return;
-      await stopVoice(); // a voice note playing stops for the recording
-      await setAudioModeAsync({allowsRecording: true, playsInSilentMode: true});
-      await recorder.prepareToRecordAsync();
-      recorder.record();
-      setElapsed(0);
-      setLevels(Array(BARS).fill(0.08));
-      setRecording({started: Date.now(), conversationId: target});
-    } catch {
-      Alert.alert('Microphone', 'Recording could not start.');
-    } finally {
-      starting.current = false;
-    }
-  }
-  async function stopRecording(cancel: boolean) {
-    const current = recordingRef.current;
-    if (!current) return;
-    setRecording(null);
-    try {
-      await recorder.stop();
-    } catch {
-      /* already stopped */
-    }
-    await setAudioModeAsync({
-      allowsRecording: false,
-      playsInSilentMode: true,
-    }).catch(() => {});
-    const uri = recorder.uri;
-    if (cancel || !uri || Date.now() - current.started < 800) return;
-    const name = `voice-${new Date()
-      .toISOString()
-      .slice(0, 19)
-      .replace(/[:T]/g, '-')}.m4a`;
-    onFiles(
-      [{uri, name, mime: 'audio/mp4', size: await sizeOf(uri)}],
-      true,
-      current.conversationId,
-    );
-  }
 
   async function pick(kind: 'gallery' | 'camera' | 'document') {
     setMenu(false);
@@ -531,19 +434,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         </View>
       ) : null}
       <View style={styles.row}>
-        {recording ? (
-          <View style={styles.recording}>
-            <View style={styles.dot} />
-            <Text style={styles.recTime}>{clock(elapsed)}</Text>
-            <Waveform levels={levels} height={30} color={BRAND.danger} />
-            <Pressable
-              onPress={() => stopRecording(true)}
-              accessibilityLabel="Discard voice message"
-              style={styles.icon}>
-              <Ionicons name="trash-outline" size={22} color={BRAND.danger} />
-            </Pressable>
-          </View>
-        ) : (
+        <VoiceRecorder
+          ref={voice}
+          conversationId={conversationId}
+          inCall={inCall}
+          showMic={!text.trim() && !editing}
+          onFiles={onFiles}
+          onActiveChange={setRecording}>
           <View style={styles.box}>
             {!editing && stickers && onSticker ? (
               <Pressable
@@ -594,27 +491,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               </Pressable>
             ) : null}
           </View>
-        )}
-        <Pressable
-          style={styles.send}
-          onPress={() =>
-            recording
-              ? stopRecording(false)
-              : text.trim() || editing
-              ? submit()
-              : startRecording()
-          }
-          accessibilityLabel={
-            recording || text.trim() || editing
-              ? 'Send'
-              : 'Record voice message'
-          }>
-          <Ionicons
-            name={recording || text.trim() || editing ? 'send' : 'mic'}
-            size={21}
-            color="#fff"
-          />
-        </Pressable>
+        </VoiceRecorder>
+        {(text.trim() || editing) && !recording ? (
+          <Pressable style={styles.send} onPress={submit} accessibilityLabel="Send">
+            <Ionicons name="send" size={21} color="#fff" />
+          </Pressable>
+        ) : null}
       </View>
       {tray && stickers && onSticker && !editing && !recording ? (
         <StickerTray library={stickers} onSend={onSticker} onCutout={onCutout} />
@@ -736,18 +618,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  recording: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#fff',
-    borderRadius: 24,
-    paddingLeft: 16,
-    minHeight: 46,
-    gap: 10,
-  },
-  dot: {width: 10, height: 10, borderRadius: 5, backgroundColor: BRAND.danger},
-  recTime: {fontVariant: ['tabular-nums'], color: BRAND.text, fontSize: 16},
   clip: {flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 10, marginHorizontal: 8, marginTop: 6, paddingLeft: 12, paddingRight: 10, height: 36, borderRadius: 18, backgroundColor: '#fff'},
   clipPaste: {flexDirection: 'row', alignItems: 'center', gap: 6},
   clipText: {color: BRAND.accent, fontWeight: '600', fontSize: 15},

@@ -215,11 +215,12 @@ export function ChatScreen({
       }),
     [navigation, messenger, id],
   );
-  // A voice note being recorded is sent, not lost, when leaving the chat.
+  // A voice note being recorded is never sent by leaving the chat: it stops and is kept as
+  // the chat's draft, to listen to and send (or delete) on coming back.
   useEffect(
     () =>
       navigation.addListener('beforeRemove', () => {
-        if (composer.current?.recording()) composer.current.finish();
+        if (composer.current?.recording()) composer.current.leave();
       }),
     [navigation],
   );
