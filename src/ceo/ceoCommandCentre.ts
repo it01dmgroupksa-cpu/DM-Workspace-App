@@ -46,7 +46,21 @@ const BLOCK_CSS = `
 .cc-mx-r { pointer-events: none !important; }
 @media (max-width: 640px) {
   :host, .cc { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-  .cc { max-width: 100vw; overflow-x: hidden; }
+  .cc { max-width: 100vw; overflow-x: hidden; padding: 6px 4px calc(10px + env(safe-area-inset-bottom)); border-radius: 0; }
+  /* The app's header already says "CEO Command Centre": keep only the "Updated" line. */
+  .cc .cc-top-t h2 { display: none; }
+  .cc .cc-top { padding: 8px; padding-inline-start: 10px; }
+  /* Less padding where panels sit inside the sheet: more width for figures and tables. */
+  .cc .cc-sheet { padding: 8px; gap: 8px; }
+  .cc .cc-view { gap: 8px; }
+  .cc .cc-panel { padding: 12px; }
+  /* Tile subtitles: two lines instead of one cut short. */
+  .cc .cc-kpi-s { -webkit-line-clamp: 2; }
+  /* BS - P&L compare: its filters two to a row, so the figures start on the first screen. */
+  .cc .fx-filters, .cc .fx-filters-5, .cc .fx-filters-7 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px; }
+  /* Approval cards without a bulk checkbox: no empty checkbox column. */
+  .cc .ap-card:not(:has(.ap-check input)) { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .cc .ap-card:not(:has(.ap-check input)) > .ap-check { display: none; }
 }
 `;
 
@@ -136,6 +150,9 @@ export function ceoInjection(): string {
   window.__ceoApp = apply;
   apply();
   observe();
+  // The block draws inside its shadow root, which the observer above can't see: check once
+  // a second too (cheap once the root is known).
+  setInterval(function () { if (onDashboard()) applyBlock(); }, 1000);
 })();
 true;`;
 }
