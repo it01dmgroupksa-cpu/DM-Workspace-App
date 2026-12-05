@@ -135,9 +135,8 @@ describe('chat list screen', () => {
     const original = AppState.currentState;
     (AppState as any).currentState = 'active';
     mockMessenger.refreshListPresence.mockClear();
-    let r!: ReactTestRenderer;
     await act(async () => {
-      r = draw(nav());
+      draw(nav());
     });
     expect(mockMessenger.refreshListPresence).toHaveBeenCalledTimes(1);
     (AppState as any).currentState = 'background';
