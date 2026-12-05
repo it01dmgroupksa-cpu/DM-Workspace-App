@@ -28,6 +28,7 @@ import {MediaRow} from './MediaScreen';
 import {
   canEditInfo,
   filterMembers,
+  onlyAdminsEdit,
   MEMBER_SEARCH_FROM,
   MUTE_CHOICES,
   muteUntil,
@@ -105,6 +106,7 @@ export function InfoScreen({
   const isGroup = c.kind === 'group';
   const admin = isGroup && c.role === 'admin' && !c.left;
   const editor = canEditInfo(c);
+  const adminsEdit = isGroup && onlyAdminsEdit(c);
   const peer = c.peer ? personOf(messenger.people, c.peer) : undefined;
   const act = (operation: string, data: Record<string, unknown>) =>
     messenger
@@ -294,13 +296,13 @@ export function InfoScreen({
     return [
       {
         label: 'All members',
-        icon: c.onlyAdminsEdit ? 'radio-button-off' : 'radio-button-on',
-        onPress: () => c.onlyAdminsEdit && act('groups.update', {onlyAdminsEdit: false}),
+        icon: adminsEdit ? 'radio-button-off' : 'radio-button-on',
+        onPress: () => adminsEdit && act('groups.update', {onlyAdminsEdit: false}),
       },
       {
         label: 'Only admins',
-        icon: c.onlyAdminsEdit ? 'radio-button-on' : 'radio-button-off',
-        onPress: () => !c.onlyAdminsEdit && act('groups.update', {onlyAdminsEdit: true}),
+        icon: adminsEdit ? 'radio-button-on' : 'radio-button-off',
+        onPress: () => !adminsEdit && act('groups.update', {onlyAdminsEdit: true}),
       },
     ];
   };
@@ -431,7 +433,7 @@ export function InfoScreen({
               <View style={{flex: 1}}>
                 <Text style={styles.rowText}>Edit group info</Text>
                 <Text style={styles.small}>
-                  {c.onlyAdminsEdit ? 'Only admins' : 'All members'} · name,
+                  {adminsEdit ? 'Only admins' : 'All members'} · name,
                   description and picture
                 </Text>
               </View>

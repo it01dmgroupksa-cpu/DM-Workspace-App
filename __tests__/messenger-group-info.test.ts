@@ -4,6 +4,7 @@ import {
   filterMembers,
   muteUntil,
   mutedLabel,
+  onlyAdminsEdit,
   sortMembers,
   type Member,
 } from '../src/messenger/groupInfo';
@@ -102,11 +103,14 @@ describe('member search', () => {
 describe('edit group info', () => {
   const g = (extra: object) =>
     ({id: 'g', kind: 'group', title: 'G', role: 'member', pinned: false, archived: false, unread: 0, memberCount: 3, createdAt: '', ...extra}) as any;
-  it('all members (the default, and an older panel) may edit; only admins when restricted', () => {
-    expect(canEditInfo(g({}))).toBe(true);
-    expect(canEditInfo(g({onlyAdminsEdit: false}))).toBe(true);
+  it('only admins by default (and on an older panel that sends nothing); all members once an admin opened it', () => {
+    expect(canEditInfo(g({}))).toBe(false);
     expect(canEditInfo(g({onlyAdminsEdit: true}))).toBe(false);
+    expect(canEditInfo(g({role: 'admin'}))).toBe(true);
     expect(canEditInfo(g({onlyAdminsEdit: true, role: 'admin'}))).toBe(true);
+    expect(canEditInfo(g({onlyAdminsEdit: false}))).toBe(true);
+    expect(onlyAdminsEdit(g({}))).toBe(true);
+    expect(onlyAdminsEdit(g({onlyAdminsEdit: false}))).toBe(false);
   });
   it('nobody edits a group they left, or a direct chat', () => {
     expect(canEditInfo(g({left: true, role: 'admin'}))).toBe(false);

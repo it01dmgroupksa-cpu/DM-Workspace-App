@@ -6,13 +6,17 @@ import {time} from './format';
 
 export type Member = {user: string; role: 'admin' | 'member'};
 
-// "Edit group info" (WhatsApp): every member may change the name, description and picture,
-// unless an admin set it to "Only admins". The panel enforces the same rule.
+// "Edit group info" (WhatsApp): only admins may change the name, description and picture, as
+// every group starts, unless an admin opened it to "All members". A conversation without the
+// field (an older panel) counts as only admins: that panel let only admins change the name and
+// description, and members lose the picture change there too, so nobody gains a right.
+// The panel enforces the same rule.
+export const onlyAdminsEdit = (c: Conversation) => c.onlyAdminsEdit !== false;
 export const canEditInfo = (c?: Conversation | null) =>
   !!c &&
   c.kind === 'group' &&
   !c.left &&
-  (c.role === 'admin' || !c.onlyAdminsEdit);
+  (c.role === 'admin' || !onlyAdminsEdit(c));
 
 // Names compared the way the phone's language sorts them (Arabic and English both), ignoring
 // case and accents. Hermes has Intl.Collator; plain comparison is the fallback.

@@ -240,8 +240,8 @@ describe('members', () => {
 });
 
 describe('edit group info', () => {
-  it('only admins: a member sees no pencil and no camera', async () => {
-    mockConvs.set('g1', group({onlyAdminsEdit: true}));
+  it('only admins (the default, also when the panel sends nothing): a member sees no pencil and no camera', async () => {
+    mockConvs.set('g1', group());
     const r = await draw(nav());
     expect(byLabel(r, 'Edit group name')).toHaveLength(0);
     expect(byLabel(r, 'Edit description')).toHaveLength(0);
@@ -250,24 +250,25 @@ describe('edit group info', () => {
     expect(texts(r)).toContain("Only admins can edit this group's info");
   });
 
-  it('all members: a member gets the pencil and the camera', async () => {
-    mockConvs.set('g1', group());
+  it('all members (opened by an admin): a member gets the pencil and the camera', async () => {
+    mockConvs.set('g1', group({onlyAdminsEdit: false}));
     const r = await draw(nav());
     expect(byLabel(r, 'Edit group name')).toHaveLength(1);
     expect(byLabel(r, 'Change group picture')).toHaveLength(1);
   });
 
-  it('an admin switches it to only admins', async () => {
-    mockConvs.set('g1', group({role: 'admin'}));
+  it('an admin sees only admins and the pencil, and opens it to all members', async () => {
+    mockConvs.set('g1', group({role: 'admin', onlyAdminsEdit: true}));
     const r = await draw(nav());
-    expect(texts(r).join('|')).toContain('All members');
+    expect(byLabel(r, 'Edit group name')).toHaveLength(1);
+    expect(texts(r).join('|')).toContain('Only admins');
     await press(r, 'Edit group info');
-    await pressRow(r, 'Only admins');
-    expect(mockMessenger.groupAction).toHaveBeenCalledWith('groups.update', {conversationId: 'g1', onlyAdminsEdit: true});
+    await pressRow(r, 'All members');
+    expect(mockMessenger.groupAction).toHaveBeenCalledWith('groups.update', {conversationId: 'g1', onlyAdminsEdit: false});
   });
 
   it('pencil, Save: saves only on Save; an error keeps the text; Cancel drops it', async () => {
-    mockConvs.set('g1', group());
+    mockConvs.set('g1', group({onlyAdminsEdit: false}));
     const r = await draw(nav());
     await press(r, 'Edit group name');
     const field = () => r.root.findAll(n => n.type === TextInput && n.props.accessibilityLabel === 'Group name')[0];
@@ -292,7 +293,7 @@ describe('edit group info', () => {
   });
 
   it('an empty name is not sent', async () => {
-    mockConvs.set('g1', group());
+    mockConvs.set('g1', group({role: 'admin'}));
     const r = await draw(nav());
     await press(r, 'Edit group name');
     const field = r.root.findAll(n => n.type === TextInput && n.props.accessibilityLabel === 'Group name')[0];
