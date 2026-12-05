@@ -9,6 +9,8 @@ import {Alert, TextInput} from 'react-native';
 const mockMessenger: any = {
   me: 'me@dm.sa',
   people: new Map(),
+  peopleVersion: () => 0,
+  loadDirectory: jest.fn(async () => {}),
   createGroup: jest.fn(async () => 'g9'),
   groupAction: jest.fn(async () => ({})),
   openDirect: jest.fn(async () => 'd1'),
