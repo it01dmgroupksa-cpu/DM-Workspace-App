@@ -2,6 +2,7 @@ import {useCallback, useEffect, useState} from 'react';
 import {Alert, AppState, Platform} from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {appName} from './appName';
 
 // Face ID / Touch ID / fingerprint sign-in for the workspace and Messenger: both use the
 // same ERP username and password. After a password sign-in the person is offered it; the
@@ -75,7 +76,7 @@ export async function loadCredentials(): Promise<Credentials | null> {
   try {
     const raw = await SecureStore.getItemAsync(
       KEY,
-      secure('Sign in to DM Workspace'),
+      secure(`Sign in to ${appName()}`),
     );
     return raw ? JSON.parse(raw) : null;
   } catch {
@@ -116,7 +117,7 @@ export async function offerBiometric(username: string, password: string) {
   if (declined === username) return;
   Alert.alert(
     `Use ${label} to sign in?`,
-    `Next time, sign in to DM Workspace and Messenger with ${label} instead of typing your password.`,
+    `Next time, sign in to ${appName()} and Messenger with ${label} instead of typing your password.`,
     [
       {
         text: 'Not now',

@@ -11,6 +11,7 @@ import {
   isNewer,
   type Installed,
 } from '../appInstaller';
+import {appName, offerName} from '../../appName';
 
 // A failed background download tries again this much later (then at the next start).
 const RETRY_MS = 5 * 60_000;
@@ -89,7 +90,7 @@ export function AppUpdatePrompt() {
       const result = await installUpdate(now, installed, file);
       if (result === 'needs-permission') {
         waitingForPermission.current = true;
-        setNote('Turn on "Allow from this source" for DM Workspace, then come back. The update continues by itself.');
+        setNote(`Turn on "Allow from this source" for ${appName()}, then come back. The update continues by itself.`);
       } else if (result === 'browser')
         setNote('The update is downloading in your browser. When it finishes, open the file and tap Install.');
       else if (typeof result === 'object') setNote(result.problem);
@@ -119,7 +120,7 @@ export function AppUpdatePrompt() {
         <View style={styles.card} accessibilityViewIsModal>
           <Text style={styles.title}>Update application</Text>
           <Text style={styles.body}>
-            DM Workspace {offer.versionName} is ready
+            {offerName(offer.versionCode)} {offer.versionName} is ready
             {path ? '' : ` (${Math.round(offer.size / 1024 / 1024)} MB download)`}. Your chats and
             sign-in stay as they are.
           </Text>

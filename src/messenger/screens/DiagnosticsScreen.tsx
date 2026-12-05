@@ -24,6 +24,7 @@ import {BRAND} from '../config';
 import {nativeCalls, type Diagnostics} from '../nativeCalls';
 import {thisDevice} from '../device';
 import type {MessengerStack} from '../navigation';
+import {appName} from '../../appName';
 
 // "Call check" (the calling settings): everything on this phone that can stop a call
 // ringing or connecting, each with a light, why it matters, and a button that fixes it.
@@ -290,7 +291,7 @@ export function DiagnosticsScreen({
 
   const share = () =>
     Share.share({
-      message: `DM Workspace call check\n${d?.device} · Android ${d?.android} · app ${d?.appVersion}\n\n${events}`,
+      message: `${appName()} call check\n${d?.device} · Android ${d?.android} · app ${d?.appVersion}\n\n${events}`,
     }).catch(() => {});
 
   const list = IOS

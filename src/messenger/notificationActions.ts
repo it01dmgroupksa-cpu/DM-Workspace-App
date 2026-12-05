@@ -11,6 +11,7 @@ import {
 import {dismissChatNotifications} from './notify';
 import {transient} from './outbox';
 import type {Messenger} from './store';
+import {appName} from '../appName';
 
 // Reply and Mark as read on a message notification, like WhatsApp. The panel tags every
 // message push with the "message" category (apps/ceopanel/lib/messenger/push.ts).
@@ -204,7 +205,7 @@ export async function deliver(item: QueuedReply) {
           `reply-${item.clientId}`,
           item.conversationId,
           'Reply not sent yet',
-          `To ${item.chat}: no connection. It will be sent when you open DM Workspace.\n“${short(item.body)}”`,
+          `To ${item.chat}: no connection. It will be sent when you open ${appName()}.\n“${short(item.body)}”`,
         );
         // The app is open (Android's Reply opens it): try again by itself.
         if (AppState.currentState === 'active')
@@ -271,7 +272,7 @@ async function waitNotice(item: QueuedReply) {
     identifier: `reply-${item.clientId}`,
     content: {
       title: 'Reply not sent yet',
-      body: `To ${item.chat}. Open DM Workspace to send it.\n“${short(item.body)}”`,
+      body: `To ${item.chat}. Open ${appName()} to send it.\n“${short(item.body)}”`,
       data: noticeData(item.conversationId),
       sound: 'default',
     },

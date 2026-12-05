@@ -31,6 +31,7 @@ import {onBeforeSignOut} from './session';
 import {reportEvent, setReportUser} from './telemetry';
 import {useMessenger, type Messenger} from './store';
 import type {Call} from './types';
+import {appName} from '../appName';
 
 const TOKEN_KEY = 'messenger.pushToken';
 const BATTERY_KEY = 'messenger.askedBattery';
@@ -134,7 +135,7 @@ async function askBatteryOnce() {
   await AsyncStorage.setItem(BATTERY_KEY, '1').catch(() => {});
   Alert.alert(
     'Ring reliably',
-    'So calls ring even when DM Workspace is closed, allow it to run in the background.',
+    `So calls ring even when ${appName()} is closed, allow it to run in the background.`,
     [
       {text: 'Not now', style: 'cancel'},
       {text: 'Allow', onPress: () => nativeCalls.requestBatteryExemption()},

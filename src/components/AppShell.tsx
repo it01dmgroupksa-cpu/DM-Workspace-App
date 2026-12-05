@@ -14,6 +14,7 @@ import {
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Line} from 'react-native-svg';
 import {ChatIcon} from './icons';
+import {appName} from '../appName';
 
 // The app's sidebar (☰) and the round Chat button, which replace the bottom bar.
 // Built from plain React Native views and Animated only, so it ships as a silent
@@ -144,7 +145,7 @@ export function AppShell({
               <Text style={styles.avatarText}>{initials || 'DM'}</Text>
             </View>
             <Text style={styles.headName} numberOfLines={1}>
-              {name || 'DM Workspace'}
+              {name || appName()}
             </Text>
             {subtitle ? (
               <Text style={styles.headSub} numberOfLines={1}>

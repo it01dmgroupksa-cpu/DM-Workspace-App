@@ -42,6 +42,7 @@ import {
   offerBiometric,
   useBiometric,
 } from '../biometric';
+import {appName} from '../appName';
 
 const LoginScreen = () => {
   const navigation = useNavigation();
@@ -256,7 +257,7 @@ const loginFailed = async (error, viaBiometric) => {
 
   const handleContactSupport = () => {
     const email = 'itadmin@dmgroupksa.com';
-    const subject = 'Issue Signing Into DM Workspace App';
+    const subject = `Issue Signing Into ${appName()} App`;
     const mailtoURL = `mailto:${email}?subject=${encodeURIComponent(subject)}`;
 
     Linking.openURL(mailtoURL).catch(err =>
