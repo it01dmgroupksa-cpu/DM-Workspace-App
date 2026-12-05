@@ -33,6 +33,8 @@ export type OutItem = {
   // from a photo on this phone, swapped for the panel's small WebP once sent.
   sticker?: boolean;
   stickerId?: string;
+  // A location: sent through the same queue as a message (body is its address or coordinates).
+  location?: {lat: number; lng: number; accuracy?: number; address?: string};
   // A company sticker: sent by its id (no upload); url is its picture while it waits.
   companySticker?: {id: string; url: string};
   fileId?: string; // uploaded already: a retry only sends the message

@@ -32,7 +32,8 @@ import {convTitle, dayLabel, lastSeen, personOf, shortName, time} from '../forma
 import {useMessenger} from '../store';
 import {useCalls} from '../calls';
 import type {MessengerStack} from '../navigation';
-import type {Message} from '../types';
+import type {Message, MessageLocation} from '../types';
+import {captionOf} from '../photo/files';
 import {canForwardToWhatsApp, forwardToWhatsApp} from '../whatsapp';
 import {Avatar} from '../components/Avatar';
 import {Bubble} from '../components/Bubble';
@@ -613,17 +614,25 @@ export function ChatScreen({
       Alert.alert('Messenger', error.message);
     }
   }
-  // A reply being written, and the caption from the photo review, go with the first file
-  // (photo, document or voice note), as in WhatsApp; the rest of a batch are plain.
+  // A reply being written goes with the first file (photo, document or voice note), as in
+  // WhatsApp. Each photo from the review carries its own caption; a caption given for the whole
+  // batch goes with the first file (captionOf).
   function sendFiles(files: PickedFile[], voice: boolean, target: string, caption = '') {
     const reply = target === id ? replyTo : null;
     if (reply) setReplyTo(null);
     list.current?.scrollToOffset({offset: 0, animated: true});
-    files.forEach((f, i) =>
+    files.forEach((f, i) => {
+      const own = captionOf(f, i, caption);
       messenger
-        .sendFile(target, f, voice, i === 0 ? reply : null, i === 0 ? caption : '')
-        .catch(error => Alert.alert('Messenger', error.message)),
-    );
+        .sendFile(target, own.file, voice, i === 0 ? reply : null, own.caption)
+        .catch(error => Alert.alert('Messenger', error.message));
+    });
+  }
+  function sendLocation(location: MessageLocation) {
+    const reply = replyTo;
+    setReplyTo(null);
+    list.current?.scrollToOffset({offset: 0, animated: true});
+    messenger.sendLocation(id, location, reply);
   }
   function sendSticker(sticker: Sticker) {
     const reply = replyTo;
@@ -800,7 +809,7 @@ export function ChatScreen({
             .catch(error => Alert.alert('Pin', error.message)),
       });
     }
-    if (limits.translation && m.body) {
+    if (limits.translation && m.body && m.kind !== 'location') {
       if (m.translation)
         items.push({
           label: 'Show original',
@@ -1195,6 +1204,8 @@ export function ChatScreen({
             onSend={send}
             onFiles={sendFiles}
             onPoll={c.peer === ASSISTANT ? undefined : sendPoll}
+            onLocation={c.peer === ASSISTANT ? undefined : sendLocation}
+            maxLength={limits.body}
             stickers={c.peer === ASSISTANT ? undefined : messenger.stickers}
             onSticker={c.peer === ASSISTANT ? undefined : sendSticker}
             onCutout={file => messenger.removeBackground(id, file)}

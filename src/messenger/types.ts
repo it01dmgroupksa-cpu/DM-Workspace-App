@@ -31,6 +31,9 @@ export type Poll = {
   options: {id: number; text: string}[];
   votes: {user: string; option: number}[];
 };
+// A shared location (kind "location"): where the sender was, as their phone found it
+// (accuracy in metres). The panel's lib/messenger/store.ts, Location.
+export type MessageLocation = {lat: number; lng: number; accuracy?: number; address?: string};
 // The panel's POLL_LIMITS: checked here first so a poll is never refused after it shows.
 export const POLL_LIMITS = {question: 255, option: 100, minOptions: 2, maxOptions: 12} as const;
 export type Message = {
@@ -38,13 +41,15 @@ export type Message = {
   conversationId: string;
   sender: string;
   clientId?: string;
-  kind: 'text' | 'image' | 'file' | 'voice' | 'system' | 'poll';
+  kind: 'text' | 'image' | 'file' | 'voice' | 'system' | 'poll' | 'location';
   // A sticker (kind "image"): shown on its own, without a bubble, as in WhatsApp.
   sticker?: boolean;
   body: string;
   // A poll (kind "poll"; body is the question): its options, whether several answers
   // are allowed, and every vote (the panel's lib/messenger/store.ts, Poll).
   poll?: Poll | null;
+  // A location (kind "location"; body is its address or coordinates, for older apps).
+  location?: MessageLocation | null;
   forwarded?: boolean;
   byAssistant?: boolean;
   // Posted by the CEO agent: its chat, and the answer's run or the approval card's request.
