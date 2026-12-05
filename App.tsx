@@ -15,7 +15,8 @@ import {
   AnnouncementIcon,
   UserIcon,
   TripIcon,
-  WebviewIcon
+  WebviewIcon,
+  DashboardIcon
 } from './src/components/icons';
 import AttendanceManagement from './src/components/AttendanceManagement';
 import LeaveManagement from './src/components/LeaveManagement';
@@ -32,6 +33,8 @@ import EmployeeProfile from './src/components/EmployeeProfile';
 import MaterialsServiceRequestForm from './src/components/MaterialsServiceRequestForm';
 import DeliveryTrip from './src/components/DeliveryTrip';
 import DMWebView from './src/components/DMWebViewScreen';
+import CEOCommandCentre from './src/components/CEOCommandCentreScreen';
+import { canSeeCEO } from './src/ceo/ceoCommandCentre';
 import { EmployeeProvider, EmployeeContext } from './src/context/EmployeeContext';
 import {
   MessengerRoot,
@@ -55,6 +58,7 @@ interface Flags {
   showPurchaseRFQ: boolean;
   showChat: boolean;
   showDelivery: boolean;
+  showCEO: boolean;
 }
 
 type Page = MenuItem & { component: React.ComponentType<any> };
@@ -63,7 +67,8 @@ const menuButton = () => <MenuButton />;
 const noTabBar = () => null;
 
 // Every page of the app, in sidebar order. Delivery, Sales and Purchase RFQ only for
-// the staff ERP allows them (the Employee record's custom_* flags).
+// the staff ERP allows them (the Employee record's custom_* flags); the CEO Command Centre
+// only for the two CEO accounts.
 function pagesFor(flags: Flags): Page[] {
   const pages: (Page | false)[] = [
     { name: 'Attendance', label: 'Attendance', Icon: AttendanceIcon, component: AttendanceManagement },
@@ -78,6 +83,7 @@ function pagesFor(flags: Flags): Page[] {
     { name: 'MaterialsServiceRequestForm', label: 'Request Form', Icon: RequestFormIcon, component: MaterialsServiceRequestForm, section: 'My work' },
     { name: 'DMOfficialMemo', label: 'Official Memo', Icon: AnnouncementIcon, component: DMOfficialMemo, section: 'Company' },
     { name: 'EmployeeProfile', label: 'Profile', Icon: UserIcon, component: EmployeeProfile, section: 'Company' },
+    flags.showCEO && { name: 'CEOCommandCentre', label: 'CEO Command Centre', Icon: DashboardIcon, component: CEOCommandCentre, section: 'Company' },
     { name: 'DMWebView', label: 'Web View', Icon: WebviewIcon, component: DMWebView, section: 'Company' },
   ];
   return pages.filter(Boolean) as Page[];
@@ -97,11 +103,12 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
     showPurchaseRFQ: employeeDetails?.custom_allow_purchase_rfq || false,
     showChat: employeeDetails?.custom_allow_chat_module || false,
     showDelivery: employeeDetails?.custom_delivery_trip || false,
+    showCEO: canSeeCEO(employeeDetails?.user_id),
   };
   const pages = useMemo(
     () => pagesFor(flags),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [flags.showSales, flags.showPurchaseRFQ, flags.showDelivery],
+    [flags.showSales, flags.showPurchaseRFQ, flags.showDelivery, flags.showCEO],
   );
 
   return (
