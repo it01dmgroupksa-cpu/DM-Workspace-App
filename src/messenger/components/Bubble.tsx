@@ -1,5 +1,5 @@
 import React, {memo} from 'react';
-import {ActivityIndicator, Alert, Image, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Alert, Image, Platform, Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Circle} from 'react-native-svg';
 import {Ionicons} from '@expo/vector-icons';
 import {ASSISTANT, BRAND} from '../config';
@@ -13,7 +13,7 @@ import {
   ticks,
   time,
 } from '../format';
-import type {Conversation, Message, Person} from '../types';
+import type {Conversation, FileInfo, Message, Person} from '../types';
 import {RichText} from './RichText';
 import {SwipeToReply} from './SwipeToReply';
 import {VoicePlayer} from './VoicePlayer';
@@ -21,6 +21,12 @@ import {AgentCard} from './AgentCard';
 import {TravelCard} from './TravelCard';
 import {PollCard} from './Poll';
 import {saveFile} from '../downloads';
+import {useMessengerActions} from '../store';
+import {ChatImage, mediaLength} from './ChatImage';
+
+// Which link of a file a picture shows: the photo itself, or a video's poster frame.
+const photoLink = (file: FileInfo) => file.url;
+const posterLink = (file: FileInfo) => file.thumbnail;
 
 type Props = {
   m: Message;
@@ -64,6 +70,9 @@ function PendingMedia({
   const uri = m.upload!.uri;
   const video = /^video\//.test(m.upload!.mime);
   const [ratio, setRatio] = React.useState(video ? 1.78 : 1.33);
+  // Android's image loader draws a frame of a video file on the phone. iOS's would read the
+  // whole video into memory and fail, so an iPhone shows a camera icon until the panel's poster.
+  const [noFrame, setNoFrame] = React.useState(Platform.OS !== 'android');
   React.useEffect(() => {
     if (video) return;
     let live = true;
@@ -81,10 +90,12 @@ function PendingMedia({
   const pct = progress !== undefined && progress < 1 ? progress : undefined;
   return (
     <View style={[styles.image, styles.pending, {aspectRatio: ratio}]}>
-      {video ? (
+      {video && noFrame ? (
         <View style={[StyleSheet.absoluteFill, styles.pendingVideo]}>
           <Ionicons name="videocam" size={40} color="rgba(255,255,255,0.7)" />
         </View>
+      ) : video ? (
+        <Image source={{uri}} style={StyleSheet.absoluteFill} onError={() => setNoFrame(true)} />
       ) : (
         <Image source={{uri}} style={StyleSheet.absoluteFill} blurRadius={m.failed ? 0 : 2} />
       )}
@@ -167,6 +178,8 @@ export const Bubble = memo(function Bubble({
   onReactions,
   onReply,
 }: Props) {
+  // Links expire: a download asks for a working one first.
+  const actions = useMessengerActions();
   // An approval card from the CEO agent: its own bubble with Approve / Reject.
   if (m.sender === ASSISTANT && m.agent?.requestId && !m.deleted) return <AgentCard m={m} />;
   // An air ticket sent for the CEO's approval.
@@ -281,7 +294,11 @@ export const Bubble = memo(function Bubble({
           delayLongPress={HOLD}
           style={[styles.sticker, highlight && styles.flash]}
           accessibilityLabel={m.forwarded ? 'Forwarded sticker' : 'Sticker'}>
-          {uri ? <Image source={{uri}} style={styles.stickerImage} resizeMode="contain" /> : null}
+          {f.url ? (
+            <ChatImage m={m} pick={photoLink} style={styles.stickerImage} resizeMode="contain" />
+          ) : uri ? (
+            <Image source={{uri}} style={styles.stickerImage} resizeMode="contain" />
+          ) : null}
           <View style={[styles.stickerMeta, mine ? {right: 2} : {left: 2}]}>
             {m.forwarded ? <Ionicons name="arrow-redo" size={11} color="#fff" /> : null}
             <Text style={styles.stickerTime}>{time(m.createdAt)}</Text>
@@ -422,8 +439,9 @@ export const Bubble = memo(function Bubble({
               </View>
             ) : f && m.kind === 'image' ? (
               <Pressable onPress={() => onView(m)} onLongPress={hold} delayLongPress={HOLD}>
-                <Image
-                  source={{uri: f.url}}
+                <ChatImage
+                  m={m}
+                  pick={photoLink}
                   style={[
                     styles.image,
                     {
@@ -438,11 +456,42 @@ export const Bubble = memo(function Bubble({
             ) : f && m.kind === 'voice' ? (
               <VoicePlayer m={m} me={me} memberCount={conv.memberCount} />
             ) : f && /^video\//.test(f.mime || '') ? (
-              <Pressable onPress={() => onView(m)} onLongPress={hold} delayLongPress={HOLD} style={styles.video}>
-                <Ionicons name="play-circle" size={54} color="#fff" />
-                <Text style={styles.videoName} numberOfLines={1}>
-                  {f.name} · {fileSize(f.size)}
-                </Text>
+              // The poster frame and length come from the panel a few seconds after sending.
+              <Pressable
+                onPress={() => onView(m)}
+                onLongPress={hold}
+                delayLongPress={HOLD}
+                style={[
+                  styles.video,
+                  f.width && f.height
+                    ? {height: undefined, aspectRatio: Math.max(0.6, Math.min(1.8, f.width / f.height))}
+                    : null,
+                ]}>
+                {f.thumbnail ? (
+                  <ChatImage
+                    m={m}
+                    pick={posterLink}
+                    boxStyle={StyleSheet.absoluteFill}
+                    style={styles.poster}
+                    fallback={<View style={styles.posterGone} />}
+                  />
+                ) : null}
+                <View style={styles.play}>
+                  <Ionicons name="play" size={28} color="#fff" style={{marginLeft: 3}} />
+                </View>
+                {f.duration !== undefined ? (
+                  <View style={styles.videoMeta}>
+                    <Ionicons name="videocam" size={13} color="#fff" />
+                    <Text style={styles.videoMetaText}>{mediaLength(f.duration)}</Text>
+                    <Text style={[styles.videoMetaText, styles.grow, {textAlign: 'right'}]}>
+                      {fileSize(f.size)}
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={styles.videoName} numberOfLines={1}>
+                    {f.name} · {fileSize(f.size)}
+                  </Text>
+                )}
               </Pressable>
             ) : f ? (
               // A PDF opens in Messenger's viewer; another file is saved only when the panel allows it.
@@ -454,7 +503,9 @@ export const Bubble = memo(function Bubble({
                   f.mime === 'application/pdf'
                     ? onView(m)
                     : f.canDownload !== false
-                    ? saveFile(f).catch(error => Alert.alert('Download', error.message))
+                    ? (actions ? actions.freshFile(m) : Promise.resolve(f))
+                        .then(saveFile)
+                        .catch(error => Alert.alert('Download', error.message))
                     : Alert.alert('Downloads are not permitted.')
                 }>
                 <Ionicons name="document-text" size={26} color={BRAND.accent} />
@@ -589,6 +640,32 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 3,
   },
+  poster: {width: '100%', height: '100%', borderRadius: 8},
+  posterGone: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 8, backgroundColor: '#1f2c33'},
+  play: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  videoMeta: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingTop: 10,
+    paddingBottom: 5,
+    borderBottomLeftRadius: 8,
+    borderBottomRightRadius: 8,
+    backgroundColor: 'rgba(0,0,0,0.3)',
+  },
+  videoMetaText: {color: '#fff', fontSize: 12, fontWeight: '600'},
   videoName: {
     position: 'absolute',
     bottom: 6,

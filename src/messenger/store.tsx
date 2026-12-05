@@ -41,7 +41,8 @@ import {
 } from './agent';
 import {loadBlocked, saveBlocked, sendReport, syncBlockedCalls} from './blocks';
 import {createStickerLibrary, type CompanySticker, type Sticker} from './stickers/library';
-import type {Call, Conversation, Limits, Message, Person} from './types';
+import type {Call, Conversation, FileInfo, Limits, Message, Person} from './types';
+import {linkExpiring} from './links';
 
 type Thread = {
   list: Message[];
@@ -60,7 +61,7 @@ const QUIET_RECONNECT = 4_000;
 
 const DEFAULT_LIMITS: Limits = {
   body: 4000,
-  fileBytes: 100 * 1048576,
+  fileBytes: 200 * 1048576,
   editMinutes: 15,
   deleteForAllHours: 48,
   translation: false,
@@ -549,6 +550,8 @@ export function createMessenger(me: string, render: () => void) {
       if (!state.agent) loadAgent();
       delivered();
       if (state.active) markRead(state.active);
+      // Back after hours away: the open chat's photos and files get working links.
+      if (state.active) refreshLinks(state.active);
     } else {
       endStream('background');
       if (grace) clearTimeout(grace);
@@ -1186,6 +1189,106 @@ export function createMessenger(me: string, render: () => void) {
         : list.map(p => (p.id === m.id ? {...p, ...m} : p)),
     );
   }
+  // ---------- file links ----------
+  // The panel's file links expire (links.ts). The open chat asks for fresh ones before they do:
+  // when it opens, when the app comes back to the screen, and every 10 minutes while it stays
+  // open. A photo or file that fails to load asks for its own (freshFile). New links are merged
+  // into the messages by id, so the list, its order, its scroll and pending messages stay.
+  const linkRefresh = new Map<string, Promise<void>>(); // chat -> a refresh under way
+  const forcedAt = new Map<string, number>(); // message -> when its link was last forced
+  let linkOperation = true; // false: the ERP relay is older than files.link
+  function applyFiles(conversationId: string, files: Record<string, FileInfo>) {
+    let changed = false;
+    const merge = (list: Message[]) => {
+      for (let i = 0; i < list.length; i++) {
+        const file = files[list[i].id];
+        if (!file || !list[i].file) continue;
+        list[i] = {...list[i], file: {...list[i].file!, ...file}};
+        changed = true;
+      }
+    };
+    const th = threads.get(conversationId);
+    if (th) merge(th.list);
+    const pinned = pins.get(conversationId);
+    if (pinned) {
+      const copy = [...pinned];
+      merge(copy);
+      pins.set(conversationId, copy);
+    }
+    if (changed) bump();
+  }
+  // Fresh links for these messages, put into the chat. An older ERP relay without files.link:
+  // the chat's latest page brings fresh links for the messages it has.
+  async function loadLinks(conversationId: string, ids: string[]) {
+    const files: Record<string, FileInfo> = {};
+    try {
+      if (!linkOperation) throw withStatus('This messenger operation is not available', 403);
+      for (let i = 0; i < ids.length; i += 200) {
+        const result = await relay<{files: Record<string, FileInfo>}>('files.link', {
+          conversationId,
+          messageIds: ids.slice(i, i + 200),
+        });
+        Object.assign(files, result.files);
+      }
+    } catch (error: any) {
+      if (!/operation is not available/i.test(error?.message || '')) throw error;
+      linkOperation = false;
+      const {messages} = await relay<{messages: Message[]}>('messages.list', {conversationId});
+      for (const m of messages) if (m.file && ids.includes(m.id)) files[m.id] = m.file;
+    }
+    applyFiles(conversationId, files);
+    return files;
+  }
+  const hasLink = (m: Message) =>
+    !!m.file?.url && !m.pending && !m.failed && !m.id.startsWith('local-');
+  function refreshLinks(conversationId: string) {
+    const running = linkRefresh.get(conversationId);
+    if (running) return running;
+    const now = Date.now();
+    const ids = [
+      ...new Set(
+        [...thread(conversationId).list, ...(pins.get(conversationId) || [])]
+          .filter(m => hasLink(m) && linkExpiring(m.file, now))
+          .map(m => m.id),
+      ),
+    ];
+    if (!ids.length) return Promise.resolve();
+    const job = loadLinks(conversationId, ids)
+      .then(() => undefined)
+      .catch(() => {
+        /* offline: the next open, return to the app or timer tries again */
+      })
+      .finally(() => linkRefresh.delete(conversationId));
+    linkRefresh.set(conversationId, job);
+    return job;
+  }
+  const linkTimer = setInterval(() => {
+    if (state.foreground && state.active) refreshLinks(state.active);
+  }, 10 * 60_000);
+  const latestOf = (m: Message) =>
+    threads.get(m.conversationId)?.list.find(x => x.id === m.id) ||
+    pins.get(m.conversationId)?.find(x => x.id === m.id) ||
+    m;
+  // This message's file with a link that works now: the copy on hand while its link has time
+  // left, otherwise a fresh one from the panel. force: the link just failed to load, so ask
+  // even if it looks valid (at most once in 30 seconds per message). Never throws for a lost
+  // connection: the file on hand comes back and the caller's retry tries again.
+  async function freshFile(m: Message, options: {force?: boolean} = {}): Promise<FileInfo> {
+    const current = latestOf(m);
+    const file = current.file || m.file;
+    if (!file) throw new Error('This message has no file.');
+    if (!hasLink(current)) return file;
+    const now = Date.now();
+    const recently = now - (forcedAt.get(m.id) || 0) < 30_000;
+    if (recently || (!options.force && !linkExpiring(file, now, 5 * 60_000))) return file;
+    if (options.force) forcedAt.set(m.id, now);
+    try {
+      const files = await loadLinks(m.conversationId, [m.id]);
+      return files[m.id] ? {...file, ...files[m.id]} : latestOf(m).file || file;
+    } catch {
+      return file;
+    }
+  }
   async function membersOf(id: string) {
     const known = members.get(id);
     if (known) return known;
@@ -1338,6 +1441,7 @@ export function createMessenger(me: string, render: () => void) {
     closed = true;
     netinfo();
     clearInterval(reconcile);
+    clearInterval(linkTimer);
     offSignOut();
     if (bootTimer) clearTimeout(bootTimer);
     if (outboxTimer) clearTimeout(outboxTimer);
@@ -1409,6 +1513,7 @@ export function createMessenger(me: string, render: () => void) {
       if (id) {
         markRead(id);
         loadPins(id);
+        refreshLinks(id);
       }
     },
     setNearBottom(value: boolean) {
@@ -1423,6 +1528,9 @@ export function createMessenger(me: string, render: () => void) {
     onCall,
     // A message arriving from the live stream (also how tests deliver one).
     receive: onMessage,
+    // A message's file with a working link (photos, videos, voice notes, PDFs, downloads).
+    freshFile,
+    refreshLinks,
     me,
   };
 }
@@ -1433,6 +1541,12 @@ const Context = createContext<{
   version: number;
 } | null>(null);
 
+// The Messenger itself, without re-rendering on every change as useMessenger does: for a
+// part that only acts on it, such as a photo asking for a fresh link. Null while signed out.
+const Actions = createContext<Messenger | null>(null);
+export function useMessengerActions() {
+  return useContext(Actions);
+}
 // One Messenger per signed-in employee; none while Messenger is signed out.
 export function MessengerProvider({
   user,
@@ -1462,7 +1576,11 @@ export function MessengerProvider({
     return () => messenger.stop();
   }, [messenger]);
   const value = useMemo(() => ({messenger, version}), [messenger, version]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return (
+    <Actions.Provider value={messenger}>
+      <Context.Provider value={value}>{children}</Context.Provider>
+    </Actions.Provider>
+  );
 }
 // For screens shown only while signed in.
 export function useMessenger() {
