@@ -61,7 +61,11 @@ const mockMessenger: any = {
   discard: jest.fn(),
   react: jest.fn(async () => {}),
   pin: jest.fn(async () => {}),
-  forward: jest.fn(async (_m: any, targets: any[]) => targets.length),
+  edit: jest.fn(async () => {}),
+  forward: jest.fn(async (_m: any[], targets: any[], _note?: string) => ({
+    chats: targets.length,
+    failed: Promise.resolve([] as string[]),
+  })),
 };
 jest.mock('../src/messenger/store', () => ({
   useMessenger: () => ({messenger: mockMessenger, version: 1}),
@@ -254,9 +258,34 @@ describe('selecting messages in a chat', () => {
     await act(async () => {
       mockPicker.props.onToggle({conversationId: 'g9'});
     });
+    // My own note, sent after them in each chat.
+    const note = r.root.findAll(
+      n => n.props.accessibilityLabel === 'Add a message' && typeof n.props.onChangeText === 'function',
+    )[0];
+    await act(async () => note.props.onChangeText('see these'));
     await press(button('Send'));
-    expect(mockMessenger.forward.mock.calls.map((c: any[]) => c[0].id)).toEqual(['m1', 'm5']);
-    expect(mockMessenger.forward.mock.calls[0][1]).toEqual([{conversationId: 'g9'}]);
+    expect(mockMessenger.forward).toHaveBeenCalledTimes(1);
+    const [messages, targets, text] = mockMessenger.forward.mock.calls[0] as any[];
+    expect(messages.map((m: any) => m.id)).toEqual(['m1', 'm5']);
+    expect(targets).toEqual([{conversationId: 'g9'}]);
+    expect(text).toBe('see these');
+    // A confirmation that goes by itself, no pop-up to close.
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(
+      r.root.findAll(n => n.props.children === '2 messages forwarded to 1 chat').length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('forwards to up to 20 chats at once', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    await hold('m1');
+    await press(button('Forward'));
+    for (let i = 1; i <= 21; i++)
+      await act(async () => {
+        mockPicker.props.onToggle({conversationId: `g${i}`});
+      });
+    expect(mockPicker.props.selected).toHaveLength(20);
+    expect(Alert.alert).toHaveBeenCalledWith('Forward', 'You can forward to up to 20 chats at once.');
   });
 
   it("Android's Back ends selecting", async () => {
@@ -298,5 +327,23 @@ describe('selecting messages in a chat', () => {
     await hold('m4');
     await press(button('More options'));
     expect(labels()).toEqual(['Pin message', 'Report']);
+  });
+
+  it("an edit that couldn't be saved keeps the new text in the box, still editing, to retry", async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockMessenger.edit.mockRejectedValueOnce(new Error('No connection. Check your network.'));
+    await hold('m5');
+    await press(button('More options'));
+    const sheet = r.root.findAll(n => n.props.items && Array.isArray(n.props.items) && n.props.visible)[0];
+    await act(async () => sheet.props.items.find((i: any) => i.label === 'Edit').onPress());
+    const composer = () => r.root.findAll(n => typeof n.props.onSend === 'function' && 'editing' in n.props)[0];
+    expect(composer().props.editing.id).toBe('m5');
+    await act(async () => composer().props.onSend('Recent two, fixed', {users: [], all: false}));
+    expect(Alert.alert).toHaveBeenCalledWith('Messenger', 'No connection. Check your network.');
+    expect(composer().props.editing).toEqual(expect.objectContaining({id: 'm5', body: 'Recent two, fixed'}));
+    // Sending the same text again tries the edit again.
+    await act(async () => composer().props.onSend('Recent two, fixed', {users: [], all: false}));
+    expect(mockMessenger.edit).toHaveBeenCalledTimes(2);
+    expect(composer().props.editing).toBeNull();
   });
 });

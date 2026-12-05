@@ -82,10 +82,11 @@ export function canDeleteForEveryone(
   );
 }
 
-// Editing, as before: my text message, within the panel's edit time.
+// Editing: my text message, or the caption of my photo or file (not a sticker), within the
+// panel's edit time.
 export const canEdit = (m: Message, me: string, editMinutes: number, now = Date.now()) =>
   m.sender === me &&
-  m.kind === 'text' &&
+  (m.kind === 'text' || ((m.kind === 'image' || m.kind === 'file') && !m.sticker)) &&
   !m.deleted &&
   !unsent(m) &&
   now - +new Date(m.createdAt) < editMinutes * 60_000;

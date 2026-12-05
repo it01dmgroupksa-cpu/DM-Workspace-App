@@ -106,14 +106,21 @@ describe('selecting messages', () => {
     expect(canDeleteForEveryone([], ME, 48, false, now)).toBe(false);
   });
 
-  it('edits only my recent text message', () => {
+  it('edits only my recent text message, or the caption of my recent photo or file', () => {
     const now = Date.now();
     const recent = new Date(now - 60_000).toISOString();
+    const old = new Date(now - 16 * 60_000).toISOString();
     expect(canEdit(msg({sender: ME, createdAt: recent}), ME, 15, now)).toBe(true);
     expect(canEdit(msg({createdAt: recent}), ME, 15, now)).toBe(false);
-    expect(canEdit(msg({sender: ME, kind: 'image', createdAt: recent}), ME, 15, now)).toBe(false);
-    expect(
-      canEdit(msg({sender: ME, createdAt: new Date(now - 16 * 60_000).toISOString()}), ME, 15, now),
-    ).toBe(false);
+    expect(canEdit(msg({sender: ME, createdAt: old}), ME, 15, now)).toBe(false);
+    // Captions: photos and files, within the same time; not stickers, voice notes or polls.
+    expect(canEdit(msg({sender: ME, kind: 'image', createdAt: recent}), ME, 15, now)).toBe(true);
+    expect(canEdit(msg({sender: ME, kind: 'file', createdAt: recent}), ME, 15, now)).toBe(true);
+    expect(canEdit(msg({sender: ME, kind: 'image', createdAt: old}), ME, 15, now)).toBe(false);
+    expect(canEdit(msg({kind: 'image', createdAt: recent}), ME, 15, now)).toBe(false);
+    expect(canEdit(msg({sender: ME, kind: 'image', sticker: true, createdAt: recent}), ME, 15, now)).toBe(false);
+    expect(canEdit(msg({sender: ME, kind: 'voice', createdAt: recent}), ME, 15, now)).toBe(false);
+    expect(canEdit(msg({sender: ME, kind: 'poll', createdAt: recent}), ME, 15, now)).toBe(false);
+    expect(canEdit(msg({sender: ME, kind: 'image', pending: true, createdAt: recent}), ME, 15, now)).toBe(false);
   });
 });

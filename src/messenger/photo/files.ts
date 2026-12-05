@@ -38,5 +38,6 @@ export async function saveEdited(
     name: editedName(original.name),
     mime: 'image/jpeg',
     size,
+    compressed: true, // the editor's JPEG: the panel doesn't encode it again
   };
 }

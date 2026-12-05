@@ -56,6 +56,9 @@ export type PickedFile = {
   size: number;
   // Sent as a document: a photo keeps its full size and quality (the panel doesn't shrink it).
   original?: boolean;
+  // A JPEG the phone already compressed (the picker's quality, the photo editor): the panel
+  // doesn't encode it a second time when it is within the panel's photo size.
+  compressed?: boolean;
 };
 type Props = {
   conversationId: string;
@@ -412,6 +415,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             }`,
           mime: a.mimeType || (a.type === 'video' ? 'video/mp4' : 'image/jpeg'),
           size: a.fileSize || (await sizeOf(a.uri)),
+          compressed:
+            a.type !== 'video' && /^image\/jpe?g$/i.test(a.mimeType || 'image/jpeg'),
         })),
       );
       // Photos open in the preview first (crop, pen, drop some); videos alone go straight.
