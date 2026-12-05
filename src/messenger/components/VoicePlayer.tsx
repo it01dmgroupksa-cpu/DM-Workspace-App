@@ -16,6 +16,7 @@ import {
   useVoiceFor,
 } from '../voice';
 import {Waveform, shapeFor} from './Waveform';
+import {useBubbleSizes} from './bubbleSizes';
 
 // A voice note's bubble. The note plays in the app's one voice player (voice.ts), so it keeps
 // playing when this bubble scrolls away; this only shows and controls it.
@@ -29,6 +30,8 @@ export function VoicePlayer({
   memberCount: number;
 }) {
   const current = useVoiceFor(m.id);
+  // From the screen and the system font size, so a large font doesn't squeeze the waveform.
+  const {voice} = useBubbleSizes();
   const known = useDuration(m);
   const [width, setWidth] = useState(1);
   const bars = useMemo(() => shapeFor(m.id, 32), [m.id]);
@@ -57,7 +60,7 @@ export function VoicePlayer({
   const heard = mine ? playedByOthers(m, me, memberCount) : null;
   const fresh = unplayed(m, me);
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, {width: voice}]}>
       <Pressable
         onPress={() => toggle(m)}
         style={({pressed}) => [styles.play, pressed && {opacity: 0.7}]}
@@ -135,7 +138,6 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    width: 260,
     gap: 8,
     paddingVertical: 2,
   },
