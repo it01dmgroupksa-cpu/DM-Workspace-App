@@ -52,6 +52,7 @@ import {Sheet, type SheetItem} from '../components/Sheet';
 import {ConnectionBar} from '../components/ConnectionBar';
 import {useCallHistory} from '../callHistory';
 import {CallsList} from './CallsList';
+import {NowPlaying} from '../components/NowPlaying';
 
 type Hit = {
   id: string;
@@ -454,6 +455,7 @@ export function ChatsScreen({
         </View>
       ) : null}
       <ConnectionBar messenger={messenger} />
+      <NowPlaying />
       {tab === 'calls' && !archived ? (
         <CallsList messenger={messenger} history={history} onOpen={openCallChat} />
       ) : (

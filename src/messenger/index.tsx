@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useEffect} from 'react';
 import {ActivityIndicator, StyleSheet, View} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {createStackNavigator} from '@react-navigation/stack';
@@ -17,6 +17,7 @@ import {NewChatScreen} from './screens/NewChatScreen';
 import {SignInScreen} from './screens/SignInScreen';
 import {DiagnosticsScreen} from './screens/DiagnosticsScreen';
 import {installErrorReporting} from './telemetry';
+import {attachVoice} from './voice';
 
 // JavaScript errors reach Crashlytics alongside native crashes (telemetry.ts).
 installErrorReporting();
@@ -44,8 +45,15 @@ function Push() {
       <PushBridge />
       <ShareBridge />
       <AppUpdatePrompt />
+      <VoiceBridge />
     </>
   ) : null;
+}
+// Voice notes play in one player for the whole app (voice.ts), tied to the signed-in Messenger.
+function VoiceBridge() {
+  const messenger = useMaybeMessenger();
+  useEffect(() => (messenger ? attachVoice(messenger) : undefined), [messenger]);
+  return null;
 }
 
 // Wraps the whole app. Messenger follows its own sign-in (session.tsx), not the

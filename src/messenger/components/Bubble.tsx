@@ -436,7 +436,7 @@ export const Bubble = memo(function Bubble({
                 />
               </Pressable>
             ) : f && m.kind === 'voice' ? (
-              <VoicePlayer id={m.id} url={f.url!} />
+              <VoicePlayer m={m} me={me} memberCount={conv.memberCount} />
             ) : f && /^video\//.test(f.mime || '') ? (
               <Pressable onPress={() => onView(m)} onLongPress={hold} delayLongPress={HOLD} style={styles.video}>
                 <Ionicons name="play-circle" size={54} color="#fff" />

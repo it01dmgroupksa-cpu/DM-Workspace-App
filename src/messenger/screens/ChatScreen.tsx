@@ -37,6 +37,8 @@ import {Picker, type Target} from '../components/Picker';
 import {Sheet, type SheetItem} from '../components/Sheet';
 import {receivedId, type Sticker} from '../stickers/library';
 import {ConnectionBar} from '../components/ConnectionBar';
+import {NowPlaying} from '../components/NowPlaying';
+import {useNotesOnScreen} from '../voice';
 import {ReportModal, type ReportTarget} from '../components/ReportModal';
 import {ReactionsSheet} from '../components/ReactionsSheet';
 import {EmojiPicker} from '../components/EmojiPicker';
@@ -62,6 +64,8 @@ export function ChatScreen({
   const th = messenger.thread(id);
   const limits = messenger.state.limits;
   const list = useRef<FlatList<Row>>(null);
+  // The "now playing" bar shows when the playing voice note is scrolled out of sight.
+  const notesOnScreen = useNotesOnScreen<Row>(r => r.m?.id);
   const composer = useRef<ComposerHandle>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
@@ -646,6 +650,7 @@ export function ChatScreen({
         </Pressable>
       ) : null}
       <ConnectionBar messenger={messenger} />
+      <NowPlaying chatId={id} onJump={jumpTo} />
       {pinned5.length ? (
         <Pressable
           style={styles.pinBar}
@@ -684,6 +689,7 @@ export function ChatScreen({
             keyExtractor={r => r.key}
             initialNumToRender={20}
             windowSize={11}
+            {...notesOnScreen}
             keyboardShouldPersistTaps="handled"
             onEndReachedThreshold={0.4}
             onEndReached={() =>
@@ -967,7 +973,9 @@ export function ChatScreen({
                       {personOf(messenger.people, item.user).name}
                     </Text>
                     <Text style={styles.resultText}>
-                      {item.readAt
+                      {item.playedAt
+                        ? `Played ${dayLabel(item.playedAt)} ${time(item.playedAt)}`
+                        : item.readAt
                         ? `Read ${dayLabel(item.readAt)} ${time(item.readAt)}`
                         : item.deliveredAt
                         ? `Delivered ${dayLabel(item.deliveredAt)} ${time(
@@ -978,12 +986,16 @@ export function ChatScreen({
                   </View>
                   <Ionicons
                     name={
-                      item.readAt || item.deliveredAt
+                      item.playedAt
+                        ? 'mic'
+                        : item.readAt || item.deliveredAt
                         ? 'checkmark-done'
                         : 'checkmark'
                     }
                     size={18}
-                    color={item.readAt ? BRAND.read : BRAND.muted}
+                    color={
+                      item.playedAt || item.readAt ? BRAND.read : BRAND.muted
+                    }
                   />
                 </View>
               )}

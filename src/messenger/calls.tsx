@@ -31,6 +31,7 @@ import {
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import {beforeCallAudio, ringBack, shouldRingBack} from './ringback';
+import {setInCall as setVoiceInCall} from './voice';
 import {
   AudioSession,
   LiveKitRoom,
@@ -583,6 +584,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     nativeCalls.setProximity(true);
     return () => nativeCalls.setProximity(false);
   }, [voiceCall]);
+  // A voice note pauses for a call, and none starts during one (voice.ts).
+  const busy = !!s;
+  useEffect(() => {
+    setVoiceInCall(busy);
+  }, [busy]);
   useEffect(() => {
     if (!videoCall) return;
     nativeCalls.setPip(true);

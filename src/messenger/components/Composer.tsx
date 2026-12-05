@@ -47,6 +47,7 @@ import type {Sticker, StickerLibrary} from '../stickers/library';
 import {PhotoReview} from '../photo/PhotoReview';
 import {isPhoto} from '../photo/files';
 import {onHandOver, takeHandOver, type Shared} from '../share/inbox';
+import {close as stopVoice} from '../voice';
 
 export type PickedFile = {
   uri: string;
@@ -319,6 +320,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           'Allow microphone access to record a voice message.',
         );
       if (!live.current) return;
+      await stopVoice(); // a voice note playing stops for the recording
       await setAudioModeAsync({allowsRecording: true, playsInSilentMode: true});
       await recorder.prepareToRecordAsync();
       recorder.record();

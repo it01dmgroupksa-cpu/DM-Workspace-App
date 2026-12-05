@@ -18,6 +18,8 @@ export type FileInfo = {
   // The panel's file rule (lib/messenger/file-policy.ts): false means "don't offer saving it".
   // Missing (an older panel) means it may be saved. The panel refuses a download either way.
   canDownload?: boolean;
+  // Audio and video: the length in seconds, when the panel measured it at upload.
+  duration?: number;
 };
 export type Poll = {
   multiple: boolean;
@@ -57,6 +59,10 @@ export type Message = {
     deleted?: boolean;
   } | null;
   reactions: {user: string; emoji: string}[];
+  // A voice note: who played it and when (the panel's messages.played). The sender gets
+  // everyone; anyone else only their own play. Missing on older notes and older panels:
+  // then nothing is shown either way.
+  played?: {user: string; at: string}[];
   // Employees named with @, and whether it was "@all" (group admins only).
   mentions?: string[];
   mentionAll?: boolean;
