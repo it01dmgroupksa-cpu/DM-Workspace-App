@@ -218,7 +218,8 @@ export function PollComposer({
       presentationStyle="pageSheet">
       <KeyboardAvoidingView
         style={styles.screen}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        // Android runs edge to edge: the keyboard covers this window instead of shrinking it.
+        behavior="padding">
         <View style={styles.header}>
           <Pressable onPress={onClose} accessibilityLabel="Close" hitSlop={10}>
             <Ionicons name="close" size={26} color={BRAND.sub} />

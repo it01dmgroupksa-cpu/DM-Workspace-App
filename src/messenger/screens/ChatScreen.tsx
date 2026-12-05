@@ -6,13 +6,18 @@ import {
   Image,
   KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
+import {
+  SafeAreaProvider,
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import {GestureHandlerRootView} from 'react-native-gesture-handler';
 import {Ionicons} from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
@@ -49,7 +54,22 @@ type Row = {
   m?: Message;
   first?: boolean;
   unread?: number;
+  progress?: number; // my file uploading: how much is done
 };
+type ScrollWish = {index: number; viewPosition: number; animated: boolean; tries: number};
+
+// The first message that was unread when the chat opened: the first one from someone else
+// after the read position, or (without one) the last `unread` of theirs.
+function firstUnread(list: Message[], me: string, unread: number, readAt: string | null) {
+  const theirs = list.filter(
+    x => x.sender !== me && x.kind !== 'system' && !x.deleted && !x.pending,
+  );
+  if (readAt) {
+    const at = +new Date(readAt);
+    return theirs.find(x => +new Date(x.createdAt) > at)?.id || null;
+  }
+  return theirs[Math.max(0, theirs.length - unread)]?.id || null;
+}
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
 export function ChatScreen({
@@ -57,7 +77,7 @@ export function ChatScreen({
   navigation,
 }: StackScreenProps<MessengerStack, 'Chat'>) {
   const {id, focus} = route.params;
-  const {messenger, version} = useMessenger();
+  const {messenger} = useMessenger();
   const calls = useCalls();
   const me = messenger.me;
   const c = messenger.convs.get(id);
@@ -111,18 +131,63 @@ export function ChatScreen({
   const mentionable = memberIds
     .filter(u => u !== me)
     .map(u => personOf(messenger.people, u));
-  // "N unread messages" stays above the first message that was unread on opening,
-  // until the chat is closed.
-  const openUnread = useRef(c?.unread || 0);
-  const unreadFrom = useRef<string | null | undefined>(undefined);
+  const insets = useSafeAreaInsets();
+  // What was unread when the chat opened. "N unread messages" stays above the first of them
+  // until the chat is closed, and the chat opens there, as in WhatsApp (not when it opens
+  // at a message: a search hit, a notification). Taken before opening marks the chat read.
+  const opened = useRef({
+    id: '',
+    known: false,
+    unread: 0,
+    readAt: null as string | null,
+    from: undefined as string | null | undefined, // the first unread message, once known
+    fetching: false, // its part of the history is being loaded
+    placed: false, // the chat was scrolled to it
+  });
+  if (opened.current.id !== id || (!opened.current.known && c))
+    opened.current = {
+      id,
+      known: !!c,
+      unread: c?.unread || 0,
+      readAt: c?.readAt || null,
+      from: undefined,
+      fetching: false,
+      placed: !!focus,
+    };
+  const known = !!c;
+  // A chat this phone doesn't have (a notification for a group I was removed from, an old
+  // link): asked for once the app is ready, again when the connection comes back.
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    if (known || !messenger.state.ready) return;
+    let current = true;
+    messenger
+      .fetchConversation(id)
+      .then(result => current && setGone(result === 'gone'));
+    return () => {
+      current = false;
+    };
+  }, [id, known, messenger, messenger.state.ready, messenger.state.connection]);
 
   useEffect(() => {
+    if (!known) return;
     messenger.setActive(id);
     if (focus) jumpTo(focus);
     else if (!th.loaded || th.stale) messenger.loadMessages(id);
-    return () => messenger.setActive(null);
+    return () => messenger.leave(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, focus]);
+  }, [id, focus, known]);
+  // Back to this chat from one opened on top of it: it is the open chat again.
+  const atBottomRef = useRef(true);
+  useEffect(
+    () =>
+      navigation.addListener('focus', () => {
+        if (messenger.state.active === id || !messenger.convs.has(id)) return;
+        messenger.setActive(id);
+        messenger.setNearBottom(atBottomRef.current);
+      }),
+    [navigation, messenger, id],
+  );
   // A voice note being recorded is sent, not lost, when leaving the chat.
   useEffect(
     () =>
@@ -138,18 +203,40 @@ export function ChatScreen({
     return () => clearInterval(t);
   }, [c?.kind, c?.peer, messenger]);
 
+  // The first unread message isn't in what's loaded (more than a page came): load the
+  // history from it on, and a page before it.
+  const settledStart = th.list.find(m => !m.pending && !m.failed);
+  const unreadLoaded =
+    !opened.current.readAt ||
+    !th.more ||
+    (!!settledStart &&
+      +new Date(settledStart.createdAt) <= +new Date(opened.current.readAt));
+  useEffect(() => {
+    const o = opened.current;
+    if (o.placed || o.from !== undefined || o.fetching || !o.unread || !o.readAt) return;
+    if (!th.loaded || th.stale || th.loading || unreadLoaded) return;
+    o.fetching = true;
+    messenger.loadUnread(id, o.readAt);
+  }, [th.loaded, th.stale, th.loading, unreadLoaded, messenger, id]);
+
   // Oldest first with a day label before each day, then reversed for the inverted list.
+  // Rebuilt only when the thread's list changes (the store replaces it on every change), not
+  // for typing or upload progress.
+  const blockedCount = messenger.blockedCount();
   const rows = useMemo(() => {
     const out: Row[] = [];
     let day = '';
     let prev: Message | undefined;
-    if (unreadFrom.current === undefined && th.loaded && openUnread.current) {
-      const theirs = th.list.filter(
-        x => x.sender !== me && x.kind !== 'system' && !x.deleted,
-      );
-      unreadFrom.current =
-        theirs[Math.max(0, theirs.length - openUnread.current)]?.id || null;
-    }
+    const o = opened.current;
+    if (
+      o.from === undefined &&
+      o.unread &&
+      th.loaded &&
+      !th.stale &&
+      !th.loading &&
+      (unreadLoaded || o.fetching)
+    )
+      o.from = firstUnread(th.list, me, o.unread, o.readAt);
     for (const m of th.list) {
       // Messages from people I blocked are hidden.
       if (m.sender !== me && messenger.isBlocked(m.sender)) continue;
@@ -164,8 +251,8 @@ export function ChatScreen({
         prev.sender !== m.sender ||
         prev.kind === 'system' ||
         +new Date(m.createdAt) - +new Date(prev.createdAt) > 5 * 60_000;
-      if (m.id === unreadFrom.current) {
-        out.push({key: 'unread', unread: openUnread.current});
+      if (m.id === o.from) {
+        out.push({key: 'unread', unread: o.unread});
         prev = undefined;
       }
       out.push({
@@ -176,9 +263,72 @@ export function ChatScreen({
       prev = m;
     }
     return out.reverse();
-    // The store changes in place and bumps `version` on every change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version, id, me]);
+  }, [th.list, th.loaded, th.stale, th.loading, unreadLoaded, id, me, blockedCount]);
+  // Upload progress goes only to the bubble uploading: the other rows stay the same objects,
+  // so the list leaves them alone.
+  const progressKey = [...messenger.progress]
+    .map(([clientId, done]) => `${clientId}:${done}`)
+    .join();
+  const data = useMemo(
+    () =>
+      messenger.progress.size
+        ? rows.map(r => {
+            const done =
+              r.m?.clientId && r.m.sender === me
+                ? messenger.progress.get(r.m.clientId)
+                : undefined;
+            return done === undefined ? r : {...r, progress: done};
+          })
+        : rows,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, progressKey],
+  );
+
+  // Rows have different heights, so the list can't know where a row it hasn't drawn yet is.
+  // A scroll to one goes near it first (by the average row height), then tries again once
+  // the rows there are drawn.
+  const scrollWish = useRef<ScrollWish | null>(null);
+  const listLaidOut = useRef(false);
+  const scrollTo = useCallback(
+    (index: number, viewPosition: number, animated: boolean) => {
+      scrollWish.current = {index, viewPosition, animated, tries: 0};
+      list.current?.scrollToIndex({index, viewPosition, animated});
+    },
+    [],
+  );
+  const onScrollToIndexFailed = useCallback(
+    (e: {index: number; averageItemLength: number}) => {
+      const wish = scrollWish.current;
+      if (!wish || wish.index !== e.index || wish.tries++ >= 6) return;
+      list.current?.scrollToOffset({
+        offset: e.averageItemLength * e.index,
+        animated: false,
+      });
+      setTimeout(
+        () =>
+          list.current?.scrollToIndex({
+            index: wish.index,
+            viewPosition: wish.viewPosition,
+            animated: wish.animated,
+          }),
+        120,
+      );
+    },
+    [],
+  );
+  // Opening with unread messages: the "N unread messages" line goes near the top of the
+  // screen, the last line of what was read just above it. When everything unread fits on
+  // the screen, the chat stays at the bottom (the scroll can't go below 0).
+  const placeUnread = useCallback(() => {
+    const o = opened.current;
+    if (o.placed || !o.from || !listLaidOut.current) return;
+    const index = rows.findIndex(r => r.key === 'unread');
+    if (index < 0) return;
+    o.placed = true;
+    setTimeout(() => scrollTo(index, 0.9, false), 0);
+  }, [rows, scrollTo]);
+  useEffect(placeUnread, [placeUnread]);
 
   useEffect(() => {
     const target = pendingJump.current;
@@ -186,37 +336,112 @@ export function ChatScreen({
     const index = rows.findIndex(r => r.m?.id === target);
     if (index < 0) return;
     pendingJump.current = null;
-    setTimeout(
-      () =>
-        list.current?.scrollToIndex({index, viewPosition: 0.5, animated: true}),
-      60,
-    );
-  }, [rows]);
+    setTimeout(() => scrollTo(index, 0.5, true), 60);
+  }, [rows, scrollTo]);
 
   const jumpTo = useCallback(
     async (messageId: string) => {
       setHighlight(messageId);
       setTimeout(() => setHighlight(h => (h === messageId ? null : h)), 2200);
       const index = rows.findIndex(r => r.m?.id === messageId);
-      if (index >= 0)
-        return list.current?.scrollToIndex({
-          index,
-          viewPosition: 0.5,
-          animated: true,
-        });
+      if (index >= 0) return scrollTo(index, 0.5, true);
       pendingJump.current = messageId;
       if (!(await messenger.loadMessages(id, {around: messageId}))) {
         pendingJump.current = null;
         Alert.alert('Messenger', 'That message is no longer available.');
       }
     },
-    [rows, messenger, id],
+    [rows, messenger, id, scrollTo],
+  );
+
+  // Bubbles get callbacks that never change: they call the latest handlers through a ref.
+  // With the names and the chat fields they show also kept the same, a bubble redraws only
+  // when its own message, grouping, highlight or upload progress changes.
+  const handlers = useRef({jumpTo, retry, callBack, translate, vote});
+  handlers.current = {jumpTo, retry, callBack, translate, vote};
+  const bubbleActions = useMemo(
+    () => ({
+      onQuote: (messageId: string) => handlers.current.jumpTo(messageId),
+      onRetry: (m: Message) => handlers.current.retry(m),
+      onCallBack: (video: boolean) => handlers.current.callBack(video),
+      onOriginal: (m: Message) => handlers.current.translate(m, null),
+      onVote: (m: Message, options: number[]) => handlers.current.vote(m, options),
+    }),
+    [],
+  );
+  const peopleVersion = messenger.peopleVersion();
+  const people = useMemo(
+    () => new Map(messenger.people),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [messenger, peopleVersion],
+  );
+  const conv = useMemo(
+    () => (c ? {...c} : null),
+    // The chat's fields a bubble shows: group or direct, its size (voice note "played by"),
+    // and the read and delivered ticks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [c?.id, c?.kind, c?.memberCount, c?.othersReadAt, c?.othersDeliveredAt, c?.role, c?.left],
+  );
+  const travelApprover = !!limits.travelApprover;
+  // Voting and swiping to reply both need membership.
+  const canVote = !c?.left;
+  const renderItem = useCallback(
+    ({item}: {item: Row}) =>
+      item.day ? (
+        <View style={styles.dayWrap}>
+          <Text style={styles.day}>{item.day}</Text>
+        </View>
+      ) : item.unread ? (
+        <View style={styles.unreadWrap}>
+          <Text style={styles.unreadText}>
+            {item.unread} unread message{item.unread === 1 ? '' : 's'}
+          </Text>
+        </View>
+      ) : (
+        <Bubble
+          m={item.m!}
+          me={me}
+          conv={conv!}
+          people={people}
+          first={!!item.first}
+          highlight={highlight === item.m!.id}
+          onMenu={setMenuFor}
+          onView={setViewing}
+          onQuote={bubbleActions.onQuote}
+          onRetry={bubbleActions.onRetry}
+          onCallBack={bubbleActions.onCallBack}
+          onOriginal={bubbleActions.onOriginal}
+          travelApprover={travelApprover}
+          canVote={canVote}
+          onVote={bubbleActions.onVote}
+          onSticker={setStickerFor}
+          onReactions={setReactionsFor}
+          onReply={canVote ? startReply : undefined}
+          progress={item.progress}
+        />
+      ),
+    [me, conv, people, highlight, bubbleActions, travelApprover, canVote, startReply],
   );
 
   if (!c)
     return (
       <SafeAreaView style={styles.center}>
-        <ActivityIndicator color={BRAND.navy} />
+        {gone ? (
+          <>
+            <Ionicons name="chatbubbles-outline" size={44} color={BRAND.muted} />
+            <Text style={styles.goneText}>This chat isn't available.</Text>
+          </>
+        ) : (
+          <ActivityIndicator color={BRAND.navy} />
+        )}
+        <Pressable
+          style={styles.goneBack}
+          onPress={() =>
+            navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Chats')
+          }
+          accessibilityLabel="Back">
+          <Text style={styles.goneBackText}>Back</Text>
+        </Pressable>
       </SafeAreaView>
     );
 
@@ -259,6 +484,14 @@ export function ChatScreen({
   const inThisCall = calls.current?.call?.id === live?.id;
   const myState = live?.members.find(x => x.user === me)?.state;
 
+  function retry(m: Message) {
+    messenger
+      .retryMessage(m)
+      .catch(error => Alert.alert('Messenger', error.message));
+  }
+  function callBack(video: boolean) {
+    if (callable) call(video);
+  }
   function call(video: boolean) {
     const joining = !!live && !inThisCall;
     const name = title;
@@ -677,9 +910,16 @@ export function ChatScreen({
           </View>
         </Pressable>
       ) : null}
+      {/* The composer sits right on the keyboard on both platforms. Android runs edge to edge
+          (gradle edgeToEdgeEnabled=true, React Native 0.86), so adjustResize no longer shrinks
+          the window: the keyboard covers it, as on iOS, and "padding" lifts the chat by the
+          part covered. That part includes the system bar below the composer (home indicator,
+          Android navigation bar), which the composer's own bottom inset already leaves room
+          for: the negative offset takes it out once, so there is no gap above the keyboard. */}
       <KeyboardAvoidingView
         style={{flex: 1}}
-        behavior="padding">
+        behavior="padding"
+        keyboardVerticalOffset={-insets.bottom}>
         {/* Swipe to reply needs this around the list (the app has none at its root). */}
         <GestureHandlerRootView style={styles.chat}>
           {!th.loaded && th.loading ? (
@@ -688,18 +928,26 @@ export function ChatScreen({
           <FlatList
             ref={list}
             inverted
-            data={rows}
+            data={data}
             keyExtractor={r => r.key}
             initialNumToRender={20}
             windowSize={11}
             {...notesOnScreen}
             keyboardShouldPersistTaps="handled"
+            // Scrolling the messages puts the keyboard away (dragged down with the finger on
+            // iOS, as in WhatsApp). The sticker tray isn't the keyboard and stays open.
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            onLayout={() => {
+              listLaidOut.current = true;
+              placeUnread();
+            }}
             onEndReachedThreshold={0.4}
             onEndReached={() =>
               th.more && !th.loading && messenger.loadMessages(id, 'older')
             }
             onScroll={e => {
               const near = e.nativeEvent.contentOffset.y < 120;
+              atBottomRef.current = near;
               if (near !== atBottom) setAtBottom(near);
               messenger.setNearBottom(near);
               if (near && th.newer && !th.loading)
@@ -707,68 +955,13 @@ export function ChatScreen({
               if (near && c.unread) messenger.markRead(id);
             }}
             scrollEventThrottle={100}
-            onScrollToIndexFailed={e => {
-              list.current?.scrollToOffset({
-                offset: e.averageItemLength * e.index,
-                animated: false,
-              });
-              setTimeout(
-                () =>
-                  list.current?.scrollToIndex({
-                    index: e.index,
-                    viewPosition: 0.5,
-                  }),
-                120,
-              );
-            }}
+            onScrollToIndexFailed={onScrollToIndexFailed}
             ListFooterComponent={
               th.loading && th.loaded ? (
                 <ActivityIndicator style={{margin: 12}} color={BRAND.navy} />
               ) : null
             }
-            renderItem={({item}) =>
-              item.day ? (
-                <View style={styles.dayWrap}>
-                  <Text style={styles.day}>{item.day}</Text>
-                </View>
-              ) : item.unread ? (
-                <View style={styles.unreadWrap}>
-                  <Text style={styles.unreadText}>
-                    {item.unread} unread message{item.unread === 1 ? '' : 's'}
-                  </Text>
-                </View>
-              ) : (
-                <Bubble
-                  m={item.m!}
-                  me={me}
-                  conv={c}
-                  people={messenger.people}
-                  first={!!item.first}
-                  highlight={highlight === item.m!.id}
-                  onMenu={setMenuFor}
-                  onView={setViewing}
-                  onQuote={jumpTo}
-                  onRetry={m =>
-                    messenger
-                      .retryMessage(m)
-                      .catch(error => Alert.alert('Messenger', error.message))
-                  }
-                  onCallBack={video => callable && call(video)}
-                  onOriginal={m => translate(m, null)}
-                  travelApprover={!!limits.travelApprover}
-                  canVote={!c.left}
-                  onVote={vote}
-                  onSticker={setStickerFor}
-                  onReactions={setReactionsFor}
-                  onReply={c.left ? undefined : startReply}
-                  progress={
-                    item.m!.clientId
-                      ? messenger.progress.get(item.m!.clientId)
-                      : undefined
-                  }
-                />
-              )
-            }
+            renderItem={renderItem}
           />
           {!atBottom || th.newer ? (
             <Pressable
@@ -1145,6 +1338,9 @@ const styles = StyleSheet.create({
   pinBody: {color: BRAND.text, fontSize: 14},
   root: {flex: 1, backgroundColor: BRAND.navy},
   center: {flex: 1, alignItems: 'center', justifyContent: 'center'},
+  goneText: {color: BRAND.text, fontSize: 16, marginTop: 12},
+  goneBack: {marginTop: 18, paddingHorizontal: 22, paddingVertical: 10},
+  goneBackText: {color: BRAND.accent, fontSize: 16, fontWeight: '700'},
   header: {
     flexDirection: 'row',
     alignItems: 'center',

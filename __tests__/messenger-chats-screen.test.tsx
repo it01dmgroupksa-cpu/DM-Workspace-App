@@ -38,6 +38,8 @@ const mockMessenger: any = {
 jest.mock('../src/messenger/store', () => ({
   useMessenger: () => ({messenger: mockMessenger, version: 1}),
 }));
+// The voice note "now playing" bar (voice.ts) has its own tests; it needs navigation.
+jest.mock('../src/messenger/components/NowPlaying', () => ({NowPlaying: () => null}));
 jest.mock('../src/messenger/session', () => ({useChatSession: () => ({signOut: jest.fn()})}));
 const mockCalls: any[] = [];
 jest.mock('../src/messenger/api', () => ({
@@ -142,7 +144,7 @@ describe('chat list screen', () => {
     (AppState as any).currentState = 'background';
     mockMessenger.refreshListPresence.mockClear();
     await act(async () => {
-      r = draw(nav());
+      draw(nav());
     });
     expect(mockMessenger.refreshListPresence).not.toHaveBeenCalled();
     (AppState as any).currentState = original;

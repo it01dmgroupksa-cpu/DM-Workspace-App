@@ -6,7 +6,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   StatusBar,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -166,7 +165,10 @@ export function PhotoReview({
                 <ActivityIndicator style={StyleSheet.absoluteFill} color="#fff" size="large" />
               ) : null}
             </View>
-            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            {/* Android runs edge to edge, so the keyboard covers this window instead of
+                shrinking it: lift the caption on both platforms. The bottom inset below is
+                already room the keyboard covers, so it is taken out of the lift. */}
+            <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={-insets.bottom}>
             <TextInput
               value={caption}
               onChangeText={setCaption}
