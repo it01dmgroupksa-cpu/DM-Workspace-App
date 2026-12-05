@@ -20,7 +20,7 @@ import {
   Vibration,
   View,
 } from 'react-native';
-import {SafeAreaView} from 'react-native-safe-area-context';
+import {SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
 import {activateKeepAwakeAsync, deactivateKeepAwake} from 'expo-keep-awake';
 import {
@@ -202,8 +202,11 @@ async function permissions(video: boolean) {
 }
 
 // One call at a time, shown over the whole app; minimize it to keep chatting.
+// The minimized call's bar: below the status bar, notch or Dynamic Island, this tall.
+const BAR = 36;
 export function CallProvider({children}: {children: React.ReactNode}) {
   const messenger = useMaybeMessenger();
+  const insets = useSafeAreaInsets();
   const me = messenger?.me;
   const meRef = useRef(me);
   meRef.current = me;
@@ -606,11 +609,18 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     : s?.call?.startedBy
     ? personOf(messenger.people, s.call.startedBy).name
     : 'Call';
+  // A minimized call's bar takes its own space at the top, as on WhatsApp: the app moves down
+  // under it, so the bar never covers a screen's header (its Back button) and screens' own
+  // safe areas see they are already clear of the notch.
+  const barTop = Math.max(insets.top, 20);
   return (
     <Context.Provider value={api}>
-      {children}
+      <View style={{flex: 1, paddingTop: s?.minimized ? barTop + BAR : 0}}>
+        {children}
+      </View>
       {s ? (
         <CallView
+          barTop={barTop}
           s={s}
           title={title}
           group={c?.kind === 'group'}
@@ -661,6 +671,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
 
 type ViewProps = {
   s: Session;
+  // Where the minimized bar's text starts: below the status bar, notch or Dynamic Island.
+  barTop?: number;
   title: string;
   group: boolean;
   peer?: ReturnType<typeof personOf>;
@@ -854,6 +866,7 @@ function Stage({
   onDecline,
   onHangUp,
   onMinimize,
+  barTop = 44,
 }: ViewProps & {status: string}) {
   const pip = usePictureInPicture();
   const [people, setPeople] = useState(false);
@@ -879,7 +892,9 @@ function Stage({
     );
   if (s.minimized)
     return (
-      <Pressable style={styles.bar} onPress={() => onMinimize(false)}>
+      <Pressable
+        style={[styles.bar, {paddingTop: barTop, height: barTop + BAR}]}
+        onPress={() => onMinimize(false)}>
         <Ionicons name={s.video ? 'videocam' : 'call'} size={16} color="#fff" />
         <Text style={styles.barText} numberOfLines={1}>
           {title} · {elapsed}
@@ -1480,8 +1495,6 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: '#16a34a',
     paddingHorizontal: 14,
-    paddingTop: 44,
-    paddingBottom: 8,
   },
   barText: {color: '#fff', fontWeight: '600', flexShrink: 1},
   topTitle: {flex: 1, alignItems: 'center', paddingHorizontal: 8},
