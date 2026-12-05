@@ -14,7 +14,7 @@ import {
   View,
 } from 'react-native';
 import {WebView} from 'react-native-webview';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import {useScreenInsets} from '../screenInsets';
 import {Ionicons} from '@expo/vector-icons';
 import type {PickedFile} from '../components/Composer';
 import {EDITOR_HTML} from './editorHtml';
@@ -32,7 +32,7 @@ export function PhotoReview({
   onSend: (files: PickedFile[], caption: string) => void;
   onCancel: () => void;
 }) {
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
   const [items, setItems] = useState<PickedFile[]>([]);
   const [index, setIndex] = useState(0);
   const [editing, setEditing] = useState<string | null>(null); // the photo as a data URL

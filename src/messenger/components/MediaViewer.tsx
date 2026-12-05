@@ -13,7 +13,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import {useScreenInsets} from '../screenInsets';
 import {Ionicons} from '@expo/vector-icons';
 import {useVideoPlayer, VideoView} from 'expo-video';
 import {WebView} from 'react-native-webview';
@@ -222,12 +222,11 @@ export function MediaViewer({
   onClose: () => void;
 } & ViewerActions) {
   const f = start?.file;
-  // Measured by the app's screen, not inside the Modal: on iPhone a Modal is its own window and
-  // its safe area could come out as nothing, putting Back under the status bar or Dynamic Island
-  // where it can't be pressed.
-  const insets = useSafeAreaInsets();
+  // The phone's real insets (see screenInsets): Messenger's own measure can say the top is
+  // clear when it isn't, putting Back under the Dynamic Island where it can't be pressed.
+  const insets = useScreenInsets();
   const edges = {
-    paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 20 : 0),
+    paddingTop: insets.top,
     paddingBottom: insets.bottom,
     paddingLeft: insets.left,
     paddingRight: insets.right,

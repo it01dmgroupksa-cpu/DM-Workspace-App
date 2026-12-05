@@ -9,7 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import {useScreenInsets} from '../screenInsets';
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {convTitle, personOf} from '../format';
@@ -22,7 +22,7 @@ import {describeShared, handOver, takeShared, type Shared} from './inbox';
 // app starts and whenever it comes back to the front (the share sheet opens it).
 export function ShareBridge() {
   const {messenger, version} = useMessenger();
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
   const [shared, setShared] = useState<Shared | null>(null);
   const [q, setQ] = useState('');
   const checking = useRef(false);
