@@ -4,6 +4,7 @@ import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {accuracyText, coordsText, openInMaps} from '../location';
 import type {MessageLocation} from '../types';
+import {t} from '../i18n';
 
 // A shared location in a chat: a pin, the address (or "Location") with the coordinates under
 // it, and "Open in Maps", as WhatsApp shows one without its map picture. Tapping anywhere on
@@ -18,7 +19,7 @@ export function LocationCard({
   holdDelay?: number;
 }) {
   const open = () =>
-    openInMaps(location).catch(error => Alert.alert('Location', error.message));
+    openInMaps(location).catch(error => Alert.alert(t('location'), error.message));
   const near = accuracyText(location.accuracy);
   return (
     <Pressable
@@ -27,14 +28,18 @@ export function LocationCard({
       delayLongPress={holdDelay}
       style={styles.card}
       accessibilityRole="link"
-      accessibilityLabel={`Location${location.address ? `: ${location.address}` : ''}. Open in Maps`}>
+      accessibilityLabel={
+        location.address
+          ? t('loc.card.label.address', {address: location.address})
+          : t('loc.card.label')
+      }>
       <View style={styles.top}>
         <View style={styles.pin}>
           <Ionicons name="location" size={24} color="#fff" />
         </View>
         <View style={styles.grow}>
           <Text style={styles.title} numberOfLines={3}>
-            {location.address || 'Location'}
+            {location.address || t('location')}
           </Text>
           <Text style={styles.sub} numberOfLines={1}>
             {coordsText(location)}
@@ -44,7 +49,7 @@ export function LocationCard({
       </View>
       <View style={styles.open}>
         <Ionicons name="map-outline" size={16} color={BRAND.accent} />
-        <Text style={styles.openText}>Open in Maps</Text>
+        <Text style={styles.openText}>{t('loc.open.maps')}</Text>
       </View>
     </Pressable>
   );

@@ -1,5 +1,6 @@
 import RNBlobUtil from 'react-native-blob-util';
 import type {PickedFile} from '../components/Composer';
+import {t} from '../i18n';
 
 // Photos picked to send open in the preview first (crop, pen); videos and documents go
 // straight through as before. Pure helpers here, the screen in PhotoReview.tsx.
@@ -41,7 +42,7 @@ export async function saveEdited(
 ): Promise<PickedFile> {
   const comma = dataUrl.indexOf(',');
   if (!/^data:image\/jpeg;base64,/.test(dataUrl) || comma < 0)
-    throw new Error('The edited photo could not be saved.');
+    throw new Error(t('photo.edited.save.failed'));
   const path = `${RNBlobUtil.fs.dirs.CacheDir}/photo-${Date.now()}-${Math.round(
     Math.random() * 1e6,
   )}.jpg`;

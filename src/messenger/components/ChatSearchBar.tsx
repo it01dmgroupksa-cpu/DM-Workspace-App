@@ -4,6 +4,7 @@ import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import type {ChatSearch} from '../chatSearch';
 import {counter} from '../search';
+import {fieldAlign, t} from '../i18n';
 
 // How long typing must stop before the chat is searched.
 export const SEARCH_WAIT = 300;
@@ -14,8 +15,8 @@ export function ChatSearchBar({search}: {search: ChatSearch}) {
   const [text, setText] = useState(search.typed);
   const {setQuery} = search;
   useEffect(() => {
-    const t = setTimeout(() => setQuery(text.trim()), SEARCH_WAIT);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setQuery(text.trim()), SEARCH_WAIT);
+    return () => clearTimeout(timer);
   }, [text, setQuery]);
   const {index, total, query} = search;
   const canOlder = index >= 0 && index < total - 1;
@@ -23,20 +24,20 @@ export function ChatSearchBar({search}: {search: ChatSearch}) {
   return (
     <View>
       <View style={styles.header}>
-        <Pressable onPress={search.close} style={styles.btn} accessibilityLabel="Close search">
+        <Pressable onPress={search.close} style={styles.btn} accessibilityLabel={t('search.close')}>
           <Ionicons name="close" size={24} color="#fff" />
         </Pressable>
         <TextInput
           autoFocus
-          style={styles.input}
+          style={[styles.input, fieldAlign(text)]}
           value={text}
           onChangeText={setText}
           // Enter searches at once (it isn't needed).
           onSubmitEditing={() => setQuery(text.trim())}
           returnKeyType="search"
-          placeholder="Search this chat"
+          placeholder={t('search.chat')}
           placeholderTextColor="#c7d2e0"
-          accessibilityLabel="Search this chat"
+          accessibilityLabel={t('search.chat')}
         />
         {query ? (
           search.searching && !total ? (
@@ -51,7 +52,7 @@ export function ChatSearchBar({search}: {search: ChatSearch}) {
           onPress={() => search.step('older')}
           disabled={!canOlder}
           style={styles.btn}
-          accessibilityLabel="Older match"
+          accessibilityLabel={t('search.older')}
           accessibilityState={{disabled: !canOlder}}>
           <Ionicons name="chevron-up" size={22} color={canOlder ? '#fff' : DIM} />
         </Pressable>
@@ -59,7 +60,7 @@ export function ChatSearchBar({search}: {search: ChatSearch}) {
           onPress={() => search.step('newer')}
           disabled={!canNewer}
           style={styles.btn}
-          accessibilityLabel="Newer match"
+          accessibilityLabel={t('search.newer')}
           accessibilityState={{disabled: !canNewer}}>
           <Ionicons name="chevron-down" size={22} color={canNewer ? '#fff' : DIM} />
         </Pressable>
@@ -67,7 +68,7 @@ export function ChatSearchBar({search}: {search: ChatSearch}) {
       {search.phoneOnly ? (
         <View style={styles.note}>
           <Ionicons name="phone-portrait-outline" size={14} color={BRAND.sub} />
-          <Text style={styles.noteText}>Showing messages on this phone</Text>
+          <Text style={styles.noteText}>{t('search.phone.only')}</Text>
         </View>
       ) : null}
     </View>

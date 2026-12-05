@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {ASSISTANT, BRAND} from '../config';
+import {fieldAlign, t} from '../i18n';
 import {convTitle} from '../format';
 import type {Conversation, Person} from '../types';
 import {Avatar} from './Avatar';
@@ -71,7 +72,7 @@ export function Picker({
         title,
         sub:
           c.kind === 'group'
-            ? `${c.memberCount} members`
+            ? t('members', {n: c.memberCount})
             : people.get(c.peer || '')?.designation || '',
         conv: c,
         person: c.peer ? people.get(c.peer) : undefined,
@@ -104,19 +105,21 @@ export function Picker({
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, people, chats, me, exclude, version]);
-  const isOn = (t: Target) =>
+  const isOn = (target: Target) =>
     selected.some(s =>
-      t.user ? s.user === t.user : s.conversationId === t.conversationId,
+      target.user
+        ? s.user === target.user
+        : s.conversationId === target.conversationId,
     );
   return (
     <View style={{flex: 1}}>
       <View style={styles.search}>
         <Ionicons name="search" size={18} color={BRAND.muted} />
         <TextInput
-          style={styles.input}
+          style={[styles.input, fieldAlign(q)]}
           value={q}
           onChangeText={setQ}
-          placeholder="Search name or department"
+          placeholder={t('search.name.department')}
           placeholderTextColor={BRAND.muted}
         />
       </View>
@@ -127,7 +130,7 @@ export function Picker({
         initialNumToRender={20}
         onRefresh={refresh}
         refreshing={refreshing}
-        ListEmptyComponent={<Text style={styles.empty}>No one found.</Text>}
+        ListEmptyComponent={<Text style={styles.empty}>{t('no.one.found')}</Text>}
         renderItem={({item}) => (
           <Pressable style={styles.row} onPress={() => onToggle(item.target)}>
             <Avatar

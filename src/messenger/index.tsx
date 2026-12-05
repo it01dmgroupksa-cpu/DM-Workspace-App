@@ -19,6 +19,7 @@ import {SignInScreen} from './screens/SignInScreen';
 import {DiagnosticsScreen} from './screens/DiagnosticsScreen';
 import {installErrorReporting} from './telemetry';
 import {attachVoice} from './voice';
+import {dirStyle, isRTL} from './i18n';
 
 // JavaScript errors reach Crashlytics alongside native crashes (telemetry.ts).
 installErrorReporting();
@@ -73,7 +74,19 @@ export function MessengerRoot({children}: {children: React.ReactNode}) {
 
 const Stack = createStackNavigator<MessengerStack>();
 
+// Messenger's screens, right to left when the phone is in Arabic (i18n.ts); the rest of the
+// app stays left to right. In Arabic a new screen comes in from the left and the back swipe
+// starts at the right edge, mirroring English.
+const SCREEN_OPTIONS = {headerShown: false} as const;
+const SCREEN_OPTIONS_RTL = {headerShown: false, gestureDirection: 'horizontal-inverted'} as const;
 function Chats({standalone}: {standalone?: boolean}) {
+  return (
+    <View style={[styles.fill, dirStyle()]}>
+      <ChatsContent standalone={standalone} />
+    </View>
+  );
+}
+function ChatsContent({standalone}: {standalone?: boolean}) {
   const {status} = useChatSession();
   if (status === 'loading')
     return (
@@ -84,7 +97,7 @@ function Chats({standalone}: {standalone?: boolean}) {
   if (status === 'signedOut') return <SignInScreen standalone={standalone} />;
   return (
     <StandaloneContext.Provider value={!!standalone}>
-      <Stack.Navigator screenOptions={{headerShown: false}}>
+      <Stack.Navigator screenOptions={isRTL() ? SCREEN_OPTIONS_RTL : SCREEN_OPTIONS}>
         <Stack.Screen name="Chats" component={ChatsScreen} />
         <Stack.Screen name="Chat" component={ChatScreen} />
         <Stack.Screen name="Info" component={InfoScreen} />

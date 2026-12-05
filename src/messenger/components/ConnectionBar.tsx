@@ -3,34 +3,29 @@ import {ActivityIndicator, StyleSheet, Text, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import type {Messenger} from '../store';
+import {t} from '../i18n';
 
 // Says what's happening when it isn't simply "up to date": no network, the server not
 // reachable yet, catching up, or messages waiting to send. Nothing shows when all is well.
 export function ConnectionBar({messenger}: {messenger: Messenger}) {
   const {connection, syncing, cached, recovering, error} = messenger.state;
   const waiting = messenger.pendingCount();
-  const queued = waiting
-    ? ` ${waiting} message${
-        waiting === 1 ? '' : 's'
-      } will send when you're back.`
-    : '';
+  const queued = waiting ? ` ${t('conn.queued', {n: waiting})}` : '';
   let text = '';
   let icon: React.ComponentProps<typeof Ionicons>['name'] | null = null;
   let spin = false;
   if (connection === 'offline') {
-    text = `No internet connection.${queued || ' Showing saved messages.'}`;
+    text = `${t('conn.offline')}${queued || ` ${t('conn.saved')}`}`;
     icon = 'cloud-offline-outline';
   } else if (connection === 'connecting') {
     text =
-      cached && error
-        ? 'Messenger is unreachable. Retrying… Showing saved messages.'
-        : 'Connecting…';
+      cached && error ? t('conn.unreachable') : t('conn.connecting');
     spin = true;
   } else if (waiting) {
-    text = `Sending ${waiting} message${waiting === 1 ? '' : 's'}…`;
+    text = t('conn.sending', {n: waiting});
     spin = true;
   } else if (syncing && (cached || recovering)) {
-    text = 'Syncing messages…';
+    text = t('conn.syncing');
     spin = true;
   }
   if (!text) return null;

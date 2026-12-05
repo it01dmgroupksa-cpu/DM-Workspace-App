@@ -17,6 +17,7 @@ import {
 } from '../voice';
 import {Waveform, shapeFor} from './Waveform';
 import {useBubbleSizes} from './bubbleSizes';
+import {fromStart, t} from '../i18n';
 
 // A voice note's bubble. The note plays in the app's one voice player (voice.ts), so it keeps
 // playing when this bubble scrolls away; this only shows and controls it.
@@ -65,7 +66,7 @@ export function VoicePlayer({
         onPress={() => toggle(m)}
         style={({pressed}) => [styles.play, pressed && {opacity: 0.7}]}
         hitSlop={8}
-        accessibilityLabel={playing ? 'Pause' : 'Play voice message'}>
+        accessibilityLabel={playing ? t('pause') : t('voice.play')}>
         {current?.loading ? (
           <ActivityIndicator color="#fff" />
         ) : (
@@ -82,7 +83,7 @@ export function VoicePlayer({
               name="mic"
               size={13}
               color={heard ? BRAND.read : BRAND.muted}
-              accessibilityLabel={heard ? 'Played' : 'Not played yet'}
+              accessibilityLabel={heard ? t('voice.played') : t('voice.not.played')}
             />
           </View>
         ) : null}
@@ -92,17 +93,17 @@ export function VoicePlayer({
           style={styles.track}
           hitSlop={{top: 10, bottom: 10}}
           onLayout={e => setWidth(e.nativeEvent.layout.width)}
-          onPress={e => seek(m, e.nativeEvent.locationX / width)}>
+          onPress={e => seek(m, fromStart(e.nativeEvent.locationX, width))}>
           <Waveform levels={bars} progress={progress} height={26} />
         </Pressable>
         <View style={styles.under}>
           <Text style={[styles.time, current?.failed && {color: BRAND.danger}]}>
             {current?.failed
-              ? "Couldn't play"
+              ? t('voice.cant.play')
               : clock(position > 0 ? position : duration)}
           </Text>
           {fresh ? (
-            <View style={styles.dot} accessibilityLabel="Not played yet" />
+            <View style={styles.dot} accessibilityLabel={t('voice.not.played')} />
           ) : null}
         </View>
       </View>
@@ -112,16 +113,14 @@ export function VoicePlayer({
             onPress={cycleRate}
             hitSlop={8}
             style={styles.rate}
-            accessibilityLabel="Playback speed">
+            accessibilityLabel={t('playback.speed')}>
             <Text style={styles.rateText}>{current.rate}×</Text>
           </Pressable>
           <Pressable
             onPress={() => setEarpiece(!current.earpiece)}
             hitSlop={8}
             accessibilityLabel={
-              current.earpiece
-                ? 'Play on the speaker'
-                : 'Play through the earpiece'
+              current.earpiece ? t('play.speaker') : t('play.earpiece')
             }>
             <Ionicons
               name={current.earpiece ? 'ear' : 'volume-high'}
@@ -151,7 +150,7 @@ const styles = StyleSheet.create({
   },
   mic: {
     position: 'absolute',
-    right: -4,
+    end: -4,
     bottom: -3,
     width: 18,
     height: 18,

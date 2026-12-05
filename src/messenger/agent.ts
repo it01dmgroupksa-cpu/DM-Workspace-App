@@ -1,4 +1,5 @@
 import {currentSession, erpCall} from './session';
+import {t} from './i18n';
 import {withStatus} from './errors';
 import type {AgentCard, Message} from './types';
 
@@ -11,7 +12,7 @@ export async function relayAI<T = any>(
   data: Record<string, unknown> = {},
 ): Promise<T> {
   const session = currentSession();
-  if (!session) throw new Error('Sign in to Messenger.');
+  if (!session) throw new Error(t('sign.in.to.messenger'));
   try {
     const {message} = await erpCall<T>(
       'durar_ai_relay',

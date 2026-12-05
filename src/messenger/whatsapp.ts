@@ -3,6 +3,7 @@ import RNBlobUtil from 'react-native-blob-util';
 import {relay} from './api';
 import {nativeCalls} from './nativeCalls';
 import type {Message} from './types';
+import {t} from './i18n';
 
 // "Forward to WhatsApp": for customers who aren't on Messenger (an invoice, a quote). The
 // message's text and file go to WhatsApp, where the salesperson picks the customer.
@@ -35,11 +36,9 @@ export async function forwardToWhatsApp(m: Message) {
   const text = m.body?.trim() || '';
   const file = m.file?.url ? m.file : null;
   // Forwarding a file saves it to the phone: the download rule applies (the panel refuses it too).
-  if (file && file.canDownload === false) throw new Error('Downloads are not permitted.');
+  if (file && file.canDownload === false) throw new Error(t('downloads.not.permitted'));
   if (file && Platform.OS === 'android' && !nativeCalls.canShareToWhatsApp)
-    throw new Error(
-      'To forward files to WhatsApp, install the latest app update. Text can be forwarded already.',
-    );
+    throw new Error(t('wa.update.needed'));
   await relay('messages.shared', {
     messageId: m.id,
     target: 'whatsapp',
@@ -48,7 +47,7 @@ export async function forwardToWhatsApp(m: Message) {
   if (!file) {
     if (Platform.OS === 'android' && nativeCalls.canShareToWhatsApp) {
       if ((await nativeCalls.shareToWhatsApp(null, null, text)) > 0) return;
-      throw new Error('WhatsApp is not installed on this phone.');
+      throw new Error(t('wa.not.installed'));
     }
     return openWhatsAppText(text);
   }
@@ -61,14 +60,14 @@ export async function forwardToWhatsApp(m: Message) {
   try {
     response = await RNBlobUtil.config({path}).fetch('GET', file.url!);
   } catch {
-    throw new Error("Couldn't get the file. Check your connection and try again.");
+    throw new Error(t('wa.fetch.failed'));
   }
   const status = response.info().status;
   if (status < 200 || status >= 300)
     throw new Error(
       status === 401
-        ? 'This link has expired. Go back and open the chat again.'
-        : "Couldn't get the file. Try again.",
+        ? t('wa.link.expired')
+        : t('wa.fetch.retry'),
     );
   if (Platform.OS === 'android') {
     const offered = await nativeCalls.shareToWhatsApp(
@@ -76,7 +75,7 @@ export async function forwardToWhatsApp(m: Message) {
       file.mime || null,
       text || null,
     );
-    if (!offered) throw new Error('WhatsApp is not installed on this phone.');
+    if (!offered) throw new Error(t('wa.not.installed'));
     return;
   }
   // iPhone: the share sheet, where WhatsApp is one of the choices.

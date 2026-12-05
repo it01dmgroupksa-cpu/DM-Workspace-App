@@ -37,6 +37,7 @@ import {
   type Member,
 } from '../groupInfo';
 import {pickGroupPhoto} from '../groupPhoto';
+import {fieldAlign, flipIcon, mirror, t, type StringKey} from '../i18n';
 
 type SheetState =
   | {kind: 'member'; member: Member}
@@ -90,7 +91,7 @@ export function InfoScreen({
         setMembers(result.members);
       })
       .catch(error => {
-        if (!gone.current) Alert.alert('Messenger', error.message);
+        if (!gone.current) Alert.alert(t('app.name'), error.message);
       });
   }, [c?.kind, id, messenger]);
   useFocusEffect(load); // again after "Add members"
@@ -112,11 +113,11 @@ export function InfoScreen({
     messenger
       .groupAction(operation, {conversationId: id, ...data})
       .then(load)
-      .catch(error => Alert.alert('Messenger', error.message));
+      .catch(error => Alert.alert(t('app.name'), error.message));
   const change = (data: Record<string, unknown>) =>
     messenger
       .settings(id, data)
-      .catch(error => Alert.alert('Messenger', error.message));
+      .catch(error => Alert.alert(t('app.name'), error.message));
   const saveInfo = (data: {title?: string; description?: string}) =>
     messenger.groupAction('groups.update', {conversationId: id, ...data});
   // A direct chat with a colleague (not my own notes or the assistant) can be
@@ -131,19 +132,19 @@ export function InfoScreen({
     if (isBlocked)
       return messenger
         .unblock(person.user)
-        .catch(error => Alert.alert('Unblock', error.message));
+        .catch(error => Alert.alert(t('unblock'), error.message));
     Alert.alert(
-      `Block ${person.name}?`,
-      `You won't see messages from ${person.name} in any chat, their calls won't ring, and you won't get notifications from this chat. HR is told about the block. You can unblock them here at any time.`,
+      t('block.q', {name: person.name}),
+      t('block.body', {name: person.name}),
       [
-        {text: 'Cancel', style: 'cancel'},
+        {text: t('cancel'), style: 'cancel'},
         {
-          text: 'Block',
+          text: t('block'),
           style: 'destructive',
           onPress: () =>
             messenger
               .block(person.user)
-              .catch(error => Alert.alert('Block', error.message)),
+              .catch(error => Alert.alert(t('block'), error.message)),
         },
       ],
     );
@@ -161,18 +162,18 @@ export function InfoScreen({
         fileId: file.id,
       });
     } catch (error: any) {
-      Alert.alert('Group picture', error?.message || 'The picture could not be set.');
+      Alert.alert(t('group.picture'), error?.message || t('group.picture.failed'));
     } finally {
       setPhotoBusy(false);
     }
   }
   function photoMenu() {
-    Alert.alert('Group picture', undefined, [
-      {text: 'Choose from gallery', onPress: choosePhoto},
+    Alert.alert(t('group.picture'), undefined, [
+      {text: t('choose.gallery'), onPress: choosePhoto},
       ...(c?.image
         ? [
             {
-              text: 'Remove picture',
+              text: t('remove.picture'),
               style: 'destructive' as const,
               onPress: () =>
                 messenger
@@ -180,24 +181,24 @@ export function InfoScreen({
                     conversationId: id,
                     fileId: null,
                   })
-                  .catch(error => Alert.alert('Messenger', error.message)),
+                  .catch(error => Alert.alert(t('app.name'), error.message)),
             },
           ]
         : []),
-      {text: 'Cancel', style: 'cancel' as const},
+      {text: t('cancel'), style: 'cancel' as const},
     ]);
   }
   function exitGroup() {
-    Alert.alert('Exit group?', undefined, [
-      {text: 'Cancel', style: 'cancel'},
+    Alert.alert(t('exit.group.q'), undefined, [
+      {text: t('cancel'), style: 'cancel'},
       {
-        text: 'Exit',
+        text: t('exit'),
         style: 'destructive',
         onPress: () =>
           messenger
             .groupAction('groups.leave', {conversationId: id})
             .then(backToList)
-            .catch(error => Alert.alert('Messenger', error.message)),
+            .catch(error => Alert.alert(t('app.name'), error.message)),
       },
     ]);
   }
@@ -213,26 +214,26 @@ export function InfoScreen({
       messenger
         .openDirect(m.user)
         .then(cid => calls.start(cid, video))
-        .catch(error => Alert.alert('Messenger', error.message));
+        .catch(error => Alert.alert(t('app.name'), error.message));
     const items: SheetItem[] = [
       {
-        label: `Message ${p.name}`,
+        label: t('message.person', {name: p.name}),
         icon: 'chatbubble-outline',
         onPress: () =>
           messenger
             .openDirect(m.user)
             .then(cid => navigation.push('Chat', {id: cid}))
-            .catch(error => Alert.alert('Messenger', error.message)),
+            .catch(error => Alert.alert(t('app.name'), error.message)),
       },
     ];
     if (callsEnabled)
       items.push(
-        {label: 'Voice call', icon: 'call-outline', onPress: () => call(false)},
-        {label: 'Video call', icon: 'videocam-outline', onPress: () => call(true)},
+        {label: t('call.voice'), icon: 'call-outline', onPress: () => call(false)},
+        {label: t('call.video'), icon: 'videocam-outline', onPress: () => call(true)},
       );
     if (direct)
       items.push({
-        label: 'View contact info',
+        label: t('view.contact.info'),
         icon: 'person-circle-outline',
         onPress: () => navigation.push('Info', {id: direct.id}),
       });
@@ -240,24 +241,24 @@ export function InfoScreen({
       items.push(
         m.role === 'admin'
           ? {
-              label: 'Dismiss as admin',
+              label: t('dismiss.admin'),
               icon: 'shield-outline',
               onPress: () => act('groups.admin', {user: m.user, admin: false}),
             }
           : {
-              label: 'Make group admin',
+              label: t('make.admin'),
               icon: 'shield-checkmark-outline',
               onPress: () => act('groups.admin', {user: m.user, admin: true}),
             },
         {
-          label: `Remove ${p.name}`,
+          label: t('remove.person', {name: p.name}),
           icon: 'person-remove-outline',
           danger: true,
           onPress: () =>
-            Alert.alert(`Remove ${p.name}?`, undefined, [
-              {text: 'Cancel', style: 'cancel'},
+            Alert.alert(t('remove.person.q', {name: p.name}), undefined, [
+              {text: t('cancel'), style: 'cancel'},
               {
-                text: 'Remove',
+                text: t('remove'),
                 style: 'destructive',
                 onPress: () => act('groups.remove', {user: m.user}),
               },
@@ -280,7 +281,7 @@ export function InfoScreen({
           </Text>
         ) : null}
         <Text style={styles.small}>{lastSeen(p)}</Text>
-        {m.role === 'admin' ? <Text style={styles.tag}>Group admin</Text> : null}
+        {m.role === 'admin' ? <Text style={styles.tag}>{t('group.admin')}</Text> : null}
       </View>
     );
   }
@@ -289,18 +290,18 @@ export function InfoScreen({
     if (sheet.kind === 'member') return memberItems(sheet.member);
     if (sheet.kind === 'mute')
       return MUTE_CHOICES.map(choice => ({
-        label: choice.label,
+        label: t(choice.label),
         icon: 'notifications-off-outline',
         onPress: () => change({mutedUntil: muteUntil(choice.hours)}),
       }));
     return [
       {
-        label: 'All members',
+        label: t('all.members'),
         icon: adminsEdit ? 'radio-button-off' : 'radio-button-on',
         onPress: () => adminsEdit && act('groups.update', {onlyAdminsEdit: false}),
       },
       {
-        label: 'Only admins',
+        label: t('only.admins'),
         icon: adminsEdit ? 'radio-button-on' : 'radio-button-off',
         onPress: () => !adminsEdit && act('groups.update', {onlyAdminsEdit: true}),
       },
@@ -311,17 +312,13 @@ export function InfoScreen({
       memberHeader(sheet.member)
     ) : sheet?.kind === 'editInfo' ? (
       <View style={styles.sheetIntro}>
-        <Text style={styles.sheetTitle}>Edit group info</Text>
-        <Text style={styles.small}>
-          Who can change this group's name, description and picture
-        </Text>
+        <Text style={styles.sheetTitle}>{t('edit.group.info')}</Text>
+        <Text style={styles.small}>{t('edit.group.info.who')}</Text>
       </View>
     ) : sheet?.kind === 'mute' ? (
       <View style={styles.sheetIntro}>
-        <Text style={styles.sheetTitle}>Mute notifications</Text>
-        <Text style={styles.small}>
-          Other members won't know that you muted this chat.
-        </Text>
+        <Text style={styles.sheetTitle}>{t('mute.notifications')}</Text>
+        <Text style={styles.small}>{t('mute.private')}</Text>
       </View>
     ) : undefined;
 
@@ -332,11 +329,11 @@ export function InfoScreen({
         <Pressable
           onPress={() => navigation.goBack()}
           style={{padding: 8}}
-          accessibilityLabel="Back">
-          <Ionicons name="arrow-back" size={23} color="#fff" />
+          accessibilityLabel={t('back')}>
+          <Ionicons name="arrow-back" size={23} color="#fff" style={mirror()} />
         </Pressable>
         <Text style={styles.heading}>
-          {isGroup ? 'Group info' : 'Contact info'}
+          {isGroup ? t('group.info') : t('contact.info')}
         </Text>
       </View>
       <ScrollView
@@ -348,7 +345,7 @@ export function InfoScreen({
             <Pressable
               onPress={photoMenu}
               disabled={photoBusy}
-              accessibilityLabel="Change group picture">
+              accessibilityLabel={t('change.group.picture')}>
               <Avatar group groupId={c.id} image={c.image} size={96} />
               <View style={styles.camera}>
                 {photoBusy ? (
@@ -369,7 +366,7 @@ export function InfoScreen({
           )}
           {isGroup ? (
             <EditableText
-              label="group name"
+              label="field.group.name"
               value={c.title}
               canEdit={editor}
               maxLength={100}
@@ -384,9 +381,9 @@ export function InfoScreen({
           )}
           <Text style={styles.sub}>
             {isGroup
-              ? `Group · ${members?.length ?? c.memberCount} members`
+              ? `${t('group')} · ${t('members', {n: members?.length ?? c.memberCount})}`
               : peer?.user === ASSISTANT
-              ? 'CEO assistant'
+              ? t('assistant.role')
               : [peer?.designation, peer?.department]
                   .filter(Boolean)
                   .join(' · ')}
@@ -395,16 +392,16 @@ export function InfoScreen({
             <Text style={styles.sub}>{lastSeen(peer)}</Text>
           ) : null}
           {isGroup && !c.left && !editor ? (
-            <Text style={styles.small}>Only admins can edit this group's info</Text>
+            <Text style={styles.small}>{t('only.admins.edit')}</Text>
           ) : null}
         </View>
 
         {isGroup && (editor || c.description) ? (
           <View style={styles.card}>
             <EditableText
-              label="description"
+              label="field.description"
               value={c.description || ''}
-              placeholder="Add a group description"
+              placeholder={t('add.group.description')}
               canEdit={editor}
               maxLength={500}
               multiline
@@ -417,9 +414,9 @@ export function InfoScreen({
 
         {admin ? (
           <View style={styles.card}>
-            <Text style={styles.section}>Group settings</Text>
+            <Text style={styles.section}>{t('group.settings')}</Text>
             <View style={styles.toggle}>
-              <Text style={styles.rowText}>Only admins can send messages</Text>
+              <Text style={styles.rowText}>{t('only.admins.send.setting')}</Text>
               <Switch
                 value={!!c.onlyAdminsSend}
                 onValueChange={v => act('groups.update', {onlyAdminsSend: v})}
@@ -429,15 +426,14 @@ export function InfoScreen({
             <Pressable
               style={styles.toggle}
               onPress={() => setSheet({kind: 'editInfo'})}
-              accessibilityLabel="Edit group info">
+              accessibilityLabel={t('edit.group.info')}>
               <View style={{flex: 1}}>
-                <Text style={styles.rowText}>Edit group info</Text>
+                <Text style={styles.rowText}>{t('edit.group.info')}</Text>
                 <Text style={styles.small}>
-                  {adminsEdit ? 'Only admins' : 'All members'} · name,
-                  description and picture
+                  {adminsEdit ? t('only.admins') : t('all.members')} · {t('edit.group.info.what')}
                 </Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color={BRAND.muted} />
+              <Ionicons name={flipIcon('chevron-forward')} size={18} color={BRAND.muted} />
             </Pressable>
           </View>
         ) : null}
@@ -450,22 +446,22 @@ export function InfoScreen({
         {isGroup ? (
           <View style={styles.card}>
             <Text style={styles.section}>
-              {members ? `${members.length} members` : 'Members'}
+              {members ? t('members', {n: members.length}) : t('members.title')}
             </Text>
             {members && members.length > MEMBER_SEARCH_FROM ? (
               <View style={styles.search}>
                 <Ionicons name="search" size={17} color={BRAND.muted} />
                 <TextInput
-                  style={styles.searchInput}
+                  style={[styles.searchInput, fieldAlign(query)]}
                   value={query}
                   onChangeText={setQuery}
-                  placeholder="Search members"
+                  placeholder={t('search.members')}
                   placeholderTextColor={BRAND.muted}
-                  accessibilityLabel="Search members"
+                  accessibilityLabel={t('search.members')}
                   autoCorrect={false}
                 />
                 {query ? (
-                  <Pressable onPress={() => setQuery('')} accessibilityLabel="Clear search">
+                  <Pressable onPress={() => setQuery('')} accessibilityLabel={t('clear.search')}>
                     <Ionicons name="close-circle" size={17} color={BRAND.muted} />
                   </Pressable>
                 ) : null}
@@ -479,7 +475,7 @@ export function InfoScreen({
                   <Ionicons name="person-add" size={20} color="#fff" />
                 </View>
                 <Text style={[styles.rowText, {fontWeight: '600'}]}>
-                  Add members
+                  {t('add.members')}
                 </Text>
               </Pressable>
             ) : null}
@@ -488,7 +484,7 @@ export function InfoScreen({
             ) : null}
             {shown && query && !shown.length ? (
               <Text style={[styles.small, {padding: 16}]}>
-                No members match "{query.trim()}"
+                {t('no.members.match', {q: query.trim()})}
               </Text>
             ) : null}
             {shown?.map(m => {
@@ -498,12 +494,12 @@ export function InfoScreen({
                   key={m.user}
                   style={styles.member}
                   disabled={m.user === me}
-                  accessibilityLabel={m.user === me ? 'You' : p.name}
+                  accessibilityLabel={m.user === me ? t('you') : p.name}
                   onPress={() => setSheet({kind: 'member', member: m})}>
                   <Avatar person={p} size={42} />
                   <View style={{flex: 1}}>
                     <Text style={styles.rowText} numberOfLines={1}>
-                      {m.user === me ? 'You' : p.name}
+                      {m.user === me ? t('you') : p.name}
                     </Text>
                     {p.designation ? (
                       <Text style={styles.small} numberOfLines={1}>
@@ -512,7 +508,7 @@ export function InfoScreen({
                     ) : null}
                   </View>
                   {m.role === 'admin' ? (
-                    <Text style={styles.tag}>Admin</Text>
+                    <Text style={styles.tag}>{t('admin')}</Text>
                   ) : null}
                 </Pressable>
               );
@@ -524,7 +520,7 @@ export function InfoScreen({
           <Pressable
             style={styles.action}
             accessibilityLabel={
-              mutedNow ? 'Unmute notifications' : 'Mute notifications'
+              mutedNow ? t('unmute.notifications') : t('mute.notifications')
             }
             onPress={() =>
               mutedNow ? change({mutedUntil: null}) : setSheet({kind: 'mute'})
@@ -538,7 +534,7 @@ export function InfoScreen({
             />
             <View style={{flex: 1}}>
               <Text style={styles.rowText}>
-                {mutedNow ? 'Unmute notifications' : 'Mute notifications'}
+                {mutedNow ? t('unmute.notifications') : t('mute.notifications')}
               </Text>
               {mutedNow ? (
                 <Text style={styles.small}>{mutedLabel(c.mutedUntil)}</Text>
@@ -549,12 +545,12 @@ export function InfoScreen({
             style={styles.action}
             onPress={() =>
               Alert.alert(
-                'Clear messages?',
-                'Messages are removed for you only.',
+                t('clear.messages.q'),
+                t('clear.messages.body'),
                 [
-                  {text: 'Cancel', style: 'cancel'},
+                  {text: t('cancel'), style: 'cancel'},
                   {
-                    text: 'Clear',
+                    text: t('clear'),
                     style: 'destructive',
                     onPress: () => change({clear: true}),
                   },
@@ -563,7 +559,7 @@ export function InfoScreen({
             }>
             <Ionicons name="trash-outline" size={21} color={BRAND.danger} />
             <Text style={[styles.rowText, {color: BRAND.danger}]}>
-              Clear messages
+              {t('clear.messages')}
             </Text>
           </Pressable>
           {person ? (
@@ -571,7 +567,9 @@ export function InfoScreen({
               style={styles.action}
               onPress={toggleBlock}
               accessibilityLabel={
-                isBlocked ? `Unblock ${person.name}` : `Block ${person.name}`
+                isBlocked
+                  ? t('unblock.person', {name: person.name})
+                  : t('block.person', {name: person.name})
               }>
               <Ionicons
                 name={isBlocked ? 'checkmark-circle-outline' : 'ban-outline'}
@@ -579,7 +577,9 @@ export function InfoScreen({
                 color={BRAND.danger}
               />
               <Text style={[styles.rowText, {color: BRAND.danger}]}>
-                {isBlocked ? `Unblock ${person.name}` : `Block ${person.name}`}
+                {isBlocked
+                  ? t('unblock.person', {name: person.name})
+                  : t('block.person', {name: person.name})}
               </Text>
             </Pressable>
           ) : null}
@@ -595,18 +595,18 @@ export function InfoScreen({
               }>
               <Ionicons name="flag-outline" size={21} color={BRAND.danger} />
               <Text style={[styles.rowText, {color: BRAND.danger}]}>
-                Report {person.name}
+                {t('report.person', {name: person.name})}
               </Text>
             </Pressable>
           ) : null}
           {isGroup && !c.left ? (
             <Pressable
               style={styles.action}
-              accessibilityLabel="Exit group"
+              accessibilityLabel={t('exit.group')}
               onPress={exitGroup}>
-              <Ionicons name="exit-outline" size={21} color={BRAND.danger} />
+              <Ionicons name="exit-outline" size={21} color={BRAND.danger} style={mirror()} />
               <Text style={[styles.rowText, {color: BRAND.danger}]}>
-                Exit group
+                {t('exit.group')}
               </Text>
             </Pressable>
           ) : null}
@@ -644,7 +644,8 @@ function EditableText({
   inputStyle,
   onSave,
 }: {
-  label: string;
+  // The field's name in messages ("The group name can't be empty").
+  label: StringKey;
   value: string;
   placeholder?: string;
   canEdit: boolean;
@@ -676,7 +677,7 @@ function EditableText({
   }
   async function save() {
     const next = draft.trim();
-    if (required && !next) return setError(`The ${label} can't be empty.`);
+    if (required && !next) return setError(t('field.empty', {field: t(label)}));
     if (next === value.trim()) return cancel();
     setSaving(true);
     setError('');
@@ -684,12 +685,12 @@ function EditableText({
       await onSave(next);
       setEditing(false);
     } catch (e: any) {
-      setError(e?.message || `The ${label} could not be saved.`);
+      setError(e?.message || t('field.not.saved', {field: t(label)}));
     } finally {
       setSaving(false);
     }
   }
-  const cap = label[0].toUpperCase() + label.slice(1);
+  const cap = t(label).charAt(0).toUpperCase() + t(label).slice(1);
   if (!editing)
     return (
       <View style={[styles.editRow, center && styles.editRowCenter]}>
@@ -706,7 +707,7 @@ function EditableText({
             onPress={start}
             hitSlop={10}
             style={styles.pencil}
-            accessibilityLabel={`Edit ${label}`}>
+            accessibilityLabel={t('field.edit', {field: t(label)})}>
             <Ionicons name="pencil" size={18} color={BRAND.accent} />
           </Pressable>
         ) : null}
@@ -716,10 +717,10 @@ function EditableText({
     <View style={{alignSelf: 'stretch', paddingHorizontal: center ? 16 : 0}}>
       <View style={styles.editRow}>
         <TextInput
-          style={[inputStyle, styles.editing]}
+          style={[inputStyle, styles.editing, fieldAlign(draft)]}
           value={draft}
-          onChangeText={t => {
-            setDraft(t);
+          onChangeText={text => {
+            setDraft(text);
             if (error) setError('');
           }}
           maxLength={maxLength}
@@ -739,14 +740,14 @@ function EditableText({
               onPress={save}
               hitSlop={8}
               style={styles.pencil}
-              accessibilityLabel={`Save ${label}`}>
+              accessibilityLabel={t('field.save', {field: t(label)})}>
               <Ionicons name="checkmark" size={24} color={BRAND.accent} />
             </Pressable>
             <Pressable
               onPress={cancel}
               hitSlop={8}
               style={styles.pencil}
-              accessibilityLabel={`Cancel editing ${label}`}>
+              accessibilityLabel={t('field.cancel', {field: t(label)})}>
               <Ionicons name="close" size={24} color={BRAND.muted} />
             </Pressable>
           </>
@@ -773,7 +774,7 @@ const styles = StyleSheet.create({
   body: {flex: 1, backgroundColor: BRAND.bg},
   camera: {
     position: 'absolute',
-    right: 0,
+    end: 0,
     bottom: 0,
     width: 30,
     height: 30,

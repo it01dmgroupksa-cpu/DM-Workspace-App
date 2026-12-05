@@ -1,5 +1,6 @@
 import type {Conversation, Message, Person} from './types';
 import {ASSISTANT} from './config';
+import {formatDate, formatTime, joinNames, t} from './i18n';
 
 export const clock = (seconds: number) => {
   const s = Math.max(0, Math.floor(seconds || 0));
@@ -9,7 +10,7 @@ export const clock = (seconds: number) => {
   return h ? `${h}:${mm.padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
 };
 export const time = (at: string) =>
-  new Date(at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  formatTime(new Date(at), {hour: 'numeric', minute: '2-digit'});
 export function dayLabel(at: string) {
   const d = new Date(at);
   const today = new Date();
@@ -17,10 +18,10 @@ export function dayLabel(at: string) {
     (+new Date(today.toDateString()) - +new Date(d.toDateString())) /
       86_400_000,
   );
-  if (days === 0) return 'Today';
-  if (days === 1) return 'Yesterday';
-  if (days < 7) return d.toLocaleDateString([], {weekday: 'long'});
-  return d.toLocaleDateString([], {
+  if (days === 0) return t('today');
+  if (days === 1) return t('yesterday');
+  if (days < 7) return formatDate(d, {weekday: 'long'});
+  return formatDate(d, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -49,7 +50,7 @@ export const hue = (s: string) =>
 
 export function personOf(people: Map<string, Person>, user: string): Person {
   if (user === ASSISTANT)
-    return {user, name: 'Durar Assistant', designation: 'CEO assistant'};
+    return {user, name: t('assistant.name'), designation: t('assistant.role')};
   return people.get(user) || {user, name: nameFromUser(user)};
 }
 // Someone the phone knows nothing about yet: a readable name from their login
@@ -120,15 +121,15 @@ export const convTitle = (c: Conversation, people: Map<string, Person>) =>
     ? c.title
     : c.peer
     ? personOf(people, c.peer).name
-    : 'You (notes)';
+    : t('notes.title');
 export const muted = (c: Conversation) =>
   !!c.mutedUntil && new Date(c.mutedUntil) > new Date();
 export const online = (p?: Person) =>
   !!p?.lastSeenAt && Date.now() - new Date(p.lastSeenAt).getTime() < 70_000;
 export function lastSeen(p: Person) {
-  if (online(p)) return 'online';
+  if (online(p)) return t('online');
   if (!p.lastSeenAt) return p.designation || p.department || '';
-  return `last seen ${dayLabel(p.lastSeenAt)} ${time(p.lastSeenAt)}`;
+  return t('last.seen', {when: `${dayLabel(p.lastSeenAt)} ${time(p.lastSeenAt)}`});
 }
 
 export function pinEntry(m: Message) {
@@ -162,30 +163,49 @@ export function systemText(
   } catch {
     /* unknown event */
   }
-  const name = (u: string) => (u === me ? 'You' : personOf(people, u).name);
+  const name = (u: string) => (u === me ? t('you') : personOf(people, u).name);
   const who = name(m.sender);
-  const users = (e.users || []).map(name).join(', ');
+  const mine = m.sender === me;
+  const targets: string[] = Array.isArray(e.users) ? e.users : [];
+  const users = joinNames(targets.map(name));
+  // Arabic says "you did" and "added you" with their own words, not with a name.
+  const onlyMe = !mine && targets.length === 1 && targets[0] === me;
+  const title = String(e.title ?? '');
   switch (e.event) {
     case 'created':
-      return `${who} created the group "${e.title}"`;
+      return mine ? t('sys.created.you', {title}) : t('sys.created', {who, title});
     case 'renamed':
-      return `${who} renamed the group to "${e.title}"`;
+      return mine ? t('sys.renamed.you', {title}) : t('sys.renamed', {who, title});
     case 'added':
-      return `${who} added ${users}`;
+      return mine
+        ? t('sys.added.you', {users})
+        : onlyMe
+        ? t('sys.added.me', {who})
+        : t('sys.added', {who, users});
     case 'removed':
-      return `${who} removed ${users}`;
+      return mine
+        ? t('sys.removed.you', {users})
+        : onlyMe
+        ? t('sys.removed.me', {who})
+        : t('sys.removed', {who, users});
     case 'left':
-      return `${who} left`;
+      return mine ? t('sys.left.you') : t('sys.left', {who});
     case 'pinned':
-      return `${who} pinned a message`;
+      return mine ? t('sys.pinned.you') : t('sys.pinned', {who});
     case 'call': {
-      const kind = e.video ? 'Video call' : 'Voice call';
+      const kind = e.video ? t('call.video') : t('call.voice');
       if (e.reason === 'completed') return `${kind} · ${clock(e.seconds)}`;
       if (m.sender === me)
         return `${kind} · ${
-          e.reason === 'declined' ? 'Declined' : e.busy ? 'Busy' : 'No answer'
+          e.reason === 'declined'
+            ? t('call.declined')
+            : e.busy
+            ? t('call.busy')
+            : t('call.no.answer')
         }`;
-      return `Missed ${e.video ? 'video' : 'voice'} call from ${who}`;
+      return e.video
+        ? t('call.missed.video.from', {who})
+        : t('call.missed.voice.from', {who});
     }
     default:
       return '';
@@ -202,27 +222,27 @@ export function preview(
   people: Map<string, Person>,
 ) {
   const l = c.last;
-  if (!l) return c.kind === 'group' ? 'Group created' : '';
+  if (!l) return c.kind === 'group' ? t('group.created') : '';
   if (l.kind === 'system')
     return systemText({body: l.body || '', sender: l.sender}, me, people);
-  if (l.deleted) return 'This message was deleted';
+  if (l.deleted) return t('message.deleted');
   // A photo, video or file sent with a caption shows the caption, as in WhatsApp.
   const caption = plain(l.body).trim();
   const label =
     l.kind === 'image' && l.sticker
-      ? '🖼️ Sticker'
+      ? t('preview.sticker')
       : l.kind === 'image'
-      ? `📷 ${caption || 'Photo'}`
+      ? `📷 ${caption || t('photo')}`
       : l.kind === 'voice'
-      ? '🎤 Voice message'
+      ? t('preview.voice')
       : l.kind === 'file' && VIDEO.test(l.file || '')
-      ? `🎥 ${caption || 'Video'}`
+      ? `🎥 ${caption || t('video')}`
       : l.kind === 'file'
-      ? `📄 ${caption || l.file || 'File'}`
+      ? `📄 ${caption || l.file || t('file')}`
       : l.kind === 'poll'
-      ? `📊 Poll: ${plain(l.body)}`
+      ? t('preview.poll', {q: plain(l.body)})
       : l.kind === 'location'
-      ? '📍 Location'
+      ? t('preview.location')
       : // An air ticket card's text is long: its first line says what it is.
       (l.body || '').startsWith('✈️')
       ? plain((l.body || '').split('\n')[0])
@@ -250,12 +270,12 @@ export function typingText(
   group: boolean,
 ) {
   if (!users.length) return '';
-  if (!group) return 'typing…';
+  if (!group) return t('typing');
   const first = (u: string) => shortName(people, u);
-  if (users.length === 1) return `${first(users[0])} is typing…`;
+  if (users.length === 1) return t('typing.one', {name: first(users[0])});
   if (users.length === 2)
-    return `${first(users[0])} and ${first(users[1])} are typing…`;
-  return `${users.length} people are typing…`;
+    return t('typing.two', {a: first(users[0]), b: first(users[1])});
+  return t('typing.many', {n: users.length});
 }
 // Ticks beside the preview when the last message is mine, as in WhatsApp.
 export function lastTicks(c: Conversation, me: string) {

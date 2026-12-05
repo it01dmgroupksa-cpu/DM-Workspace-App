@@ -41,6 +41,7 @@ import {
   type MediaFile,
 } from '../media';
 import {useMessenger} from '../store';
+import {dirStyle, mirror, t} from '../i18n';
 
 // Saving or printing the open file, inside the app (downloads.ts), one at a time.
 function FileActions({file}: {file: FileInfo}) {
@@ -51,7 +52,7 @@ function FileActions({file}: {file: FileInfo}) {
     try {
       await (kind === 'save' ? saveFile(file) : printFile(file));
     } catch (error: any) {
-      Alert.alert(kind === 'save' ? 'Download' : 'Print', error?.message || 'Try again.');
+      Alert.alert(kind === 'save' ? t('viewer.download') : t('viewer.print'), error?.message || t('agent.try.again'));
     } finally {
       setBusy(null);
     }
@@ -62,7 +63,7 @@ function FileActions({file}: {file: FileInfo}) {
         <Pressable
           onPress={() => run('print')}
           disabled={!!busy}
-          accessibilityLabel="Print"
+          accessibilityLabel={t('viewer.print')}
           style={{padding: 8}}>
           {busy === 'print' ? (
             <ActivityIndicator color="#fff" />
@@ -74,7 +75,7 @@ function FileActions({file}: {file: FileInfo}) {
       <Pressable
         onPress={() => run('save')}
         disabled={!!busy}
-        accessibilityLabel="Download"
+        accessibilityLabel={t('viewer.download')}
         style={{padding: 8}}>
         {busy === 'save' ? (
           <ActivityIndicator color="#fff" />
@@ -243,7 +244,7 @@ export function MediaViewer({
       supportedOrientations={['portrait', 'landscape']}>
       <GestureHandlerRootView style={{flex: 1}}>
         <StatusBar barStyle="light-content" />
-        <View style={[styles.root, edges]}>
+        <View style={[styles.root, edges, dirStyle()]}>
           {start && f?.url ? (
             inGallery(start) ? (
               <Gallery
@@ -268,13 +269,13 @@ export function MediaViewer({
 
 function useFrom(m: Message) {
   const {messenger} = useMessenger();
-  return m.sender === messenger.me ? 'You' : personOf(messenger.people, m.sender).name;
+  return m.sender === messenger.me ? t('you') : personOf(messenger.people, m.sender).name;
 }
 function BackButton({onPress}: {onPress: () => void}) {
   return (
-    <Pressable onPress={onPress} style={styles.back} accessibilityLabel="Back">
-      <Ionicons name="chevron-back" size={22} color="#fff" />
-      <Text style={styles.backText}>Back</Text>
+    <Pressable onPress={onPress} style={styles.back} accessibilityLabel={t('back')}>
+      <Ionicons name="chevron-back" size={22} color="#fff" style={mirror()} />
+      <Text style={styles.backText}>{t('back')}</Text>
     </Pressable>
   );
 }
@@ -558,10 +559,10 @@ function Gallery({
         </View>
         {n >= 1 && n <= known! ? (
           <Text style={styles.count}>
-            {n} of {known}
+            {t('x.of.y', {i: n, n: known!})}
           </Text>
         ) : loading && index === pages.length - 1 ? (
-          <ActivityIndicator color="#fff" style={{marginRight: 8}} />
+          <ActivityIndicator color="#fff" style={{marginEnd: 8}} />
         ) : null}
       </View>
       <GestureDetector gesture={gesture}>
@@ -669,7 +670,7 @@ function Actions({
         if (!fresh) throw error;
         await saveFile({...f, ...(await fresh(m))});
       } catch (again: any) {
-        Alert.alert('Download', again?.message || 'Try again.');
+        Alert.alert(t('viewer.download'), again?.message || t('agent.try.again'));
       }
     } finally {
       setSaving(false);
@@ -690,21 +691,21 @@ function Actions({
       {busy ? (
         <ActivityIndicator color="#fff" style={{height: 24}} />
       ) : (
-        <Ionicons name={icon} size={24} color="#fff" />
+        <Ionicons name={icon} size={24} color="#fff" style={icon.startsWith('arrow') ? mirror() : undefined} />
       )}
       <Text style={styles.actionText}>{label}</Text>
     </Pressable>
   );
   return (
     <View style={styles.actions}>
-      {onReply ? button('Reply', 'arrow-undo-outline', () => onReply(m)) : null}
-      {onForward ? button('Forward', 'arrow-redo-outline', () => onForward(m)) : null}
+      {onReply ? button(t('reply'), 'arrow-undo-outline', () => onReply(m)) : null}
+      {onForward ? button(t('forward'), 'arrow-redo-outline', () => onForward(m)) : null}
       {f.canDownload !== false
         ? Platform.OS === 'ios'
-          ? button('Share', 'share-outline', save, saving)
-          : button('Save', 'download-outline', save, saving)
+          ? button(t('viewer.share'), 'share-outline', save, saving)
+          : button(t('save'), 'download-outline', save, saving)
         : null}
-      {onGoTo ? button('Go to message', 'chatbubble-ellipses-outline', () => onGoTo(m)) : null}
+      {onGoTo ? button(t('viewer.go.to'), 'chatbubble-ellipses-outline', () => onGoTo(m)) : null}
     </View>
   );
 }
@@ -722,15 +723,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 6,
-    paddingRight: 12,
-    paddingLeft: 4,
+    paddingEnd: 12,
+    paddingStart: 4,
     borderRadius: 18,
     backgroundColor: 'rgba(255,255,255,0.12)',
   },
   backText: {color: '#fff', fontWeight: '600'},
   from: {color: '#fff', fontWeight: '600'},
   name: {color: '#aebac1', fontSize: 12},
-  count: {color: '#aebac1', fontSize: 13, marginRight: 8},
+  count: {color: '#aebac1', fontSize: 13, marginEnd: 8},
   stage: {flex: 1, overflow: 'hidden'},
   page: {position: 'absolute', top: 0, bottom: 0, left: 0, justifyContent: 'center'},
   media: {flex: 1, width: '100%'},

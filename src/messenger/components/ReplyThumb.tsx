@@ -61,5 +61,5 @@ const styles = StyleSheet.create({
   image: {width: '100%', height: '100%'},
   gone: {flex: 1, backgroundColor: '#cfd6da'},
   pin: {backgroundColor: BRAND.accent, alignItems: 'center', justifyContent: 'center'},
-  play: {position: 'absolute', left: 3, bottom: 3},
+  play: {position: 'absolute', start: 3, bottom: 3},
 });

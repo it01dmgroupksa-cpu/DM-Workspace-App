@@ -18,6 +18,7 @@ import {useScreenInsets} from '../screenInsets';
 import {Ionicons} from '@expo/vector-icons';
 import type {PickedFile} from '../components/Composer';
 import {EDITOR_HTML} from './editorHtml';
+import {dirStyle, fieldAlign, mirror, t} from '../i18n';
 import {captionsForSend, isPhoto, photoDataUrl, saveEdited, withCaption} from './files';
 import {clampMessage, lengthNote} from '../length';
 
@@ -61,7 +62,7 @@ export function PhotoReview({
     try {
       setEditing(await photoDataUrl(current));
     } catch {
-      Alert.alert('Photo', 'This photo cannot be edited.');
+      Alert.alert(t('photo'), t('photo.cannot.edit'));
     } finally {
       setBusy(false);
     }
@@ -78,7 +79,7 @@ export function PhotoReview({
     else if (m.type === 'cancel') setEditing(null);
     else if (m.type === 'error') {
       setEditing(null);
-      Alert.alert('Photo', m.message || 'This photo cannot be edited.');
+      Alert.alert(t('photo'), m.message || t('photo.cannot.edit'));
     } else if (m.type === 'done') {
       if (!m.edited) return setEditing(null); // nothing changed: keep the original
       setBusy(true);
@@ -87,7 +88,7 @@ export function PhotoReview({
         // The edited photo keeps the caption written for it.
         setItems(list => list.map((f, i) => (i === index ? {...saved, caption: f.caption} : f)));
       } catch (error: any) {
-        Alert.alert('Photo', error.message);
+        Alert.alert(t('photo'), error.message);
       } finally {
         setBusy(false);
         setEditing(null);
@@ -111,7 +112,7 @@ export function PhotoReview({
       statusBarTranslucent
       navigationBarTranslucent
       onRequestClose={() => (editing ? setEditing(null) : onCancel())}>
-      <View style={[styles.screen, {paddingTop: insets.top}]}>
+      <View style={[styles.screen, {paddingTop: insets.top}, dirStyle()]}>
         <StatusBar barStyle="light-content" />
         {editing ? (
           <WebView
@@ -129,24 +130,24 @@ export function PhotoReview({
           <>
             <View style={styles.top}>
               <Pressable
-                accessibilityLabel="Cancel"
+                accessibilityLabel={t('cancel')}
                 hitSlop={8}
                 style={styles.round}
                 onPress={onCancel}>
                 <Ionicons name="close" size={24} color="#fff" />
               </Pressable>
               <Text style={styles.count}>
-                {items.length > 1 ? `${index + 1} of ${items.length}` : ''}
+                {items.length > 1 ? t('x.of.y', {i: index + 1, n: items.length}) : ''}
               </Text>
               <View style={styles.row}>
                 {current && isPhoto(current) ? (
                   <Pressable style={styles.pill} onPress={edit} disabled={busy}>
                     <Ionicons name="crop" size={18} color="#fff" />
-                    <Text style={styles.pillText}>Crop / Pen</Text>
+                    <Text style={styles.pillText}>{t('photo.crop.pen')}</Text>
                   </Pressable>
                 ) : null}
                 <Pressable
-                  accessibilityLabel="Remove this one"
+                  accessibilityLabel={t('photo.remove.one')}
                   hitSlop={8}
                   style={styles.round}
                   onPress={remove}>
@@ -183,11 +184,11 @@ export function PhotoReview({
                 setNote(kept.cut ? lengthNote(maxLength, kept.cut) : '');
                 setItems(list => withCaption(list, Math.min(index, list.length - 1), kept.text));
               }}
-              placeholder="Add a caption"
+              placeholder={t('photo.add.caption')}
               placeholderTextColor="rgba(255,255,255,0.55)"
-              style={styles.caption}
+              style={[styles.caption, fieldAlign(current?.caption)]}
               multiline
-              accessibilityLabel={items.length > 1 ? `Caption for item ${index + 1}` : 'Caption'}
+              accessibilityLabel={items.length > 1 ? t('photo.caption.for', {n: index + 1}) : t('photo.caption')}
             />
             <View style={[styles.bottom, {paddingBottom: insets.bottom + 10}]}>
               <ScrollView horizontal contentContainerStyle={styles.thumbs}>
@@ -195,7 +196,7 @@ export function PhotoReview({
                   ? items.map((f, i) => (
                       <Pressable
                         key={f.uri + i}
-                        accessibilityLabel={`Item ${i + 1}${f.caption?.trim() ? ', has a caption' : ''}`}
+                        accessibilityLabel={t(f.caption?.trim() ? 'photo.item.captioned' : 'photo.item', {n: i + 1})}
                         onPress={() => {
                           setIndex(i);
                           setNote('');
@@ -211,11 +212,11 @@ export function PhotoReview({
                   : null}
               </ScrollView>
               <Pressable
-                accessibilityLabel="Send"
+                accessibilityLabel={t('send')}
                 style={styles.send}
                 disabled={busy || !items.length}
                 onPress={() => onSend(captionsForSend(items))}>
-                <Ionicons name="send" size={22} color="#fff" />
+                <Ionicons name="send" size={22} color="#fff" style={mirror()} />
                 {items.length > 1 ? <Text style={styles.sendText}>{items.length}</Text> : null}
               </Pressable>
             </View>
@@ -247,6 +248,6 @@ const styles = StyleSheet.create({
   thumb: {width: 52, height: 52, borderRadius: 8, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#222', borderWidth: 2, borderColor: 'transparent'},
   thumbOn: {borderColor: '#fff'},
   thumbImage: {width: '100%', height: '100%'},
-  send: {marginLeft: 'auto', minWidth: 56, height: 56, borderRadius: 28, paddingHorizontal: 14, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: '#25a36f'},
+  send: {marginStart: 'auto', minWidth: 56, height: 56, borderRadius: 28, paddingHorizontal: 14, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: '#25a36f'},
   sendText: {color: '#fff', fontWeight: '700'},
 });

@@ -1,3 +1,5 @@
+import {t} from './i18n';
+
 // The panel takes messages (and captions) up to Limits.body characters (10,000). The message
 // box doesn't cut a long paste silently: it keeps what fits and says how much was left out.
 
@@ -16,4 +18,4 @@ export function clampMessage(text: string, max: number): {text: string; cut: num
 }
 
 export const lengthNote = (max: number, cut: number) =>
-  `Messages can be up to ${grouped(max)} characters — ${grouped(cut)} cut`;
+  t('length.note', {max: grouped(max), cut: grouped(cut)});

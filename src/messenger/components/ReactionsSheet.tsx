@@ -12,6 +12,7 @@ import {personOf} from '../format';
 import {reactionList} from '../emoji';
 import type {Message, Person} from '../types';
 import {Avatar} from './Avatar';
+import {dirStyle, t} from '../i18n';
 
 // Who reacted to a message, as on WhatsApp: everyone with their emoji, me first with
 // "Tap to remove", and a chip per emoji to see only those when there are several.
@@ -41,10 +42,10 @@ export function ReactionsSheet({
       transparent
       animationType="fade"
       onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable style={[styles.backdrop, dirStyle()]} onPress={onClose}>
         <Pressable style={styles.sheet} onPress={() => {}}>
           <Text style={styles.title}>
-            {rows.length} reaction{rows.length === 1 ? '' : 's'}
+            {t('reactions.count', {n: rows.length})}
           </Text>
           {emojis.length > 1 ? (
             <ScrollView
@@ -58,7 +59,7 @@ export function ReactionsSheet({
                   onPress={() => setOnly(chip.emoji)}
                   style={[styles.chip, filter === chip.emoji && styles.chipOn]}>
                   <Text style={styles.chipText}>
-                    {chip.emoji ? `${chip.emoji} ${chip.count}` : `All ${chip.count}`}
+                    {chip.emoji ? `${chip.emoji} ${chip.count}` : t('reactions.all', {n: chip.count})}
                   </Text>
                 </Pressable>
               ))}
@@ -71,7 +72,7 @@ export function ReactionsSheet({
                 <Pressable
                   key={r.user}
                   disabled={!mine}
-                  accessibilityLabel={mine ? 'Remove my reaction' : undefined}
+                  accessibilityLabel={mine ? t('reaction.remove.mine') : undefined}
                   onPress={() => {
                     onClose();
                     if (message) onRemove(message, r.emoji);
@@ -83,9 +84,9 @@ export function ReactionsSheet({
                   <Avatar person={personOf(people, r.user)} size={40} />
                   <View style={styles.grow}>
                     <Text numberOfLines={1} style={styles.name}>
-                      {mine ? 'You' : personOf(people, r.user).name}
+                      {mine ? t('you') : personOf(people, r.user).name}
                     </Text>
-                    {mine ? <Text style={styles.hint}>Tap to remove</Text> : null}
+                    {mine ? <Text style={styles.hint}>{t('reaction.tap.remove')}</Text> : null}
                   </View>
                   <Text style={styles.emoji}>{r.emoji}</Text>
                 </Pressable>

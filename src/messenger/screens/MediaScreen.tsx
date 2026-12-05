@@ -17,6 +17,7 @@ import {Ionicons} from '@expo/vector-icons';
 import {useFocusEffect} from '@react-navigation/native';
 import type {StackScreenProps} from '@react-navigation/stack';
 import {BRAND} from '../config';
+import {flipIcon, mirror, t, type StringKey} from '../i18n';
 import {clock, convTitle, dayLabel, fileSize, personOf} from '../format';
 import {saveFile} from '../downloads';
 import {
@@ -46,10 +47,10 @@ type List = {
   error?: string;
 };
 const EMPTY: List = {items: [], cursor: null, more: false, loaded: false, loading: false};
-const TABS: {kind: MediaKind; label: string; none: string}[] = [
-  {kind: 'media', label: 'Media', none: 'No photos or videos'},
-  {kind: 'docs', label: 'Docs', none: 'No documents'},
-  {kind: 'links', label: 'Links', none: 'No links'},
+const TABS: {kind: MediaKind; label: StringKey; none: StringKey}[] = [
+  {kind: 'media', label: 'media.tab', none: 'media.none'},
+  {kind: 'docs', label: 'docs.tab', none: 'docs.none'},
+  {kind: 'links', label: 'links.tab', none: 'links.none'},
 ];
 const COLUMNS = 3;
 
@@ -110,8 +111,8 @@ export function MediaScreen({
         patch({
           loading: false,
           error: notAvailable(error)
-            ? 'This needs a Messenger update on the server.'
-            : error?.message || 'Check your connection.',
+            ? t('needs.server.update')
+            : error?.message || t('check.connection'),
         });
       } finally {
         busy.current.delete(kind);
@@ -131,15 +132,15 @@ export function MediaScreen({
   const openDoc = (m: Message) => {
     const f = m.file!;
     if (isPdf(f)) return setViewing(m);
-    if (f.canDownload === false) return Alert.alert('Downloads are not permitted.');
-    saveFile(f).catch(error => Alert.alert('Download', error.message));
+    if (f.canDownload === false) return Alert.alert(t('downloads.not.permitted'));
+    saveFile(f).catch(error => Alert.alert(t('download'), error.message));
   };
   const from = (m: Message) =>
-    m.sender === me ? 'You' : personOf(messenger.people, m.sender).name;
+    m.sender === me ? t('you') : personOf(messenger.people, m.sender).name;
 
   const list = lists[tab];
   const shown = visible(list.items);
-  const none = TABS.find(t => t.kind === tab)!.none;
+  const none = t(TABS.find(x => x.kind === tab)!.none);
   const footer =
     list.loading ? (
       <ActivityIndicator style={{margin: 20}} color={BRAND.navy} />
@@ -147,7 +148,7 @@ export function MediaScreen({
       <View style={styles.empty}>
         <Text style={styles.emptyText}>{list.error}</Text>
         <Pressable onPress={() => load(tab, list.loaded)} style={styles.retry}>
-          <Text style={styles.retryText}>Try again</Text>
+          <Text style={styles.retryText}>{t('try.again')}</Text>
         </Pressable>
       </View>
     ) : list.loaded && !shown.length ? (
@@ -167,23 +168,23 @@ export function MediaScreen({
         <Pressable
           onPress={() => navigation.goBack()}
           style={{padding: 8}}
-          accessibilityLabel="Back">
-          <Ionicons name="arrow-back" size={23} color="#fff" />
+          accessibilityLabel={t('back')}>
+          <Ionicons name="arrow-back" size={23} color="#fff" style={mirror()} />
         </Pressable>
         <Text style={styles.heading} numberOfLines={1}>
-          {c ? convTitle(c, messenger.people) : 'Media, links and docs'}
+          {c ? convTitle(c, messenger.people) : t('media.links.docs')}
         </Text>
       </View>
       <View style={styles.tabs}>
-        {TABS.map(t => (
+        {TABS.map(x => (
           <Pressable
-            key={t.kind}
-            style={[styles.tab, tab === t.kind && styles.tabOn]}
-            onPress={() => setTab(t.kind)}
+            key={x.kind}
+            style={[styles.tab, tab === x.kind && styles.tabOn]}
+            onPress={() => setTab(x.kind)}
             accessibilityRole="tab"
-            accessibilityState={{selected: tab === t.kind}}>
-            <Text style={[styles.tabText, tab === t.kind && styles.tabTextOn]}>
-              {t.label}
+            accessibilityState={{selected: tab === x.kind}}>
+            <Text style={[styles.tabText, tab === x.kind && styles.tabTextOn]}>
+              {t(x.label)}
             </Text>
           </Pressable>
         ))}
@@ -204,7 +205,7 @@ export function MediaScreen({
               <Pressable
                 onPress={() => setViewing(item)}
                 onLongPress={() => goTo(item)}
-                accessibilityLabel={isVideo(item.file) ? 'Video' : 'Photo'}>
+                accessibilityLabel={isVideo(item.file) ? t('video') : t('photo')}>
                 <Thumb m={item} size={cell} />
               </Pressable>
             )}
@@ -371,10 +372,10 @@ export function MediaRow({
     <Pressable style={styles.mediaRow} onPress={onOpen}>
       <View style={styles.mediaHead}>
         <Text style={[styles.rowTitle, {flex: 1, fontWeight: '400'}]}>
-          Media, links and docs
+          {t('media.links.docs')}
         </Text>
         {total !== undefined ? <Text style={styles.small}>{total}</Text> : null}
-        <Ionicons name="chevron-forward" size={18} color={BRAND.muted} />
+        <Ionicons name={flipIcon('chevron-forward')} size={18} color={BRAND.muted} />
       </View>
       {latest.length ? (
         <ScrollView

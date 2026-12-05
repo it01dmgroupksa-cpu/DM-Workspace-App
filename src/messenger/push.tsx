@@ -33,6 +33,7 @@ import {reportEvent, setReportUser} from './telemetry';
 import {totalUnread, useMessenger, type Messenger} from './store';
 import type {Call} from './types';
 import {appName} from '../appName';
+import {t} from './i18n';
 
 const TOKEN_KEY = 'messenger.pushToken';
 const BATTERY_KEY = 'messenger.askedBattery';
@@ -111,13 +112,13 @@ startNotificationActions();
 async function setup() {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('messages', {
-      name: 'Messages',
+      name: t('channel.messages'),
       importance: Notifications.AndroidImportance.HIGH,
       sound: 'default',
       vibrationPattern: [0, 250],
     });
     await Notifications.setNotificationChannelAsync('calls', {
-      name: 'Calls',
+      name: t('channel.calls'),
       importance: Notifications.AndroidImportance.MAX,
       // A 30 second ring (android/app/src/main/res/raw/ring.wav) played as a ringtone,
       // so a call rings on a locked or closed phone instead of a single beep.
@@ -135,12 +136,12 @@ async function setup() {
   await Notifications.setNotificationCategoryAsync('call', [
     {
       identifier: 'answer',
-      buttonTitle: 'Answer',
+      buttonTitle: t('call.answer'),
       options: {opensAppToForeground: true},
     },
     {
       identifier: 'decline',
-      buttonTitle: 'Decline',
+      buttonTitle: t('call.decline'),
       options: {opensAppToForeground: true, isDestructive: true},
     },
   ]);
@@ -151,7 +152,7 @@ async function setup() {
   await Notifications.setNotificationCategoryAsync('missed', [
     {
       identifier: 'call-back',
-      buttonTitle: 'Call back',
+      buttonTitle: t('call.back'),
       options: {opensAppToForeground: true},
     },
   ]);
@@ -165,11 +166,11 @@ async function askBatteryOnce() {
   if (await nativeCalls.batteryExempt()) return;
   await AsyncStorage.setItem(BATTERY_KEY, '1').catch(() => {});
   Alert.alert(
-    'Ring reliably',
-    `So calls ring even when ${appName()} is closed, allow it to run in the background.`,
+    t('battery.title'),
+    t('battery.body', {app: appName()}),
     [
-      {text: 'Not now', style: 'cancel'},
-      {text: 'Allow', onPress: () => nativeCalls.requestBatteryExemption()},
+      {text: t('not.now'), style: 'cancel'},
+      {text: t('diag.allow'), onPress: () => nativeCalls.requestBatteryExemption()},
     ],
   );
 }
@@ -544,7 +545,7 @@ export function PushBridge() {
     // Kept by callEntry.ts while Messenger wasn't open, and CallKit's own leftovers.
     takeCallKitActions().forEach(a => void onAction(a));
     const stop = callKit.onAction(a => void onAction(a));
-    const token = callKit.onToken(t => void registerVoip(t).catch(() => {}));
+    const token = callKit.onToken(voip => void registerVoip(voip).catch(() => {}));
     return () => {
       stop();
       token?.remove();

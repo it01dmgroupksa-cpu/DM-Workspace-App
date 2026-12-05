@@ -14,25 +14,25 @@ import {Ionicons} from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import {BRAND} from '../config';
 import type {Sticker, StickerLibrary, StickerTab} from '../stickers/library';
-import {PACK_NAME} from '../stickers/pack';
+import {t, type StringKey} from '../i18n';
 
 // The sticker tray under the message box, as in WhatsApp: tabs along the top (the company's
 // own set first), a grid of stickers, tap to send, hold to star or remove. "+" makes a sticker
 // from a photo, with its background removed if wanted.
 
-const TABS: {tab: StickerTab; icon: React.ComponentProps<typeof Ionicons>['name']; label: string}[] = [
-  {tab: 'company', icon: 'business-outline', label: 'Company'},
-  {tab: 'recent', icon: 'time-outline', label: 'Recent'},
-  {tab: 'favourites', icon: 'star-outline', label: 'Favourites'},
-  {tab: 'mine', icon: 'albums-outline', label: 'My stickers'},
-  {tab: 'pack', icon: 'happy-outline', label: PACK_NAME},
+const TABS: {tab: StickerTab; icon: React.ComponentProps<typeof Ionicons>['name']; label: StringKey}[] = [
+  {tab: 'company', icon: 'business-outline', label: 'stickers.company'},
+  {tab: 'recent', icon: 'time-outline', label: 'stickers.recent'},
+  {tab: 'favourites', icon: 'star-outline', label: 'stickers.favourites'},
+  {tab: 'mine', icon: 'albums-outline', label: 'stickers.mine'},
+  {tab: 'pack', icon: 'happy-outline', label: 'stickers.pack'},
 ];
-const EMPTY: Record<StickerTab, string> = {
-  company: 'The company has not added stickers yet.',
-  recent: 'Stickers you send show here.',
-  favourites: 'Hold a sticker and tap Add to favourites. You can also star a sticker someone sent you.',
-  mine: 'Tap + to make a sticker from a photo.',
-  pack: '',
+const EMPTY: Record<StickerTab, StringKey | null> = {
+  company: 'stickers.company.none',
+  recent: 'stickers.recent.none',
+  favourites: 'stickers.favourites.none',
+  mine: 'stickers.mine.none',
+  pack: null,
 };
 export const TRAY_HEIGHT = 300;
 const COLUMNS = 4;
@@ -54,24 +54,25 @@ export function StickerTray({
   const {width} = useWindowDimensions();
   const size = Math.floor(width / COLUMNS);
   const items = library.list(tab);
+  const empty = EMPTY[tab];
 
   function hold(s: Sticker) {
     const starred = library.isFavourite(s.id);
-    Alert.alert('Sticker', undefined, [
+    Alert.alert(t('sticker'), undefined, [
       {
-        text: starred ? 'Remove from favourites' : 'Add to favourites',
+        text: starred ? t('sticker.unfavourite') : t('sticker.favourite'),
         onPress: () => library.setFavourite(s.id, !starred),
       },
       ...(s.source !== 'pack' && s.source !== 'company'
         ? [
             {
-              text: 'Delete sticker',
+              text: t('sticker.delete'),
               style: 'destructive' as const,
               onPress: () => library.remove(s.id),
             },
           ]
         : []),
-      {text: 'Cancel', style: 'cancel' as const},
+      {text: t('cancel'), style: 'cancel' as const},
     ]);
   }
   async function make() {
@@ -88,10 +89,10 @@ export function StickerTray({
       // As in WhatsApp: keep the photo as it is, or cut out what is in it.
       const cut = onCutout
         ? await new Promise<boolean | null>(resolve =>
-            Alert.alert('Make sticker', 'Remove the background?', [
-              {text: 'Remove background', onPress: () => resolve(true)},
-              {text: 'Keep as it is', onPress: () => resolve(false)},
-              {text: 'Cancel', style: 'cancel', onPress: () => resolve(null)},
+            Alert.alert(t('sticker.make.title'), t('sticker.remove.bg.q'), [
+              {text: t('sticker.remove.bg'), onPress: () => resolve(true)},
+              {text: t('sticker.keep'), onPress: () => resolve(false)},
+              {text: t('cancel'), style: 'cancel', onPress: () => resolve(null)},
             ], {cancelable: true, onDismiss: () => resolve(null)}),
           )
         : false;
@@ -102,7 +103,7 @@ export function StickerTray({
       setTab('mine');
       onSend(sticker);
     } catch (error: any) {
-      Alert.alert('Sticker', error?.message || 'That photo could not be made into a sticker.');
+      Alert.alert(t('sticker'), error?.message || t('sticker.make.failed'));
     } finally {
       setMaking(false);
     }
@@ -111,18 +112,18 @@ export function StickerTray({
   return (
     <View style={styles.tray}>
       <View style={styles.tabs}>
-        {TABS.map(t => (
+        {TABS.map(x => (
           <Pressable
-            key={t.tab}
-            onPress={() => setTab(t.tab)}
-            style={[styles.tab, tab === t.tab && styles.tabOn]}
+            key={x.tab}
+            onPress={() => setTab(x.tab)}
+            style={[styles.tab, tab === x.tab && styles.tabOn]}
             accessibilityRole="tab"
-            accessibilityState={{selected: tab === t.tab}}
-            accessibilityLabel={t.label}>
+            accessibilityState={{selected: tab === x.tab}}
+            accessibilityLabel={t(x.label)}>
             <Ionicons
-              name={t.icon}
+              name={x.icon}
               size={22}
-              color={tab === t.tab ? BRAND.accent : BRAND.sub}
+              color={tab === x.tab ? BRAND.accent : BRAND.sub}
             />
           </Pressable>
         ))}
@@ -131,7 +132,7 @@ export function StickerTray({
           onPress={make}
           disabled={making}
           style={styles.tab}
-          accessibilityLabel="Make a sticker from a photo">
+          accessibilityLabel={t('sticker.make.from.photo')}>
           {making ? (
             <ActivityIndicator color={BRAND.accent} />
           ) : (
@@ -152,7 +153,7 @@ export function StickerTray({
               onLongPress={() => hold(item)}
               delayLongPress={300}
               style={[styles.cell, {width: size, height: size}]}
-              accessibilityLabel={item.emoji ? `Sticker ${item.emoji}` : 'Sticker'}>
+              accessibilityLabel={item.emoji ? t('sticker.with.emoji', {emoji: item.emoji}) : t('sticker')}>
               <Image
                 source={item.asset ?? {uri: item.uri}}
                 style={styles.image}
@@ -166,11 +167,11 @@ export function StickerTray({
         />
       ) : (
         <View style={styles.empty}>
-          <Text style={styles.emptyText}>{EMPTY[tab]}</Text>
+          <Text style={styles.emptyText}>{empty ? t(empty) : ''}</Text>
           {tab === 'mine' ? (
             <Pressable onPress={make} style={styles.makeButton}>
               <Ionicons name="add" size={18} color="#fff" />
-              <Text style={styles.makeText}>Make a sticker</Text>
+              <Text style={styles.makeText}>{t('sticker.make')}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -193,7 +194,7 @@ const styles = StyleSheet.create({
   tabOn: {borderBottomColor: BRAND.accent},
   cell: {padding: 8, alignItems: 'center', justifyContent: 'center'},
   image: {width: '100%', height: '100%'},
-  star: {position: 'absolute', top: 6, right: 6},
+  star: {position: 'absolute', top: 6, end: 6},
   empty: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14},
   emptyText: {color: BRAND.sub, textAlign: 'center', fontSize: 14, lineHeight: 20},
   makeButton: {

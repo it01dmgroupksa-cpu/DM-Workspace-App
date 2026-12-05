@@ -7,6 +7,7 @@ import {rich, runsRtl, type Run} from '../richtext';
 import {markRuns, type MarkedRun} from '../search';
 import {hitStyle} from './Highlight';
 import {Sheet, type SheetItem} from './Sheet';
+import {physicalAlign, t} from '../i18n';
 
 // A message's text as WhatsApp shows it: *bold* and the other marks, links that open in
 // the browser, phone numbers and emails that offer a call or an email, and @mentions.
@@ -34,8 +35,9 @@ export function RichText({
   const [contact, setContact] = useState<Run | null>(null);
   const rtl = runsRtl(runs);
   // The invisible mark makes the first line read the message's way on both platforms,
-  // even when it starts with a name or number in the other script.
-  const direction = rtl ? styles.rtl : styles.ltr;
+  // even when it starts with a name or number in the other script. The text sits on the
+  // message's own side (right for Arabic), in the Arabic layout too.
+  const direction = physicalAlign(rtl ? 'right' : 'left') === 'right' ? styles.right : styles.left;
   return (
     <>
       <Text style={[styles.text, direction]}>
@@ -115,7 +117,7 @@ function ContactSheet({run, onClose}: {run: Run; onClose: () => void}) {
   const items: SheetItem[] = phone
     ? [
         {
-          label: 'Call',
+          label: t('call'),
           icon: 'call-outline',
           onPress: () =>
             Linking.openURL(`tel:${dialNumber(run.text)}`).catch(() => {}),
@@ -123,7 +125,7 @@ function ContactSheet({run, onClose}: {run: Run; onClose: () => void}) {
         ...(hasWhatsApp && wa
           ? [
               {
-                label: 'Message on WhatsApp',
+                label: t('whatsapp.message'),
                 icon: 'logo-whatsapp' as const,
                 onPress: () =>
                   Linking.openURL(`whatsapp://send?phone=${wa}`).catch(() => {}),
@@ -131,19 +133,19 @@ function ContactSheet({run, onClose}: {run: Run; onClose: () => void}) {
             ]
           : []),
         {
-          label: 'Copy number',
+          label: t('copy.number'),
           icon: 'copy-outline',
           onPress: () => Clipboard.setStringAsync(dialNumber(run.text)),
         },
       ]
     : [
         {
-          label: 'Send email',
+          label: t('send.email'),
           icon: 'mail-outline',
           onPress: () => Linking.openURL(`mailto:${run.text}`).catch(() => {}),
         },
         {
-          label: 'Copy email',
+          label: t('copy.email'),
           icon: 'copy-outline',
           onPress: () => Clipboard.setStringAsync(run.text),
         },
@@ -161,8 +163,8 @@ function ContactSheet({run, onClose}: {run: Run; onClose: () => void}) {
 const MONO = Platform.select({ios: 'Menlo', default: 'monospace'});
 const styles = StyleSheet.create({
   text: {fontSize: 15.5, color: BRAND.text, lineHeight: 21},
-  ltr: {textAlign: 'left'},
-  rtl: {textAlign: 'right'},
+  left: {textAlign: 'left'},
+  right: {textAlign: 'right'},
   link: {color: BRAND.read, textDecorationLine: 'underline'},
   linkStrike: {textDecorationLine: 'underline line-through'},
   mention: {color: BRAND.accent, fontWeight: '700'},

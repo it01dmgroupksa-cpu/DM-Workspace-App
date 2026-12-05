@@ -3,6 +3,7 @@ import {Image, Pressable, StyleSheet, Text, View, type ImageStyle, type StylePro
 import {Ionicons} from '@expo/vector-icons';
 import {useMessengerActions} from '../store';
 import type {FileInfo, Message} from '../types';
+import {t} from '../i18n';
 
 // A picture from the panel in a chat: a photo, or a video's poster frame. Links expire, so a
 // picture that fails to load asks the store for a fresh link and tries once more by itself;
@@ -59,14 +60,14 @@ export function ChatImage({
         ) : (
           <View style={styles.shade}>
             <Pressable
-              accessibilityLabel="Retry"
+              accessibilityLabel={t('retry')}
               style={styles.retry}
               onPress={() => {
                 setFailed(false);
                 reload();
               }}>
               <Ionicons name="refresh" size={18} color="#fff" />
-              <Text style={styles.retryText}>Tap to retry</Text>
+              <Text style={styles.retryText}>{t('image.tap.retry')}</Text>
             </Pressable>
           </View>
         )

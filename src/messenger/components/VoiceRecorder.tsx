@@ -50,9 +50,11 @@ import {
 import * as mic from '../recording';
 import type {PickedFile} from './Composer';
 import {Waveform, levelOf} from './Waveform';
+import {fromStart, mirror, startSign, t} from '../i18n';
 
 // The composer's microphone, as in WhatsApp (the rules are in recorder.ts): hold to record,
-// let go to send, slide left to cancel, slide up to lock; locked, stop to listen first.
+// let go to send, slide toward the start to cancel (left in English, right in Arabic), slide
+// up to lock; locked, stop to listen first.
 // Leaving the chat keeps the recording as the chat's draft; it is never sent by leaving.
 // With a screen reader on, a tap starts the locked (hands-free) recording instead.
 //
@@ -86,14 +88,10 @@ function tick() {
   if (Platform.OS === 'android') Vibration.vibrate(25);
 }
 function denied() {
-  Alert.alert(
-    'Microphone',
-    'Microphone access is off for this app. Turn it on in Settings to record voice messages.',
-    [
-      {text: 'Not now', style: 'cancel'},
-      {text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => {})},
-    ],
-  );
+  Alert.alert(t('microphone'), t('microphone.off'), [
+    {text: t('not.now'), style: 'cancel'},
+    {text: t('open.settings'), onPress: () => Linking.openSettings().catch(() => {})},
+  ]);
 }
 
 export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function VoiceRecorder(
@@ -141,7 +139,7 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
           }
           fireRef.current({type: 'failed', granted: result === 'granted'});
           if (result === 'denied') denied();
-          if (result === 'error') Alert.alert('Microphone', 'Recording could not start.');
+          if (result === 'error') Alert.alert(t('microphone'), t('recording.failed'));
         });
         return;
       case 'tick':
@@ -224,8 +222,7 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
       onMoveShouldSetPanResponder: () => true,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
-        if (latest.current.inCall)
-          return Alert.alert('In a call', "You can't record a voice message during a call.");
+        if (latest.current.inCall) return Alert.alert(t('in.call'), t('in.call.no.voice'));
         fireRef.current({
           type: 'press',
           chat: latest.current.conversationId,
@@ -235,9 +232,11 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
       },
       onPanResponderMove: (_, g) => {
         if (stateRef.current.phase !== 'holding') return;
-        // One way at a time: sliding left doesn't also lift toward the lock.
+        // One way at a time: sliding to cancel doesn't also lift toward the lock. dx is
+        // measured toward the start: negative is toward cancelling, in Arabic too.
+        const along = g.dx * startSign();
         const left = Math.abs(g.dx) > Math.abs(g.dy);
-        const dx = left ? Math.min(0, g.dx) : 0;
+        const dx = left ? Math.min(0, along) : 0;
         const dy = left ? 0 : Math.min(0, g.dy);
         drag.setValue({x: dx, y: dy});
         fireRef.current({type: 'move', dx, dy});
@@ -255,8 +254,7 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
   ).current;
   // The screen reader's double tap.
   function accessiblePress() {
-    if (latest.current.inCall)
-      return Alert.alert('In a call', "You can't record a voice message during a call.");
+    if (latest.current.inCall) return Alert.alert(t('in.call'), t('in.call.no.voice'));
     fire({type: 'press', chat: conversationId, now: Date.now(), screenReader: true});
   }
 
@@ -366,7 +364,7 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
       <View style={styles.card}>
         <View style={styles.cardTop}>
           <Dot still={paused || stopping} />
-          <Text style={styles.time} accessibilityLabel={`Recording, ${clock(state.elapsed)}`}>
+          <Text style={styles.time} accessibilityLabel={t('recording.at', {time: clock(state.elapsed)})}>
             {clock(state.elapsed)}
           </Text>
           <Waveform levels={levels} height={28} color={paused ? BRAND.muted : BRAND.danger} />
@@ -382,7 +380,7 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
                 style={styles.icon}
                 hitSlop={6}
                 accessibilityRole="button"
-                accessibilityLabel="Delete recording">
+                accessibilityLabel={t('recording.delete')}>
                 <Ionicons name="trash-outline" size={24} color={BRAND.danger} />
               </Pressable>
               <Pressable
@@ -390,7 +388,7 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
                 style={styles.icon}
                 hitSlop={6}
                 accessibilityRole="button"
-                accessibilityLabel={paused ? 'Resume recording' : 'Pause recording'}>
+                accessibilityLabel={paused ? t('recording.resume') : t('recording.pause')}>
                 <Ionicons
                   name={paused ? 'mic' : 'pause'}
                   size={24}
@@ -402,15 +400,15 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
                 style={styles.icon}
                 hitSlop={6}
                 accessibilityRole="button"
-                accessibilityLabel="Stop and listen">
+                accessibilityLabel={t('recording.stop.listen')}>
                 <Ionicons name="stop-circle-outline" size={26} color={BRAND.sub} />
               </Pressable>
               <Pressable
                 onPress={() => fire({type: 'send'})}
                 style={styles.sendButton}
                 accessibilityRole="button"
-                accessibilityLabel="Send voice message">
-                <Ionicons name="send" size={21} color="#fff" />
+                accessibilityLabel={t('voice.send')}>
+                <Ionicons name="send" size={21} color="#fff" style={mirror()} />
               </Pressable>
             </>
           )}
@@ -421,6 +419,8 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
   const holding = state.phase === 'holding';
   const starting = state.phase === 'starting';
   const left = holding ? warning(state) : null;
+  // The cancel slide in screen x: leftward in English, rightward in Arabic.
+  const sign = startSign();
   return (
     <>
       {holding ? (
@@ -428,7 +428,7 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
           <Dot />
           <Text style={styles.time}>{clock(state.elapsed)}</Text>
           {left !== null ? (
-            <Text style={styles.warn}>{clock(left)} left</Text>
+            <Text style={styles.warn}>{t('time.left', {time: clock(left)})}</Text>
           ) : null}
           <Animated.View
             style={[
@@ -443,15 +443,15 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
                   {
                     translateX: drag.x.interpolate({
                       inputRange: [-CANCEL_DX, 0],
-                      outputRange: [-CANCEL_DX * 0.6, 0],
+                      outputRange: [-CANCEL_DX * 0.6 * sign, 0],
                       extrapolate: 'clamp',
                     }),
                   },
                 ],
               },
             ]}>
-            <Ionicons name="chevron-back" size={16} color={BRAND.muted} />
-            <Text style={styles.slideText}>Slide to cancel</Text>
+            <Ionicons name="chevron-back" size={16} color={BRAND.muted} style={mirror()} />
+            <Text style={styles.slideText}>{t('slide.cancel')}</Text>
           </Animated.View>
         </View>
       ) : (
@@ -478,7 +478,7 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
           ) : null}
           {hint ? (
             <View style={styles.tip} pointerEvents="none" accessibilityLiveRegion="polite">
-              <Text style={styles.tipText}>Hold to record, release to send</Text>
+              <Text style={styles.tipText}>{t('hold.record')}</Text>
             </View>
           ) : null}
           <Animated.View
@@ -490,7 +490,7 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
                   {
                     translateX: drag.x.interpolate({
                       inputRange: [-CANCEL_DX, 0],
-                      outputRange: [-CANCEL_DX, 0],
+                      outputRange: [-CANCEL_DX * sign, 0],
                       extrapolate: 'clamp',
                     }),
                   },
@@ -507,12 +507,8 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
             ]}
             accessible
             accessibilityRole="button"
-            accessibilityLabel="Record voice message"
-            accessibilityHint={
-              holding
-                ? 'Release to send, slide left to cancel, slide up to lock'
-                : 'Hold to record, release to send'
-            }
+            accessibilityLabel={t('voice.record')}
+            accessibilityHint={holding ? t('recording.hint') : t('hold.record')}
             accessibilityActions={[{name: 'activate'}]}
             onAccessibilityAction={e => {
               if (e.nativeEvent.actionName === 'activate') accessiblePress();
@@ -549,7 +545,7 @@ function Dot({still}: {still?: boolean}) {
 function LimitNote({left}: {left: number}) {
   return (
     <Text style={styles.limit} accessibilityLiveRegion="polite">
-      {`Voice messages can be up to ${MAX_SECONDS / 60} minutes. ${clock(left)} left.`}
+      {t('voice.limit', {n: MAX_SECONDS / 60, time: clock(left)})}
     </Text>
   );
 }
@@ -596,7 +592,7 @@ function DraftBar({
         style={styles.icon}
         hitSlop={6}
         accessibilityRole="button"
-        accessibilityLabel="Delete voice message">
+        accessibilityLabel={t('voice.delete')}>
         <Ionicons name="trash-outline" size={23} color={BRAND.danger} />
       </Pressable>
       <View style={styles.previewPlayer}>
@@ -604,17 +600,17 @@ function DraftBar({
           onPress={toggle}
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel={playing ? 'Pause' : 'Listen to the voice message'}>
+          accessibilityLabel={playing ? t('pause') : t('voice.listen')}>
           <Ionicons name={playing ? 'pause' : 'play'} size={24} color={BRAND.sub} />
         </Pressable>
         <Pressable
           style={styles.track}
           hitSlop={{top: 10, bottom: 10}}
           onLayout={e => setWidth(e.nativeEvent.layout.width)}
-          accessibilityLabel="Position"
+          accessibilityLabel={t('position')}
           onPress={e => {
             if (!duration) return;
-            const at = Math.max(0, Math.min(1, e.nativeEvent.locationX / width)) * duration;
+            const at = fromStart(e.nativeEvent.locationX, width) * duration;
             player.seekTo(at).catch(() => {});
           }}>
           <Waveform
@@ -631,8 +627,8 @@ function DraftBar({
         onPress={onSend}
         style={styles.sendButton}
         accessibilityRole="button"
-        accessibilityLabel="Send voice message">
-        <Ionicons name="send" size={21} color="#fff" />
+        accessibilityLabel={t('voice.send')}>
+        <Ionicons name="send" size={21} color="#fff" style={mirror()} />
       </Pressable>
     </View>
   );
@@ -645,8 +641,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#fff',
     borderRadius: 24,
-    paddingLeft: 16,
-    paddingRight: 8,
+    paddingStart: 16,
+    paddingEnd: 8,
     minHeight: 46,
     gap: 10,
     overflow: 'hidden',
@@ -668,7 +664,7 @@ const styles = StyleSheet.create({
   lock: {
     position: 'absolute',
     bottom: 64,
-    left: 5,
+    start: 5,
     width: 36,
     paddingVertical: 10,
     borderRadius: 18,
@@ -684,7 +680,7 @@ const styles = StyleSheet.create({
   tip: {
     position: 'absolute',
     bottom: 54,
-    right: 0,
+    end: 0,
     width: 240,
     paddingHorizontal: 12,
     paddingVertical: 8,

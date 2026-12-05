@@ -42,6 +42,7 @@ import {loadBlocked, saveBlocked, sendReport, syncBlockedCalls} from './blocks';
 import {createStickerLibrary, type CompanySticker, type Sticker} from './stickers/library';
 import type {Call, Conversation, FileInfo, Limits, Message, MessageLocation, Person} from './types';
 import {coordsText} from './location';
+import {t} from './i18n';
 import {linkExpiring} from './links';
 
 type Thread = {
@@ -1429,10 +1430,7 @@ export function createMessenger(me: string, render: () => void) {
     mention?: {users: string[]; all: boolean},
   ) {
     if (body.length > state.limits.body)
-      throw withStatus(
-        `Messages can be up to ${state.limits.body} characters.`,
-        400,
-      );
+      throw withStatus(t('message.too.long', {max: state.limits.body}), 400);
     enqueue({
       clientId: uid(),
       conversationId,
@@ -1722,7 +1720,7 @@ export function createMessenger(me: string, render: () => void) {
   async function freshFile(m: Message, options: {force?: boolean} = {}): Promise<FileInfo> {
     const current = latestOf(m);
     const file = current.file || m.file;
-    if (!file) throw new Error('This message has no file.');
+    if (!file) throw new Error(t('message.no.file'));
     if (!hasLink(current)) return file;
     const now = Date.now();
     const recently = now - (forcedAt.get(m.id) || 0) < 30_000;
@@ -1769,7 +1767,7 @@ export function createMessenger(me: string, render: () => void) {
   ): Promise<{chats: number; failed: Promise<string[]>}> {
     const note = comment.trim() ? comment.replace(/\s+$/, '') : '';
     if (note.length > state.limits.body)
-      throw withStatus(`Messages can be up to ${state.limits.body} characters.`, 400);
+      throw withStatus(t('message.too.long', {max: state.limits.body}), 400);
     const unreachable: string[] = [];
     const chats: string[] = [];
     for (const target of targets) {

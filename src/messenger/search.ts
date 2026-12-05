@@ -4,6 +4,7 @@
 // panel's search (lib/messenger/store.ts, searchPattern) folds the same way.
 import type {Message} from './types';
 import type {Run} from './richtext';
+import {t} from './i18n';
 
 // Shorter searches find too much (and the panel refuses them).
 export const MIN_QUERY = 2;
@@ -177,4 +178,4 @@ export function keepPlace(ids: string[], current: string | null, index: number) 
 }
 // "3 of 17", counted from the newest.
 export const counter = (index: number, total: number) =>
-  total && index >= 0 ? `${index + 1} of ${total}` : 'No results';
+  total && index >= 0 ? t('x.of.y', {i: index + 1, n: total}) : t('search.no.results');

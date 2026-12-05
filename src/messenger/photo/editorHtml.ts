@@ -3,10 +3,16 @@
 // posts {type:'load', src:<data URL>}; the page answers {type:'done', data:<JPEG data URL>,
 // width, height}, {type:'cancel'} or {type:'error'}. Everything is kept in the photo's own
 // pixels (crop rectangle, pen strokes) and drawn once at the end, at most 2048 px a side.
+import {isRTL, t} from '../i18n';
+
 export const MAX_SIDE = 2048; // the panel's PHOTO_MAX_SIDE: an edited photo is not resized again
 
+// The page's words in the phone's language (Messenger's), as text and as script strings.
+const say = (key: Parameters<typeof t>[0]) => t(key).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const js = (key: Parameters<typeof t>[0]) => JSON.stringify(t(key));
+
 export const EDITOR_HTML = `<!doctype html>
-<html><head><meta charset="utf-8">
+<html dir="${isRTL() ? 'rtl' : 'ltr'}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <style>
 html,body{margin:0;height:100%;background:#000;color:#fff;font:15px -apple-system,Roboto,"Segoe UI",sans-serif;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
@@ -30,13 +36,13 @@ canvas{display:block;touch-action:none}
 .hidden{display:none!important}
 #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#ccc}
 </style></head><body>
-<div id="top" class="bar"><button id="cancel">Cancel</button><button id="done" class="go" disabled>Done</button></div>
+<div id="top" class="bar"><button id="cancel">${say('cancel')}</button><button id="done" class="go" disabled>${say('done')}</button></div>
 <div id="stage"><canvas id="c"></canvas><div id="crop"><i class="h tl" data-h="tl"></i><i class="h tr" data-h="tr"></i><i class="h bl" data-h="bl"></i><i class="h br" data-h="br"></i></div></div>
-<div id="msg">Opening the photo…</div>
+<div id="msg">${say('editor.opening')}</div>
 <div id="bottom" class="bar">
-  <span id="tools"><button id="cropBtn">Crop</button> <button id="penBtn">Pen</button> <button id="undo" disabled>Undo</button></span>
+  <span id="tools"><button id="cropBtn">${say('editor.crop')}</button> <button id="penBtn">${say('editor.pen')}</button> <button id="undo" disabled>${say('editor.undo')}</button></span>
   <span id="colors" class="hidden"></span>
-  <span id="cropTools" class="hidden"><button id="cropReset">Whole photo</button> <button id="cropApply" class="go">Apply crop</button></span>
+  <span id="cropTools" class="hidden"><button id="cropReset">${say('editor.whole')}</button> <button id="cropApply" class="go">${say('editor.apply.crop')}</button></span>
 </div>
 <script>
 (function(){
@@ -88,7 +94,7 @@ canvas{display:block;touch-action:none}
     cropEl.style.width=rect.w+'px'; cropEl.style.height=rect.h+'px';
   }
   COLORS.forEach(function(col){
-    var b=document.createElement('button'); b.className='sw'+(col===color?' on':''); b.style.background=col; b.setAttribute('aria-label','Pen colour');
+    var b=document.createElement('button'); b.className='sw'+(col===color?' on':''); b.style.background=col; b.setAttribute('aria-label',${js('editor.pen.colour')});
     b.onclick=function(){ color=col; [].forEach.call($('colors').children,function(x){x.classList.remove('on');}); b.classList.add('on'); };
     $('colors').appendChild(b); $('colors').appendChild(document.createTextNode(' '));
   });
@@ -146,7 +152,7 @@ canvas{display:block;touch-action:none}
   function load(src){
     var i=new Image();
     i.onload=function(){ img=i; crop={x:0,y:0,w:i.naturalWidth,h:i.naturalHeight}; $('msg').classList.add('hidden'); $('done').disabled=false; setMode('pen'); };
-    i.onerror=function(){ post({type:'error',message:'This photo cannot be edited.'}); };
+    i.onerror=function(){ post({type:'error',message:${js('photo.cannot.edit')}}); };
     i.src=src;
   }
   function receive(e){ try{ var m=JSON.parse(e.data); if(m&&m.type==='load') load(m.src); }catch(_){} }

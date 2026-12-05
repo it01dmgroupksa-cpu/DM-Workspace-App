@@ -5,6 +5,7 @@ import {BRAND} from '../config';
 import {agentCards} from '../agent';
 import {actionsFor, applyAgain, cardHeading, cardStatus, decide} from '../approvals';
 import type {AgentCard as Card, Message} from '../types';
+import {t} from '../i18n';
 
 // An approval card the CEO agent posted in the Durar Assistant chat. The message body is a
 // plain summary (what old app versions and the desk show); this card reads the live state
@@ -21,7 +22,7 @@ export function AgentCard({m}: {m: Message}) {
       setCard(found ?? null);
       setError('');
     } catch (e: any) {
-      setError(e.message || 'Could not load this request.');
+      setError(e.message || t('agent.load.failed'));
     }
   }, [ref.requestId]);
   useEffect(() => {
@@ -34,7 +35,7 @@ export function AgentCard({m}: {m: Message}) {
       if (action === 'apply') await applyAgain(ref.chatId, ref.requestId!);
       else await decide(ref.chatId, ref.requestId!, action);
     } catch (e: any) {
-      Alert.alert('Not done', e.message || 'Try again.');
+      Alert.alert(t('agent.not.done'), e.message || t('agent.try.again'));
     } finally {
       await refresh();
       setBusy(false);
@@ -44,14 +45,14 @@ export function AgentCard({m}: {m: Message}) {
     const applies = card?.execution === 'waiting' || action === 'apply';
     const body =
       action === 'reject'
-        ? 'Nothing will be changed.'
+        ? t('agent.reject.body')
         : applies
-        ? 'Approving applies this change in ERP, using your own account and permissions. Review it first.'
-        : 'Approving records your decision. This kind of change is not applied automatically, so nothing will be changed in ERP.';
+        ? t('agent.apply.body')
+        : t('agent.record.body');
     Alert.alert(cardHeading(card?.preview), body, [
-      {text: 'Cancel', style: 'cancel'},
+      {text: t('cancel'), style: 'cancel'},
       {
-        text: action === 'reject' ? 'Reject request' : applies ? 'Approve and apply' : 'Approve',
+        text: action === 'reject' ? t('agent.reject.request') : applies ? t('agent.approve.apply') : t('agent.approve'),
         style: action === 'reject' ? 'destructive' : 'default',
         onPress: () => run(action),
       },
@@ -81,7 +82,7 @@ export function AgentCard({m}: {m: Message}) {
         </View>
       ))}
       {!!card?.coordination?.report && <Text style={styles.meta}>{card.coordination.report}</Text>}
-      <Text style={styles.status}>{card ? cardStatus(card) : error || 'Loading…'}</Text>
+      <Text style={styles.status}>{card ? cardStatus(card) : error || t('loading')}</Text>
       {busy ? (
         <ActivityIndicator color={BRAND.accent} style={styles.busy} />
       ) : (
@@ -93,7 +94,7 @@ export function AgentCard({m}: {m: Message}) {
                 onPress={() => confirm(action)}
                 style={[styles.button, action === 'reject' && styles.reject]}>
                 <Text style={[styles.buttonText, action === 'reject' && styles.rejectText]}>
-                  {action === 'approve' ? 'Approve' : action === 'reject' ? 'Reject' : 'Apply again'}
+                  {action === 'approve' ? t('agent.approve') : action === 'reject' ? t('agent.reject') : t('agent.apply.again')}
                 </Text>
               </Pressable>
             ))}
@@ -102,7 +103,7 @@ export function AgentCard({m}: {m: Message}) {
       )}
       {!card && !!error && (
         <Pressable onPress={refresh}>
-          <Text style={styles.retry}>Try again</Text>
+          <Text style={styles.retry}>{t('try.again')}</Text>
         </Pressable>
       )}
     </View>

@@ -4,6 +4,7 @@ import {relay} from './api';
 import {loadCallsSeen, saveCallsSeen} from './outbox';
 import type {Messenger} from './store';
 import type {Call} from './types';
+import {t} from './i18n';
 
 // The Calls tab: this employee's calls from the panel (calls.list, 100 a page, newest
 // first), repeated calls folded into one row as in WhatsApp, and the tab's badge for calls
@@ -92,7 +93,7 @@ export function useCallHistory(messenger: Messenger) {
       setMore(page.length >= PAGE);
       setError('');
     } catch (e: any) {
-      if (alive.current) setError(e?.message || 'Calls could not load.');
+      if (alive.current) setError(e?.message || t('calls.load.failed'));
     } finally {
       if (alive.current) setLoaded(true);
     }

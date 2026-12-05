@@ -1,6 +1,7 @@
 import {Alert, Platform, Share} from 'react-native';
 import RNBlobUtil from 'react-native-blob-util';
 import type {FileInfo} from './types';
+import {t} from './i18n';
 
 // Saving and printing a chat's file inside the app, never through the browser.
 // - Android: Save puts it in Downloads through the phone's Download Manager (with its
@@ -16,8 +17,8 @@ export const safeName = (name: string) =>
 const downloadUrl = (url: string) => url + (url.includes('?') ? '&' : '?') + 'download=1';
 
 function refused(file: FileInfo) {
-  if (!file.url) throw new Error('This file is not ready yet.');
-  if (file.canDownload === false) throw new Error('Downloads are not permitted.');
+  if (!file.url) throw new Error(t('file.not.ready'));
+  if (file.canDownload === false) throw new Error(t('downloads.not.permitted'));
 }
 
 // Into the app's own cache (only the latest is kept), for the share sheet or another app.
@@ -27,8 +28,8 @@ async function fetchToCache(file: FileInfo) {
   const path = `${SHARE_DIR}/${safeName(file.name)}`;
   const res = await RNBlobUtil.config({path}).fetch('GET', downloadUrl(file.url!));
   const status = res.info().status;
-  if (status === 403) throw new Error('Downloads are not permitted.');
-  if (status !== 200) throw new Error('The file could not be downloaded. Try again.');
+  if (status === 403) throw new Error(t('downloads.not.permitted'));
+  if (status !== 200) throw new Error(t('download.failed'));
   return path;
 }
 
@@ -41,7 +42,7 @@ async function saveAndroid(file: FileInfo) {
       notification: true,
       mediaScannable: true,
       title: file.name,
-      description: 'Downloaded from Messenger',
+      description: t('download.description'),
       mime: file.mime || 'application/octet-stream',
       path,
     },
@@ -58,9 +59,9 @@ export async function saveFile(file: FileInfo) {
   refused(file);
   if (Platform.OS === 'ios') return shareSheet(await fetchToCache(file), file);
   const path = await saveAndroid(file);
-  Alert.alert('Saved to Downloads', file.name, [
-    {text: 'OK', style: 'cancel'},
-    {text: 'Open', onPress: () => openWithApp(path, file).catch(() => {})},
+  Alert.alert(t('download.saved'), file.name, [
+    {text: t('ok'), style: 'cancel'},
+    {text: t('open'), onPress: () => openWithApp(path, file).catch(() => {})},
   ]);
 }
 
@@ -75,6 +76,6 @@ async function openWithApp(path: string, file: FileInfo) {
   try {
     await RNBlobUtil.android.actionViewIntent(path, file.mime || 'application/octet-stream');
   } catch {
-    throw new Error('No app on this phone can open this file. It is in Downloads.');
+    throw new Error(t('download.no.app'));
   }
 }
