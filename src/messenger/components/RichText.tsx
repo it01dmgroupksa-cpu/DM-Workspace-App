@@ -4,16 +4,20 @@ import * as Clipboard from 'expo-clipboard';
 import {BRAND} from '../config';
 import {dialNumber, whatsappNumber} from '../phones';
 import {rich, runsRtl, type Run} from '../richtext';
+import {markRuns, type MarkedRun} from '../search';
+import {hitStyle} from './Highlight';
 import {Sheet, type SheetItem} from './Sheet';
 
 // A message's text as WhatsApp shows it: *bold* and the other marks, links that open in
 // the browser, phone numbers and emails that offer a call or an email, and @mentions.
-// Arabic reads right to left, set by the message's first letter.
+// Arabic reads right to left, set by the message's first letter. A search (`match`) is marked
+// in the text, keeping its bold, links and the rest.
 export function RichText({
   text,
   names,
   meNames,
   onHold,
+  match,
 }: {
   text: string;
   // The mentioned names without the "@", and mine with it (they stand out).
@@ -21,10 +25,12 @@ export function RichText({
   meNames: string[];
   // Holding a link or number still opens the message's menu.
   onHold?: () => void;
+  match?: string;
 }) {
   const nameKey = names.join('\n');
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const runs = useMemo(() => rich(text, names), [text, nameKey]);
+  const shown = useMemo(() => (match ? markRuns(runs, match) : runs), [runs, match]);
   const [contact, setContact] = useState<Run | null>(null);
   const rtl = runsRtl(runs);
   // The invisible mark makes the first line read the message's way on both platforms,
@@ -34,8 +40,10 @@ export function RichText({
     <>
       <Text style={[styles.text, direction]}>
         {rtl ? '‏' : '‎'}
-        {runs.map((run, i) => {
+        {shown.map((run: MarkedRun, i) => {
           const look = runStyle(run, meNames);
+          // A link cut by a search match still opens as a whole.
+          const whole = run.whole ?? run.text;
           if (run.kind === 'link' || run.kind === 'phone' || run.kind === 'email')
             return (
               <Text
@@ -45,8 +53,8 @@ export function RichText({
                 onLongPress={onHold}
                 onPress={() =>
                   run.kind === 'link'
-                    ? Linking.openURL(run.text).catch(() => {})
-                    : setContact(run)
+                    ? Linking.openURL(whole).catch(() => {})
+                    : setContact({...run, text: whole})
                 }>
                 {run.text}
               </Text>
@@ -67,7 +75,7 @@ export function RichText({
   );
 }
 
-function runStyle(run: Run, meNames: string[]) {
+function runStyle(run: MarkedRun, meNames: string[]) {
   const look: TextStyle[] = [];
   if (run.kind === 'code') look.push(styles.mono, styles.code);
   if (run.kind === 'link' || run.kind === 'phone' || run.kind === 'email')
@@ -83,6 +91,7 @@ function runStyle(run: Run, meNames: string[]) {
     look.push(
       look.includes(styles.link) ? styles.linkStrike : styles.strike,
     );
+  if (run.hit) look.push(hitStyle);
   return look;
 }
 

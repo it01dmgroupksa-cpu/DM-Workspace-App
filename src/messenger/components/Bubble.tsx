@@ -15,6 +15,7 @@ import {
 } from '../format';
 import type {Conversation, FileInfo, Message, Person} from '../types';
 import {RichText} from './RichText';
+import {Highlight} from './Highlight';
 import {SwipeToReply} from './SwipeToReply';
 import {VoicePlayer} from './VoicePlayer';
 import {AgentCard} from './AgentCard';
@@ -59,6 +60,8 @@ type Props = {
   onReactions?: (m: Message) => void;
   // Swiping the message right replies to it (not given in a chat I've left).
   onReply?: (m: Message) => void;
+  // The chat's search, given only to the messages it matches: marked in the text and file name.
+  match?: string;
 };
 
 // A photo or video on its way: the picture from this phone, a ring that fills with the
@@ -208,6 +211,7 @@ const BubbleContent = memo(function BubbleContent({
   onSticker,
   onReactions,
   onReply,
+  match,
 }: Omit<Props, 'selected'>) {
   // Links expire: a download asks for a working one first.
   const actions = useMessengerActions();
@@ -545,7 +549,7 @@ const BubbleContent = memo(function BubbleContent({
                 <Ionicons name="document-text" size={26} color={BRAND.accent} />
                 <View style={{flex: 1}}>
                   <Text numberOfLines={1} style={styles.fileName}>
-                    {f.name}
+                    <Highlight text={f.name} match={match} />
                   </Text>
                   <Text style={styles.fileSize}>
                     {f.mime === 'application/pdf' ? 'PDF · ' : ''}
@@ -568,7 +572,7 @@ const BubbleContent = memo(function BubbleContent({
                 onVote={(msg, options) => onVote?.(msg, options)}
               />
             ) : shown ? (
-              <RichText text={shown} names={mentionNames} meNames={meNames} onHold={hold} />
+              <RichText text={shown} names={mentionNames} meNames={meNames} onHold={hold} match={match} />
             ) : null}
             {m.translation ? (
               <Pressable style={styles.tag} onPress={() => onOriginal(m)} onLongPress={hold} delayLongPress={HOLD}>
