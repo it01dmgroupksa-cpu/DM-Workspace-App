@@ -53,6 +53,7 @@ import type {Sticker, StickerLibrary} from '../stickers/library';
 import {PhotoReview} from '../photo/PhotoReview';
 import {isPhoto} from '../photo/files';
 import {onHandOver, takeHandOver, type Shared} from '../share/inbox';
+import {dirStyle, inputAlign, mirror, t, type StringKey} from '../i18n';
 
 export type PickedFile = {
   uri: string;
@@ -265,7 +266,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         target,
       });
     } catch {
-      Alert.alert('Paste', 'That picture could not be pasted.');
+      Alert.alert(t('paste'), t('paste.failed'));
     }
   }
   function toggleTray() {
@@ -365,7 +366,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       if (kind === 'camera') {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (!permission.granted)
-          return Alert.alert('Camera', 'Allow camera access to take a photo.');
+          return Alert.alert(t('camera'), t('camera.allow'));
       }
       const result =
         kind === 'camera'
@@ -390,7 +391,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       if (files.some(isPhoto)) setReview({files, target});
       else onFiles(files, false, target);
     } catch {
-      Alert.alert('Attach', 'That file could not be opened.');
+      Alert.alert(t('attach'), t('attach.failed'));
     }
   }
 
@@ -445,7 +446,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               key={person.user}
               style={styles.suggestRow}
               onPress={() => pickMention(person)}
-              accessibilityLabel={`Mention ${person.name}`}>
+              accessibilityLabel={t('mention.label', {name: person.name})}>
               {person.user === '@all' ? (
                 <View style={styles.allBadge}>
                   <Ionicons name="people" size={16} color="#fff" />
@@ -454,9 +455,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 <Avatar person={person} size={30} />
               )}
               <Text style={styles.suggestName} numberOfLines={1}>
-                {person.user === '@all'
-                  ? 'all  ·  notify everyone'
-                  : person.name}
+                {person.user === '@all' ? t('mention.all') : person.name}
               </Text>
             </Pressable>
           ))}
@@ -464,11 +463,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       ) : null}
       {clipPhoto && !editing && !recording ? (
         <View style={styles.clip}>
-          <Pressable style={styles.clipPaste} onPress={pastePhoto} accessibilityLabel="Paste photo">
+          <Pressable style={styles.clipPaste} onPress={pastePhoto} accessibilityLabel={t('paste.photo')}>
             <Ionicons name="clipboard-outline" size={18} color={BRAND.accent} />
-            <Text style={styles.clipText}>Paste photo</Text>
+            <Text style={styles.clipText}>{t('paste.photo')}</Text>
           </Pressable>
-          <Pressable hitSlop={8} accessibilityLabel="Hide" onPress={() => dismissClip()}>
+          <Pressable hitSlop={8} accessibilityLabel={t('hide')} onPress={() => dismissClip()}>
             <Ionicons name="close" size={18} color={BRAND.sub} />
           </Pressable>
         </View>
@@ -478,17 +477,17 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           <View style={{flex: 1}}>
             <Text style={styles.replyWho}>
               {editing
-                ? 'Edit message'
+                ? t('edit.message')
                 : target.sender === me
-                ? 'You'
+                ? t('you')
                 : personOf(people, target.sender).name}
             </Text>
             <Text numberOfLines={1} style={styles.replyText}>
               {target.sticker
-                ? 'Sticker'
+                ? t('sticker')
                 : target.kind === 'location'
-                ? '📍 Location'
-                : target.body || target.file?.name || 'Attachment'}
+                ? t('preview.location')
+                : target.body || target.file?.name || t('attachment')}
             </Text>
           </View>
           {!editing ? <ReplyThumb m={target} /> : null}
@@ -497,7 +496,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               if (editing) setText(draft); // back to the draft
               onCancel();
             }}
-            accessibilityLabel="Cancel">
+            accessibilityLabel={t('cancel')}>
             <Ionicons name="close" size={22} color={BRAND.sub} />
           </Pressable>
         </View>
@@ -506,7 +505,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         <View style={styles.lengthNote} accessibilityLiveRegion="polite">
           <Ionicons name="information-circle-outline" size={17} color={BRAND.sub} />
           <Text style={styles.lengthText}>{lengthCut}</Text>
-          <Pressable hitSlop={8} accessibilityLabel="Hide" onPress={() => setLengthCut('')}>
+          <Pressable hitSlop={8} accessibilityLabel={t('hide')} onPress={() => setLengthCut('')}>
             <Ionicons name="close" size={17} color={BRAND.sub} />
           </Pressable>
         </View>
@@ -524,7 +523,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               <Pressable
                 onPress={toggleTray}
                 style={styles.icon}
-                accessibilityLabel={tray ? 'Keyboard' : 'Stickers'}>
+                accessibilityLabel={tray ? t('keyboard') : t('stickers')}>
                 {tray ? (
                   <Ionicons name="keypad-outline" size={23} color={BRAND.accent} />
                 ) : (
@@ -536,14 +535,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               <Pressable
                 onPress={() => setMenu(true)}
                 style={styles.icon}
-                accessibilityLabel="Attach">
+                accessibilityLabel={t('attach')}>
                 <Ionicons name="attach" size={24} color={BRAND.sub} />
               </Pressable>
             ) : null}
             <TextInput
               ref={input}
               onFocus={() => setTray(false)}
-              style={[styles.input, {textAlign: isRtl(text) ? 'right' : 'left'}]}
+              style={[styles.input, {textAlign: inputAlign(text ? isRtl(text) : null)}]}
               value={text}
               selection={forced}
               onSelectionChange={e => {
@@ -556,7 +555,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 if (!editing) onDraft?.(value);
                 if (value.trim()) onTyping();
               }}
-              placeholder="Message"
+              placeholder={t('message.placeholder')}
               placeholderTextColor={BRAND.muted}
               multiline
             />
@@ -564,15 +563,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               <Pressable
                 onPress={() => pick('camera')}
                 style={styles.icon}
-                accessibilityLabel="Camera">
+                accessibilityLabel={t('camera')}>
                 <Ionicons name="camera-outline" size={23} color={BRAND.sub} />
               </Pressable>
             ) : null}
           </View>
         </VoiceRecorder>
         {(text.trim() || editing) && !recording ? (
-          <Pressable style={styles.send} onPress={submit} accessibilityLabel="Send">
-            <Ionicons name="send" size={21} color="#fff" />
+          <Pressable style={styles.send} onPress={submit} accessibilityLabel={t('send')}>
+            <Ionicons name="send" size={21} color="#fff" style={mirror()} />
           </Pressable>
         ) : null}
       </View>
@@ -585,21 +584,21 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         animationType="fade"
         onRequestClose={() => setMenu(false)}
         onDismiss={runAfterMenu}>
-        <Pressable style={styles.backdrop} onPress={() => setMenu(false)}>
+        <Pressable style={[styles.backdrop, dirStyle()]} onPress={() => setMenu(false)}>
           <View style={styles.sheet}>
             {(
               [
-                ['gallery', 'images', 'Photos & videos'],
-                ['camera', 'camera', 'Camera'],
-                ['document', 'document', 'Document'],
-              ] as const
+                ['gallery', 'images', 'attach.gallery'],
+                ['camera', 'camera', 'camera'],
+                ['document', 'document', 'attach.document'],
+              ] as const satisfies readonly (readonly [string, string, StringKey])[]
             ).map(([kind, icon, label]) => (
               <Pressable
                 key={kind}
                 style={styles.sheetRow}
                 onPress={() => fromMenu(() => pick(kind))}>
                 <Ionicons name={icon} size={22} color={BRAND.accent} />
-                <Text style={styles.sheetText}>{label}</Text>
+                <Text style={styles.sheetText}>{t(label)}</Text>
               </Pressable>
             ))}
             {onLocation ? (
@@ -607,7 +606,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 style={styles.sheetRow}
                 onPress={() => fromMenu(() => setLocating(true))}>
                 <Ionicons name="location" size={22} color={BRAND.accent} />
-                <Text style={styles.sheetText}>Location</Text>
+                <Text style={styles.sheetText}>{t('location')}</Text>
               </Pressable>
             ) : null}
             {onPoll ? (
@@ -615,7 +614,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 style={styles.sheetRow}
                 onPress={() => fromMenu(() => setPolling(true))}>
                 <Ionicons name="stats-chart" size={22} color={BRAND.accent} />
-                <Text style={styles.sheetText}>Poll</Text>
+                <Text style={styles.sheetText}>{t('poll')}</Text>
               </Pressable>
             ) : null}
           </View>
@@ -716,7 +715,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  clip: {flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 10, marginHorizontal: 8, marginTop: 6, paddingLeft: 12, paddingRight: 10, height: 36, borderRadius: 18, backgroundColor: '#fff'},
+  clip: {flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 10, marginHorizontal: 8, marginTop: 6, paddingStart: 12, paddingEnd: 10, height: 36, borderRadius: 18, backgroundColor: '#fff'},
   lengthNote: {flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: 8, marginTop: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#fff8e8'},
   lengthText: {flex: 1, color: BRAND.text, fontSize: 13},
   clipPaste: {flexDirection: 'row', alignItems: 'center', gap: 6},
@@ -727,8 +726,8 @@ const styles = StyleSheet.create({
     marginHorizontal: 8,
     marginTop: 6,
     padding: 8,
-    borderLeftWidth: 4,
-    borderLeftColor: BRAND.accent,
+    borderStartWidth: 4,
+    borderStartColor: BRAND.accent,
     backgroundColor: '#fff',
     borderRadius: 8,
   },

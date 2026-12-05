@@ -1,6 +1,7 @@
 import {NativeModules, Platform} from 'react-native';
 import {requireOptionalNativeModule} from 'expo';
 import type {PickedFile} from '../components/Composer';
+import {t} from '../i18n';
 
 // "Share to Durar" from other apps. Android copies the shared files in ShareInbox.kt, the
 // iPhone's share extension (ios/DurarShare) leaves them for SharedInbox.swift; either way
@@ -55,9 +56,10 @@ export function describeShared(s: Shared) {
   const photos = s.files.filter(f => /^image\//i.test(f.mime)).length;
   const videos = s.files.filter(f => /^video\//i.test(f.mime)).length;
   const others = s.files.length - photos - videos;
-  const count = (n: number, one: string) => (n ? `${n} ${one}${n > 1 ? 's' : ''}` : '');
-  const parts = [count(photos, 'photo'), count(videos, 'video'), count(others, 'file')].filter(Boolean);
-  if (parts.length) return parts.join(', ') + (s.text ? ' and a message' : '');
+  const count = (n: number, key: 'share.photos' | 'share.videos' | 'share.files') =>
+    n ? t(key, {n}) : '';
+  const parts = [count(photos, 'share.photos'), count(videos, 'share.videos'), count(others, 'share.files')].filter(Boolean);
+  if (parts.length) return parts.join(t('list.sep')) + (s.text ? t('share.and.message') : '');
   return s.text.length > 80 ? s.text.slice(0, 80) + '…' : s.text;
 }
 

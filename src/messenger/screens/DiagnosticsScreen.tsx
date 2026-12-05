@@ -25,6 +25,7 @@ import {nativeCalls, type Diagnostics} from '../nativeCalls';
 import {thisDevice} from '../device';
 import type {MessengerStack} from '../navigation';
 import {appName} from '../../appName';
+import {dirStyle, mirror, t} from '../i18n';
 
 // "Call check" (the calling settings): everything on this phone that can stop a call
 // ringing or connecting, each with a light, why it matters, and a button that fixes it.
@@ -47,94 +48,94 @@ function checks(d: Diagnostics, registered: boolean): Check[] {
   return [
     {
       key: 'notifications',
-      title: 'Notifications',
+      title: t('diag.notifications'),
       level: d.notifications ? 'ok' : 'bad',
       detail: d.notifications
-        ? 'Allowed.'
-        : "Off: calls and messages can't alert you.",
-      fixLabel: 'Turn on',
+        ? t('diag.allowed')
+        : t('diag.notifications.off'),
+      fixLabel: t('diag.turn.on'),
     },
     {
       key: 'callAlerts',
-      title: 'Incoming call alerts',
+      title: t('diag.call.alerts'),
       level: d.callAlerts ? 'ok' : 'bad',
       detail: d.callAlerts
-        ? 'Calls pop up on the screen.'
-        : 'The "Incoming calls" notifications are turned down, so calls don\'t pop up.',
-      fixLabel: 'Open settings',
+        ? t('diag.call.alerts.on')
+        : t('diag.call.alerts.off'),
+      fixLabel: t('diag.open.settings'),
     },
     {
       key: 'push',
-      title: 'Registered for calls',
+      title: t('diag.registered.calls'),
       level: registered ? 'ok' : 'bad',
       detail: registered
-        ? 'This phone is registered to receive calls.'
-        : 'Not registered yet. Allow notifications, then close and reopen Messenger.',
+        ? t('diag.registered.calls.on')
+        : t('diag.not.registered'),
     },
     {
       key: 'ringer',
-      title: 'Ring mode',
+      title: t('diag.ring.mode'),
       level: d.ringer === 'normal' ? 'ok' : 'bad',
       detail:
         d.ringer === 'normal'
-          ? 'Ring: calls make a sound.'
+          ? t('diag.ring.normal')
           : d.ringer === 'vibrate'
-          ? 'Vibrate: calls only vibrate, with no ringtone.'
-          : 'Silent: calls make no sound.',
-      fixLabel: 'Switch to Ring',
+          ? t('diag.ring.vibrate')
+          : t('diag.ring.silent'),
+      fixLabel: t('diag.switch.ring'),
     },
     {
       key: 'volume',
-      title: 'Ringtone volume',
+      title: t('diag.volume'),
       level:
         d.ringer !== 'normal' || loud === 0 ? 'bad' : loud < 0.5 ? 'warn' : 'ok',
       detail:
-        `${d.ringVolume} of ${d.ringVolumeMax}.` +
-        (loud < 0.5 ? ' Calls may be hard to hear.' : ''),
-      fixLabel: 'Turn up',
+        t('diag.volume.level', {v: d.ringVolume, max: d.ringVolumeMax}) +
+        (loud < 0.5 ? t('diag.volume.low') : ''),
+      fixLabel: t('diag.turn.up'),
     },
     {
       key: 'dnd',
-      title: 'Do Not Disturb',
+      title: t('diag.dnd'),
       level: d.dnd ? 'warn' : 'ok',
-      detail: d.dnd ? 'On: calls may be silenced.' : 'Off.',
-      fixLabel: 'Open settings',
+      detail: d.dnd ? t('diag.dnd.on') : t('diag.off'),
+      fixLabel: t('diag.open.settings'),
     },
     {
       key: 'fullScreen',
-      title: 'Full-screen calls',
+      title: t('diag.full.screen'),
       level: d.fullScreen ? 'ok' : 'bad',
       detail: d.fullScreen
-        ? 'Calls show full screen on a locked phone.'
-        : 'Off: on a locked phone a call shows only as a small alert.',
-      fixLabel: 'Allow',
+        ? t('diag.full.screen.on')
+        : t('diag.full.screen.off'),
+      fixLabel: t('diag.allow'),
     },
     {
       key: 'battery',
-      title: 'Running in the background',
+      title: t('diag.background'),
       level: d.battery ? 'ok' : 'bad',
       detail: d.battery
-        ? 'Unrestricted: calls reach this phone with the app closed.'
-        : 'Restricted: the phone may hold calls back while the app is closed.',
-      fixLabel: 'Allow',
+        ? t('diag.background.on')
+        : t('diag.background.off'),
+      fixLabel: t('diag.allow'),
     },
     {
       key: 'microphone',
-      title: 'Microphone',
+      title: t('diag.microphone'),
       level: d.microphone ? 'ok' : 'bad',
       detail: d.microphone
-        ? 'Allowed: the other side can hear you.'
-        : 'Not allowed: you can answer, but the other side will not hear you.',
-      fixLabel: 'Allow',
+        ? t('diag.microphone.on')
+        : t('diag.microphone.off'),
+      fixLabel: t('diag.allow'),
     },
     {
       key: 'camera',
-      title: 'Camera',
+      title: t('diag.camera'),
       level: d.camera ? 'ok' : 'warn',
       detail: d.camera
-        ? 'Allowed for video calls.'
-        : 'Not allowed: video calls work as voice only.',
-      fixLabel: 'Allow',
+        ? t('diag.camera.on')
+        : t('diag.camera.off'),
+      fixLabel: t('diag.allow'),
     },
   ];
 }
@@ -152,66 +153,66 @@ async function iosChecks(): Promise<Check[]> {
   return [
     {
       key: 'notifications',
-      title: 'Notifications',
+      title: t('diag.notifications'),
       level: allowed ? 'ok' : 'bad',
       detail: allowed
-        ? 'Allowed.'
-        : "Off: messages can't alert you, and calls may not ring.",
-      fixLabel: 'Turn on',
+        ? t('diag.allowed')
+        : t('diag.notifications.off.ios'),
+      fixLabel: t('diag.turn.on'),
     },
     {
       key: 'alerts',
-      title: 'Banners and lock screen',
+      title: t('diag.banners'),
       level: !allowed || ios?.allowsAlert !== false ? 'ok' : 'warn',
       detail:
         allowed && ios?.allowsAlert === false
-          ? 'Off: messages arrive without showing on the screen.'
-          : 'Messages show on the screen.',
-      fixLabel: 'Open settings',
+          ? t('diag.banners.off')
+          : t('diag.banners.on'),
+      fixLabel: t('diag.open.settings'),
     },
     {
       key: 'sounds',
-      title: 'Notification sounds',
+      title: t('diag.sounds'),
       level: !allowed || ios?.allowsSound !== false ? 'ok' : 'warn',
       detail:
         allowed && ios?.allowsSound === false
-          ? 'Off: messages arrive silently.'
-          : 'On.',
-      fixLabel: 'Open settings',
+          ? t('diag.sounds.off')
+          : t('diag.on'),
+      fixLabel: t('diag.open.settings'),
     },
     {
       key: 'calls',
-      title: 'Registered for calls',
+      title: t('diag.registered.calls'),
       level: thisDevice.has('voip') ? 'ok' : 'bad',
       detail: thisDevice.has('voip')
-        ? 'Calls ring like a phone call, even with the app closed.'
-        : 'Not registered yet. Allow notifications, then close and reopen Messenger. (A simulator never registers.)',
+        ? t('diag.voip.on')
+        : t('diag.not.registered.ios'),
     },
     {
       key: 'messages',
-      title: 'Registered for messages',
+      title: t('diag.registered.messages'),
       level: thisDevice.has('expo') ? 'ok' : 'bad',
       detail: thisDevice.has('expo')
-        ? 'This phone gets message notifications.'
-        : 'Not registered yet. Allow notifications, then close and reopen Messenger.',
+        ? t('diag.registered.messages.on')
+        : t('diag.not.registered'),
     },
     {
       key: 'microphone',
-      title: 'Microphone',
+      title: t('diag.microphone'),
       level: mic?.granted ? 'ok' : 'bad',
       detail: mic?.granted
-        ? 'Allowed: the other side can hear you.'
-        : 'Not allowed: you can answer, but the other side will not hear you.',
-      fixLabel: 'Allow',
+        ? t('diag.microphone.on')
+        : t('diag.microphone.off'),
+      fixLabel: t('diag.allow'),
     },
     {
       key: 'camera',
-      title: 'Camera',
+      title: t('diag.camera'),
       level: cam?.granted ? 'ok' : 'warn',
       detail: cam?.granted
-        ? 'Allowed for video calls.'
-        : 'Not allowed: video calls work as voice only.',
-      fixLabel: 'Allow',
+        ? t('diag.camera.on')
+        : t('diag.camera.off'),
+      fixLabel: t('diag.allow'),
     },
   ];
 }
@@ -303,23 +304,21 @@ export function DiagnosticsScreen({
   const problems = list.filter(c => c.level === 'bad').length;
 
   return (
-    <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={[styles.root, dirStyle()]} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
         <Pressable
           onPress={() => navigation.goBack()}
           style={styles.headerBtn}
-          accessibilityLabel="Back">
-          <Ionicons name="arrow-back" size={23} color="#fff" />
+          accessibilityLabel={t('back')}>
+          <Ionicons name="arrow-back" size={23} color="#fff" style={mirror()} />
         </Pressable>
-        <Text style={styles.heading}>Call check</Text>
+        <Text style={styles.heading}>{t('diag.title')}</Text>
       </View>
       <ScrollView style={styles.body} contentContainerStyle={styles.content}>
         {loading ? (
           <ActivityIndicator color={BRAND.navy} style={styles.loading} />
         ) : !IOS && !d ? (
-          <Text style={styles.note}>
-            The call check needs the latest version of the app on Android.
-          </Text>
+          <Text style={styles.note}>{t('diag.needs.update')}</Text>
         ) : (
           <>
             <View
@@ -334,10 +333,8 @@ export function DiagnosticsScreen({
               />
               <Text style={styles.summaryText}>
                 {problems
-                  ? `${problems} thing${
-                      problems === 1 ? '' : 's'
-                    } can stop calls ringing on this phone.`
-                  : 'This phone is ready to ring for calls.'}
+                  ? t('diag.problems', {n: problems})
+                  : t('diag.ready')}
               </Text>
             </View>
 
@@ -352,7 +349,7 @@ export function DiagnosticsScreen({
                   <Pressable
                     onPress={() => void fix(c.key)}
                     style={styles.fixBtn}
-                    accessibilityLabel={`${c.fixLabel}: ${c.title}`}>
+                    accessibilityLabel={t('diag.fix.label', {fix: c.fixLabel, title: c.title})}>
                     <Text style={styles.fixText}>{c.fixLabel}</Text>
                   </Pressable>
                 ) : null}
@@ -360,14 +357,10 @@ export function DiagnosticsScreen({
             ))}
 
             {IOS || !d ? (
-              <Text style={styles.note}>
-                Also check that the Ring/Silent switch is on Ring and that no Focus
-                (Do Not Disturb, Sleep) is silencing calls: iOS doesn't let apps
-                read these.
-              </Text>
+              <Text style={styles.note}>{t('diag.ios.note')}</Text>
             ) : (
             <>
-            <Text style={styles.section}>Try it</Text>
+            <Text style={styles.section}>{t('diag.try.it')}</Text>
             <Pressable onPress={toggleRingtone} style={styles.action}>
               <Ionicons
                 name={ringing ? 'stop-circle-outline' : 'musical-notes-outline'}
@@ -375,43 +368,38 @@ export function DiagnosticsScreen({
                 color={BRAND.navy}
               />
               <Text style={styles.actionText}>
-                {ringing ? 'Stop the ringtone' : 'Test ringtone'}
+                {ringing ? t('diag.stop.ringtone') : t('diag.test.ringtone')}
               </Text>
             </Pressable>
             <Pressable
               onPress={() => nativeCalls.testCallScreen()}
               style={styles.action}>
               <Ionicons name="call-outline" size={22} color={BRAND.navy} />
-              <Text style={styles.actionText}>Test the call screen</Text>
+              <Text style={styles.actionText}>{t('diag.test.call.screen')}</Text>
             </Pressable>
             <Text style={styles.note}>
-              The test call rings and shows exactly like a real one. Press Answer
-              or Decline to end it. Last ring on this phone: {d.lastRing}.
+              {t('diag.test.note', {last: d.lastRing})}
             </Text>
 
-            <Text style={styles.section}>This phone</Text>
+            <Text style={styles.section}>{t('diag.this.phone')}</Text>
             <Text style={styles.note}>
               {d.device} · Android {d.android} ·{' '}
-              {d.is64bit ? '64-bit' : '32-bit'} · app {d.appVersion}
+              {d.is64bit ? '64-bit' : '32-bit'} · {t('diag.app.version', {v: d.appVersion})}
               {'\n'}
-              Crashes and call problems are reported automatically, so they can
-              be fixed.
+              {t('diag.reported')}
             </Text>
 
-            <Text style={styles.section}>Recent call steps</Text>
-            <Text style={styles.note}>
-              If a call didn't ring, share this with IT: it shows each step this
-              phone saw (push received, ringing, answered…).
-            </Text>
+            <Text style={styles.section}>{t('diag.recent.steps')}</Text>
+            <Text style={styles.note}>{t('diag.recent.note')}</Text>
             <View style={styles.trail}>
               <Text style={styles.trailText} selectable>
                 {events.split('\n').slice(-40).join('\n') ||
-                  'Nothing yet. Make a test call above.'}
+                  t('diag.nothing.yet')}
               </Text>
             </View>
             <Pressable onPress={share} style={styles.action}>
               <Ionicons name="share-outline" size={22} color={BRAND.navy} />
-              <Text style={styles.actionText}>Share with IT</Text>
+              <Text style={styles.actionText}>{t('diag.share.it')}</Text>
             </Pressable>
             </>
             )}

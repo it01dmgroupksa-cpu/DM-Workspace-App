@@ -1,5 +1,6 @@
 import type {Conversation, Person} from './types';
 import {time} from './format';
+import {formatDate, t, type StringKey} from './i18n';
 
 // Group info rules shared by the info screen and the new-group step (kept free of React so
 // they are tested on their own).
@@ -93,12 +94,12 @@ export function filterMembers(
   });
 }
 
-// Mute choices, as in WhatsApp. "Always" is 100 years: the panel stores a time either way.
-export const MUTE_CHOICES = [
-  {label: 'Mute for 8 hours', hours: 8},
-  {label: 'Mute for 1 week', hours: 7 * 24},
-  {label: 'Mute always', hours: -1},
-] as const;
+// Mute choices, as in WhatsApp (their wording's keys in i18n.ts). "Always" is 100 years: the panel stores a time either way.
+export const MUTE_CHOICES: readonly {label: StringKey; hours: number}[] = [
+  {label: 'mute.8h', hours: 8},
+  {label: 'mute.week', hours: 7 * 24},
+  {label: 'mute.always', hours: -1},
+];
 const ALWAYS_HOURS = 100 * 365 * 24;
 export const muteUntil = (hours: number, now = Date.now()) =>
   new Date(now + (hours < 0 ? ALWAYS_HOURS : hours) * 3_600_000).toISOString();
@@ -109,15 +110,13 @@ export function mutedLabel(mutedUntil?: string | null, now = new Date()) {
   if (!mutedUntil) return '';
   const until = new Date(mutedUntil);
   if (!(until > now)) return '';
-  if (+until - +now > 365 * 24 * 3_600_000) return 'Muted always';
+  if (+until - +now > 365 * 24 * 3_600_000) return t('muted.always');
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((day(until) - day(now)) / 86_400_000);
   const at = time(mutedUntil);
-  if (days === 0) return `Muted until ${at}`;
-  if (days === 1) return `Muted until tomorrow ${at}`;
-  return `Muted until ${until.toLocaleDateString([], {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  })} ${at}`;
+  if (days === 0) return t('muted.until', {when: at});
+  if (days === 1) return t('muted.until.tomorrow', {when: at});
+  return t('muted.until', {
+    when: `${formatDate(until, {weekday: 'short', day: 'numeric', month: 'short'})} ${at}`,
+  });
 }

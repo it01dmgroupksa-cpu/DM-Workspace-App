@@ -7,6 +7,7 @@ import {BRAND} from '../config';
 import {clock, personOf} from '../format';
 import type {MessengerStack} from '../navigation';
 import {useMaybeMessenger} from '../store';
+import {t} from '../i18n';
 import {close, cycleRate, pause, resume, setEarpiece, useVoiceBar} from '../voice';
 
 // The voice note playing while its bubble is out of sight: scrolled away in its chat, or
@@ -25,7 +26,7 @@ export function NowPlaying({
   if (!now || !messenger) return null;
   const who =
     now.sender === messenger.me
-      ? 'You'
+      ? t('you')
       : personOf(messenger.people, now.sender).name;
   function open() {
     if (!now) return;
@@ -34,11 +35,11 @@ export function NowPlaying({
     else navigation.navigate('Chat', {id: now.conversationId, focus: now.id});
   }
   return (
-    <Pressable style={styles.bar} onPress={open} accessibilityLabel="Voice message playing">
+    <Pressable style={styles.bar} onPress={open} accessibilityLabel={t('voice.playing')}>
       <Pressable
         onPress={() => (now.playing ? pause() : resume())}
         hitSlop={8}
-        accessibilityLabel={now.playing ? 'Pause' : 'Play'}>
+        accessibilityLabel={now.playing ? t('pause') : t('play')}>
         {now.loading ? (
           <ActivityIndicator size="small" color={BRAND.accent} />
         ) : (
@@ -53,20 +54,20 @@ export function NowPlaying({
         {clock(now.position)}
         {now.duration ? ` / ${clock(now.duration)}` : ''}
       </Text>
-      <Pressable onPress={cycleRate} hitSlop={8} style={styles.rate} accessibilityLabel="Playback speed">
+      <Pressable onPress={cycleRate} hitSlop={8} style={styles.rate} accessibilityLabel={t('playback.speed')}>
         <Text style={styles.rateText}>{now.rate}×</Text>
       </Pressable>
       <Pressable
         onPress={() => setEarpiece(!now.earpiece)}
         hitSlop={8}
-        accessibilityLabel={now.earpiece ? 'Play on the speaker' : 'Play through the earpiece'}>
+        accessibilityLabel={now.earpiece ? t('play.speaker') : t('play.earpiece')}>
         <Ionicons
           name={now.earpiece ? 'ear' : 'volume-high'}
           size={18}
           color={now.earpiece ? BRAND.accent : BRAND.sub}
         />
       </Pressable>
-      <Pressable onPress={() => close()} hitSlop={8} accessibilityLabel="Stop">
+      <Pressable onPress={() => close()} hitSlop={8} accessibilityLabel={t('stop')}>
         <Ionicons name="close" size={20} color={BRAND.sub} />
       </Pressable>
     </Pressable>

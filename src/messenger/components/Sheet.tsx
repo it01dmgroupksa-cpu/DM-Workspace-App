@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
+import {dirStyle} from '../i18n';
 
 export type SheetItem = {
   label: string;
@@ -35,7 +36,7 @@ export function Sheet({
       transparent
       animationType="fade"
       onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable style={[styles.backdrop, dirStyle()]} onPress={onClose}>
         <Pressable style={styles.sheet} onPress={() => {}}>
           {header}
           <ScrollView bounces={false} style={{maxHeight: 480}}>

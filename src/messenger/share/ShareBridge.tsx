@@ -17,6 +17,7 @@ import {openChat} from '../navigation';
 import {useMessenger} from '../store';
 import {Avatar} from '../components/Avatar';
 import {describeShared, handOver, takeShared, type Shared} from './inbox';
+import {dirStyle, fieldAlign, t} from '../i18n';
 
 // Something shared to Durar from another app: pick the chat it goes to. Checked when the
 // app starts and whenever it comes back to the front (the share sheet opens it).
@@ -79,17 +80,17 @@ export function ShareBridge() {
       visible={!!shared}
       animationType="slide"
       onRequestClose={() => setShared(null)}>
-      <View style={[styles.screen, {paddingTop: insets.top}]}>
+      <View style={[styles.screen, {paddingTop: insets.top}, dirStyle()]}>
         <View style={styles.head}>
           <Pressable
-            accessibilityLabel="Cancel"
+            accessibilityLabel={t('cancel')}
             hitSlop={8}
             onPress={() => setShared(null)}
             style={styles.close}>
             <Ionicons name="close" size={24} color={BRAND.navy} />
           </Pressable>
           <View style={styles.headText}>
-            <Text style={styles.title}>Send to…</Text>
+            <Text style={styles.title}>{t('share.send.to')}</Text>
             {shared ? (
               <Text style={styles.what} numberOfLines={1}>
                 {describeShared(shared)}
@@ -102,9 +103,9 @@ export function ShareBridge() {
           <TextInput
             value={q}
             onChangeText={setQ}
-            placeholder="Search chats"
+            placeholder={t('share.search')}
             placeholderTextColor="#999"
-            style={styles.input}
+            style={[styles.input, fieldAlign(q)]}
             autoCorrect={false}
           />
         </View>
@@ -113,7 +114,7 @@ export function ShareBridge() {
           keyExtractor={c => c.id}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{paddingBottom: insets.bottom + 12}}
-          ListEmptyComponent={<Text style={styles.empty}>No chats found.</Text>}
+          ListEmptyComponent={<Text style={styles.empty}>{t('share.no.chats')}</Text>}
           renderItem={({item: c}) => (
             <Pressable
               style={({pressed}) => [styles.row, pressed && {backgroundColor: BRAND.bg}]}

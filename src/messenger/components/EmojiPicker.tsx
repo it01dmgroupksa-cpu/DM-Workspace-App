@@ -22,19 +22,20 @@ import {
   searchEmoji,
   type Emoji,
 } from '../emoji';
+import {dirStyle, fieldAlign, t, type StringKey} from '../i18n';
 
 type Icon = React.ComponentProps<typeof Ionicons>['name'];
-const CATEGORIES: {key: string; label: string; icon: Icon}[] = [
-  {key: 'people', label: 'Smileys & people', icon: 'happy-outline'},
-  {key: 'nature', label: 'Animals & nature', icon: 'leaf-outline'},
-  {key: 'food', label: 'Food & drink', icon: 'fast-food-outline'},
-  {key: 'activities', label: 'Activities', icon: 'football-outline'},
-  {key: 'travel', label: 'Travel & places', icon: 'car-outline'},
-  {key: 'objects', label: 'Objects', icon: 'bulb-outline'},
-  {key: 'symbols', label: 'Symbols', icon: 'heart-outline'},
-  {key: 'flags', label: 'Flags', icon: 'flag-outline'},
+const CATEGORIES: {key: string; label: StringKey; icon: Icon}[] = [
+  {key: 'people', label: 'emoji.people', icon: 'happy-outline'},
+  {key: 'nature', label: 'emoji.nature', icon: 'leaf-outline'},
+  {key: 'food', label: 'emoji.food', icon: 'fast-food-outline'},
+  {key: 'activities', label: 'emoji.activities', icon: 'football-outline'},
+  {key: 'travel', label: 'emoji.travel', icon: 'car-outline'},
+  {key: 'objects', label: 'emoji.objects', icon: 'bulb-outline'},
+  {key: 'symbols', label: 'emoji.symbols', icon: 'heart-outline'},
+  {key: 'flags', label: 'emoji.flags', icon: 'flag-outline'},
 ];
-const RECENT = {key: 'recent', label: 'Recently used', icon: 'time-outline' as Icon};
+const RECENT = {key: 'recent', label: 'emoji.recent' as StringKey, icon: 'time-outline' as Icon};
 
 type Row = {key: string; section: string; head?: string; items?: Emoji[]};
 const HEAD = 32;
@@ -46,7 +47,7 @@ const CELL = 46;
 export function EmojiPicker({
   visible,
   me,
-  title = 'Choose a reaction',
+  title = t('emoji.choose.reaction'),
   onClose,
   onPick,
 }: {
@@ -92,7 +93,7 @@ export function EmojiPicker({
       return out;
     }
     for (const s of sections) {
-      out.push({key: s.key, section: s.key, head: s.label});
+      out.push({key: s.key, section: s.key, head: t(s.label)});
       chunk(
         s.key,
         s.key === RECENT.key ? recent.map(char => ({char, name: ''})) : emojiOf(s.key),
@@ -134,13 +135,13 @@ export function EmojiPicker({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
-        style={styles.flex}
+        style={[styles.flex, dirStyle()]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={styles.flex} onPress={onClose} accessibilityLabel="Close" />
+        <Pressable style={styles.flex} onPress={onClose} accessibilityLabel={t('close')} />
         <View style={[styles.sheet, {height: Math.round(height * 0.58)}]}>
           <View style={styles.top}>
             <Text style={styles.title}>{title}</Text>
-            <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close">
+            <Pressable onPress={onClose} hitSlop={10} accessibilityLabel={t('close')}>
               <Ionicons name="close" size={22} color={BRAND.sub} />
             </Pressable>
           </View>
@@ -149,14 +150,14 @@ export function EmojiPicker({
             <TextInput
               value={query}
               onChangeText={setQuery}
-              placeholder="Search emoji"
+              placeholder={t('emoji.search')}
               placeholderTextColor={BRAND.muted}
               autoCorrect={false}
               autoCapitalize="none"
-              style={styles.input}
+              style={[styles.input, fieldAlign(query)]}
             />
             {query ? (
-              <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search">
+              <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel={t('clear.search')}>
                 <Ionicons name="close-circle" size={17} color={BRAND.muted} />
               </Pressable>
             ) : null}
@@ -167,7 +168,7 @@ export function EmojiPicker({
                 <Pressable
                   key={s.key}
                   onPress={() => jump(s.key)}
-                  accessibilityLabel={s.label}
+                  accessibilityLabel={t(s.label)}
                   style={[styles.tab, active === s.key && styles.tabOn]}>
                   <Ionicons
                     name={s.icon}
@@ -194,7 +195,7 @@ export function EmojiPicker({
             viewabilityConfig={viewability}
             contentContainerStyle={styles.grid}
             ListEmptyComponent={
-              <Text style={styles.empty}>No emoji found</Text>
+              <Text style={styles.empty}>{t('emoji.none')}</Text>
             }
             renderItem={({item}) =>
               item.head ? (

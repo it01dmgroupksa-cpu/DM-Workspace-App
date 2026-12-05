@@ -15,17 +15,17 @@ import {
   travelText,
   type TravelApproval,
 } from '../travel';
-import {deviceLang} from '../../twoFactor';
+import {language} from '../i18n';
 import type {Message} from '../types';
 
 // An air ticket sent for the CEO's approval. Everyone in the chat sees the details and the
 // state; only the approver gets the buttons, and only while it waits for him. With a
 // shortlist he approves one option ("Approve this"); Reject is for the whole request. The
 // card updates by itself when ERP saves the decision (the panel republishes the message).
-// Wording follows the phone's language (English / Arabic).
+// Wording follows Messenger's language (the phone's: English / Arabic).
 export function TravelCard({m, isApprover}: {m: Message; isApprover: boolean}) {
   const a = m.approval as TravelApproval;
-  const [lang] = useState(deviceLang);
+  const lang = language();
   const t = travelText(lang);
   const ar = lang === 'ar';
   const [busy, setBusy] = useState(false);
@@ -117,7 +117,7 @@ export function TravelCard({m, isApprover}: {m: Message; isApprover: boolean}) {
       ) : rejecting ? (
         <View>
           <TextInput
-            style={[styles.input, dir]}
+            style={[styles.input, ar ? styles.rtlInput : null]}
             placeholder={t.reasonPlaceholder}
             value={reason}
             onChangeText={setReason}
@@ -173,7 +173,10 @@ const styles = StyleSheet.create({
   },
   ltr: {direction: 'ltr'},
   rtl: {direction: 'rtl'},
-  rtlText: {writingDirection: 'rtl', textAlign: 'right'},
+  // Inside a right-to-left view textAlign 'left' is the start of the line: the right. A text
+  // field's alignment isn't swapped, so it says right.
+  rtlText: {writingDirection: 'rtl', textAlign: 'left'},
+  rtlInput: {writingDirection: 'rtl', textAlign: 'right'},
   head: {flexDirection: 'row', alignItems: 'center', gap: 6},
   title: {flex: 1, fontWeight: '700', color: BRAND.text, fontSize: 15},
   badge: {fontSize: 11, color: BRAND.sub, backgroundColor: BRAND.bg, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden'},

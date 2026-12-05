@@ -1,5 +1,6 @@
 import {relayAI} from './agent';
 import {currentSession, erpCall} from './session';
+import {t} from './i18n';
 import type {AgentCard} from './types';
 
 // Approving a CEO agent card from the phone: the same three steps as the ERP agent page.
@@ -13,7 +14,7 @@ async function apply(chatId: string, requestId: string, bundle: Bundle) {
   let outcome: {result: unknown} | {error: string};
   try {
     const sid = currentSession()?.sid;
-    if (!sid) throw new Error('Sign in to Messenger.');
+    if (!sid) throw new Error(t('sign.in.to.messenger'));
     const {message} = await erpCall(
       'durar_ai_execute',
       {
@@ -50,18 +51,18 @@ export function actionsFor(card: Pick<AgentCard, 'status' | 'execution'>): ('app
 }
 
 export function cardHeading(preview: AgentCard['preview']) {
-  if (!preview) return 'Change request';
+  if (!preview) return t('agent.change.request');
   return preview.target ? `${preview.title}: ${preview.target.doctype} · ${preview.target.name}` : preview.title;
 }
 
 export function cardStatus(card: AgentCard) {
-  if (card.status === 'pending') return 'Waiting for your approval';
-  if (card.status === 'rejected') return 'Rejected';
-  if (card.status === 'expired') return 'Expired';
-  if (card.status === 'restricted') return 'No longer available';
+  if (card.status === 'pending') return t('agent.waiting');
+  if (card.status === 'rejected') return t('agent.rejected');
+  if (card.status === 'expired') return t('agent.expired');
+  if (card.status === 'restricted') return t('agent.unavailable');
   if (card.execution === 'executed')
-    return card.coordination?.status === 'active' ? 'Approved · running in Messenger' : 'Approved · done';
-  if (card.execution === 'failed') return `Not applied${card.error ? `: ${card.error}` : ''}`;
-  if (card.execution === 'ready') return 'Approved · not applied yet';
-  return 'Approved · recorded (nothing changed in ERP)';
+    return card.coordination?.status === 'active' ? t('agent.approved.running') : t('agent.approved.done');
+  if (card.execution === 'failed') return `${t('agent.not.applied')}${card.error ? `: ${card.error}` : ''}`;
+  if (card.execution === 'ready') return t('agent.approved.pending');
+  return t('agent.approved.recorded');
 }

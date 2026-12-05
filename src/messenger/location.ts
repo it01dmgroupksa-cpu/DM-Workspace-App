@@ -1,6 +1,7 @@
 import {Linking, Platform} from 'react-native';
 import * as Location from 'expo-location';
 import type {MessageLocation} from './types';
+import {t} from './i18n';
 
 // Sharing where I am, as WhatsApp's "Send your current location": one fix from the phone
 // (balanced accuracy: quick, and good to tens of metres), the address the phone's own
@@ -59,15 +60,15 @@ export const coordsText = (l: MessageLocation) => `${l.lat.toFixed(6)}, ${l.lng.
 export function accuracyText(metres?: number | null) {
   if (metres == null || !Number.isFinite(metres) || metres <= 0) return '';
   return metres >= 1000
-    ? `Accurate to ${(metres / 1000).toFixed(1).replace(/\.0$/, '')} km`
-    : `Accurate to ${Math.round(metres)} m`;
+    ? t('loc.accurate.km', {n: (metres / 1000).toFixed(1).replace(/\.0$/, '')})
+    : t('loc.accurate.m', {n: Math.round(metres)});
 }
 
 // The links that open the place: Apple Maps on an iPhone, Google Maps (or the phone's chosen
 // maps app) on Android; the web address is the fallback when no app takes the first one.
 export function mapsUrls(l: MessageLocation, os: string = Platform.OS): string[] {
   const at = `${l.lat},${l.lng}`;
-  const label = encodeURIComponent(l.address || 'Shared location');
+  const label = encodeURIComponent(l.address || t('loc.shared'));
   if (os === 'ios')
     return [`maps://?q=${label}&ll=${at}`, `https://maps.apple.com/?q=${label}&ll=${at}`];
   return [`geo:${at}?q=${at}(${label})`, `https://maps.google.com/?q=${at}`];
@@ -82,7 +83,7 @@ export async function openInMaps(l: MessageLocation) {
       /* no app for this link: try the next */
     }
   }
-  throw new Error('No maps app could open this location.');
+  throw new Error(t('loc.no.maps'));
 }
 
 // The phone's current position and its address. Throws a message fit to show: location
@@ -93,12 +94,10 @@ export async function currentFix(): Promise<Fix> {
   try {
     ({status} = await Location.requestForegroundPermissionsAsync());
   } catch {
-    throw new Error('Unable to request location permission. Please try again.');
+    throw new Error(t('loc.permission.failed'));
   }
   if (status !== 'granted')
-    throw new Error(
-      'Location permission denied. Allow DM Workspace to use your location in Settings to share where you are.',
-    );
+    throw new Error(t('loc.permission.denied', {app: 'DM Workspace'}));
   let position: Location.LocationObject;
   try {
     position = await Location.getCurrentPositionAsync({accuracy: Location.Accuracy.Balanced});
@@ -106,8 +105,8 @@ export async function currentFix(): Promise<Fix> {
     const on = await Location.hasServicesEnabledAsync().catch(() => true);
     throw new Error(
       on
-        ? 'Your location could not be found. Try again, ideally near a window or outdoors.'
-        : 'Location services are off. Turn them on to share your location.',
+        ? t('loc.not.found.window')
+        : t('loc.services.off'),
     );
   }
   let address = '';
@@ -121,6 +120,6 @@ export async function currentFix(): Promise<Fix> {
     /* no address (offline, or no geocoder on this phone): the coordinates still go */
   }
   const location = locationPayload(position.coords, address);
-  if (!location) throw new Error('Your location could not be found. Try again.');
+  if (!location) throw new Error(t('loc.not.found.again'));
   return {location, geocoded: !!location.address};
 }

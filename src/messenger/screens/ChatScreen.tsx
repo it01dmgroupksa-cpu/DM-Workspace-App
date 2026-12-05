@@ -30,6 +30,7 @@ import {relay} from '../api';
 import {ASSISTANT, BRAND} from '../config';
 import {convTitle, dayLabel, lastSeen, personOf, shortName, time} from '../format';
 import {useMessenger} from '../store';
+import {dirStyle, fieldAlign, joinNames, mirror, t} from '../i18n';
 import {useCalls} from '../calls';
 import type {MessengerStack} from '../navigation';
 import type {Message, MessageLocation} from '../types';
@@ -228,8 +229,8 @@ export function ChatScreen({
   useEffect(() => {
     if (c?.kind !== 'direct' || !c.peer || c.peer === ASSISTANT) return;
     messenger.refreshPresence([c.peer]);
-    const t = setInterval(() => messenger.refreshPresence([c.peer!]), 60_000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => messenger.refreshPresence([c.peer!]), 60_000);
+    return () => clearInterval(timer);
   }, [c?.kind, c?.peer, messenger]);
 
   // The first unread message isn't in what's loaded (more than a page came): load the
@@ -418,7 +419,7 @@ export function ChatScreen({
       pendingJump.current = messageId;
       if (!(await messenger.loadMessages(id, {around: messageId}))) {
         pendingJump.current = null;
-        Alert.alert('Messenger', 'That message is no longer available.');
+        Alert.alert(t('app.name'), t('message.unavailable'));
       }
     },
     [rows, messenger, id, scrollTo],
@@ -466,9 +467,7 @@ export function ChatScreen({
         </View>
       ) : item.unread ? (
         <View style={styles.unreadWrap}>
-          <Text style={styles.unreadText}>
-            {item.unread} unread message{item.unread === 1 ? '' : 's'}
-          </Text>
+          <Text style={styles.unreadText}>{t('unread.messages', {n: item.unread})}</Text>
         </View>
       ) : (
         <Bubble
@@ -519,7 +518,7 @@ export function ChatScreen({
         {gone ? (
           <>
             <Ionicons name="chatbubbles-outline" size={44} color={BRAND.muted} />
-            <Text style={styles.goneText}>This chat isn't available.</Text>
+            <Text style={styles.goneText}>{t('chat.unavailable')}</Text>
           </>
         ) : (
           <ActivityIndicator color={BRAND.navy} />
@@ -529,8 +528,8 @@ export function ChatScreen({
           onPress={() =>
             navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Chats')
           }
-          accessibilityLabel="Back">
-          <Text style={styles.goneBackText}>Back</Text>
+          accessibilityLabel={t('back')}>
+          <Text style={styles.goneBackText}>{t('back')}</Text>
         </Pressable>
       </SafeAreaView>
     );
@@ -543,26 +542,24 @@ export function ChatScreen({
   const peer = c.peer ? personOf(messenger.people, c.peer) : undefined;
   const status = typers.length
     ? c.kind === 'group'
-      ? `${typers
-          .map(u => shortName(messenger.people, u))
-          .join(', ')} typing…`
-      : 'typing…'
+      ? t('typing.list', {names: joinNames(typers.map(u => shortName(messenger.people, u)))})
+      : t('typing')
     : c.kind === 'group'
-    ? `${c.memberCount} members`
+    ? t('members', {n: c.memberCount})
     : c.peer === ASSISTANT && messenger.state.agent?.conversationId === c.id
-    ? 'CEO agent · ask anything about the business'
+    ? t('agent.status')
     : c.peer === ASSISTANT
-    ? 'Reports on the work it coordinates. Write here to instruct it.'
+    ? t('assistant.status')
     : peer
     ? lastSeen(peer)
     : '';
   const peerBlocked = c.kind === 'direct' && messenger.isBlocked(c.peer);
   const blocked = peerBlocked
-    ? `You blocked ${title}. Unblock them in contact info to send messages.`
+    ? t('you.blocked', {name: title})
     : c.left
-    ? "You're no longer a member of this group."
+    ? t('no.longer.member')
     : c.onlyAdminsSend && c.role !== 'admin'
-    ? 'Only admins can send messages.'
+    ? t('only.admins.send')
     : undefined;
   // Not in your own notes chat or with the assistant, as on the ERP desk.
   const callable =
@@ -577,7 +574,7 @@ export function ChatScreen({
   function retry(m: Message) {
     messenger
       .retryMessage(m)
-      .catch(error => Alert.alert('Messenger', error.message));
+      .catch(error => Alert.alert(t('app.name'), error.message));
   }
   function callBack(video: boolean) {
     if (callable) call(video);
@@ -585,17 +582,18 @@ export function ChatScreen({
   function call(video: boolean) {
     const joining = !!live && !inThisCall;
     const name = title;
+    const group = c?.kind === 'group';
     Alert.alert(
-      video ? 'Video call' : 'Voice call',
+      video ? t('call.video') : t('call.voice'),
       joining
-        ? `Join the ${video ? 'video' : 'voice'} call in ${name}?`
-        : `${video ? 'Start a video call' : 'Call'} ${
-            c?.kind === 'group' ? 'the group ' : ''
-          }${name}?`,
+        ? t(video ? 'call.join.video.q' : 'call.join.voice.q', {name})
+        : video
+        ? t(group ? 'call.start.video.group.q' : 'call.start.video.q', {name})
+        : t(group ? 'call.start.voice.group.q' : 'call.start.voice.q', {name}),
       [
-        {text: 'Cancel', style: 'cancel'},
+        {text: t('cancel'), style: 'cancel'},
         {
-          text: joining ? 'Join' : video ? 'Video call' : 'Call',
+          text: joining ? t('join') : video ? t('call.video') : t('call'),
           onPress: () =>
             joining ? calls.join(live!, video) : calls.start(id, video),
         },
@@ -628,7 +626,7 @@ export function ChatScreen({
       list.current?.scrollToOffset({offset: 0, animated: true});
       await messenger.send(id, text, reply, mention);
     } catch (error: any) {
-      Alert.alert('Messenger', error.message);
+      Alert.alert(t('app.name'), error.message);
     }
   }
   // A reply being written goes with the first file (photo, document or voice note), as in
@@ -642,7 +640,7 @@ export function ChatScreen({
       const own = captionOf(f, i, caption);
       messenger
         .sendFile(target, own.file, voice, i === 0 ? reply : null, own.caption)
-        .catch(error => Alert.alert('Messenger', error.message));
+        .catch(error => Alert.alert(t('app.name'), error.message));
     });
   }
   function sendLocation(location: MessageLocation) {
@@ -657,7 +655,7 @@ export function ChatScreen({
     list.current?.scrollToOffset({offset: 0, animated: true});
     messenger
       .sendSticker(id, sticker, reply)
-      .catch(error => Alert.alert('Sticker', error.message));
+      .catch(error => Alert.alert(t('sticker'), error.message));
   }
   // Star a sticker someone sent (it is kept on this phone, in My stickers), or un-star it.
   function favouriteItem(m: Message): SheetItem | null {
@@ -666,7 +664,7 @@ export function ChatScreen({
     const sid = receivedId(f.id);
     const on = messenger.stickers.isFavourite(sid);
     return {
-      label: on ? 'Remove from favourites' : 'Add to favourites',
+      label: on ? t('favourites.remove') : t('favourites.add'),
       icon: on ? 'star' : 'star-outline',
       onPress: async () => {
         try {
@@ -674,7 +672,7 @@ export function ChatScreen({
           await messenger.stickers.saveReceived(f.id!, f.url!);
           messenger.stickers.setFavourite(sid, true);
         } catch (error: any) {
-          Alert.alert('Sticker', error.message);
+          Alert.alert(t('sticker'), error.message);
         }
       },
     };
@@ -686,7 +684,7 @@ export function ChatScreen({
   function vote(m: Message, options: number[]) {
     messenger
       .vote(m, options)
-      .catch(error => Alert.alert('Poll', error.message));
+      .catch(error => Alert.alert(t('poll'), error.message));
   }
 
   // ---------- selecting messages ----------
@@ -725,7 +723,7 @@ export function ChatScreen({
     clearSelection();
     Clipboard.setStringAsync(text);
     if (Platform.OS === 'android')
-      ToastAndroid.show(many ? 'Messages copied' : 'Message copied', ToastAndroid.SHORT);
+      ToastAndroid.show(many ? t('messages.copied') : t('message.copied'), ToastAndroid.SHORT);
   }
   function forwardSelected() {
     const messages = chronological(selectedMsgs);
@@ -750,16 +748,16 @@ export function ChatScreen({
       ...(everyone
         ? [
             {
-              text: 'Delete for everyone',
+              text: t('delete.everyone'),
               style: 'destructive' as const,
               onPress: () => run(true),
             },
           ]
         : []),
-      {text: 'Delete for me', style: 'destructive', onPress: () => run(false)},
-      {text: 'Cancel', style: 'cancel'},
+      {text: t('delete.me'), style: 'destructive', onPress: () => run(false)},
+      {text: t('cancel'), style: 'cancel'},
     ];
-    Alert.alert(n === 1 ? 'Delete message?' : `Delete ${n} messages?`, undefined, buttons);
+    Alert.alert(t('delete.messages.q', {n}), undefined, buttons);
   }
   // One after another. A message not sent yet is only on this phone: it is cancelled.
   async function removeAll(messages: Message[], everyone: boolean) {
@@ -772,7 +770,7 @@ export function ChatScreen({
         failure = failure || error;
       }
     }
-    if (failure) Alert.alert('Messenger', failure.message);
+    if (failure) Alert.alert(t('app.name'), failure.message);
   }
   // The ⋮ in the selection bar: what applies to one message (as the old hold menu had).
   function moreItems(): SheetItem[] {
@@ -784,7 +782,7 @@ export function ChatScreen({
     if (unsent(m)) {
       if (m.failed)
         items.push({
-          label: 'Retry',
+          label: t('retry'),
           icon: 'refresh-outline',
           onPress: () => retry(m),
         });
@@ -795,48 +793,48 @@ export function ChatScreen({
     // To a customer who isn't on Messenger; recorded for the monitor.
     if (canForwardToWhatsApp(m))
       items.push({
-        label: 'Forward to WhatsApp',
+        label: t('forward.whatsapp'),
         icon: 'logo-whatsapp',
         onPress: () =>
           forwardToWhatsApp(m).catch(error =>
-            Alert.alert('Forward to WhatsApp', error.message),
+            Alert.alert(t('forward.whatsapp'), error.message),
           ),
       });
     // Pins are shared by the whole chat (admins only in an admins-only group).
     if (!c!.left && !(c!.onlyAdminsSend && c!.role !== 'admin')) {
       const pinned = pinned5.some(p => p.id === m.id);
       items.push({
-        label: pinned ? 'Unpin message' : 'Pin message',
+        label: pinned ? t('message.unpin') : t('message.pin'),
         icon: pinned ? 'pin' : 'pin-outline',
         onPress: () =>
           messenger
             .pin(m, !pinned)
-            .catch(error => Alert.alert('Pin', error.message)),
+            .catch(error => Alert.alert(t('pin'), error.message)),
       });
     }
     if (limits.translation && m.body && m.kind !== 'location') {
       if (m.translation)
         items.push({
-          label: 'Show original',
+          label: t('show.original'),
           icon: 'language-outline',
           onPress: () => translate(m, null),
         });
       if (m.translation?.lang !== 'ar')
         items.push({
-          label: 'Translate to Arabic',
+          label: t('translate.ar'),
           icon: 'language-outline',
           onPress: () => translate(m, 'ar'),
         });
       if (m.translation?.lang !== 'en')
         items.push({
-          label: 'Translate to English',
+          label: t('translate.en'),
           icon: 'language-outline',
           onPress: () => translate(m, 'en'),
         });
     }
     if (!c!.left && canEdit(m, me, limits.editMinutes))
       items.push({
-        label: 'Edit',
+        label: t('edit'),
         icon: 'create-outline',
         onPress: () => {
           setReplyTo(null);
@@ -845,14 +843,14 @@ export function ChatScreen({
       });
     if (mine)
       items.push({
-        label: 'Message info',
+        label: t('message.info'),
         icon: 'information-circle-outline',
         onPress: () => showInfo(m),
       });
     // Someone else's message: report it to HR (App Store guideline 1.2).
     if (!mine && m.sender !== ASSISTANT)
       items.push({
-        label: 'Report',
+        label: t('report'),
         icon: 'flag-outline',
         danger: true,
         onPress: () =>
@@ -875,14 +873,14 @@ export function ChatScreen({
   function translate(m: Message, lang: 'ar' | 'en' | null) {
     messenger
       .translate(m, lang)
-      .catch(error => Alert.alert('Translate', error.message));
+      .catch(error => Alert.alert(t('translate'), error.message));
   }
   async function showInfo(m: Message) {
     try {
       const {members} = await relay('messages.info', {messageId: m.id});
       setInfo({m, members});
     } catch (error: any) {
-      Alert.alert('Message info', error.message);
+      Alert.alert(t('message.info'), error.message);
     }
   }
 
@@ -901,28 +899,28 @@ export function ChatScreen({
           <Pressable
             onPress={clearSelection}
             style={styles.hBtn}
-            accessibilityLabel="Cancel selection">
+            accessibilityLabel={t('cancel.selection')}>
             <Ionicons name="close" size={24} color="#fff" />
           </Pressable>
           <Text
             style={[styles.title, styles.count]}
             numberOfLines={1}
-            accessibilityLabel={`${selectedMsgs.length} selected`}>
+            accessibilityLabel={t('selected', {n: selectedMsgs.length})}>
             {selectedMsgs.length}
           </Text>
           {canReplySelected ? (
             <Pressable
               onPress={replySelected}
               style={styles.hBtn}
-              accessibilityLabel="Reply">
-              <Ionicons name="arrow-undo" size={21} color="#fff" />
+              accessibilityLabel={t('reply')}>
+              <Ionicons name="arrow-undo" size={21} color="#fff" style={mirror()} />
             </Pressable>
           ) : null}
           {canCopySelected ? (
             <Pressable
               onPress={copySelected}
               style={styles.hBtn}
-              accessibilityLabel="Copy">
+              accessibilityLabel={t('copy')}>
               <Ionicons name="copy-outline" size={21} color="#fff" />
             </Pressable>
           ) : null}
@@ -930,21 +928,21 @@ export function ChatScreen({
             <Pressable
               onPress={forwardSelected}
               style={styles.hBtn}
-              accessibilityLabel="Forward">
-              <Ionicons name="arrow-redo" size={21} color="#fff" />
+              accessibilityLabel={t('forward')}>
+              <Ionicons name="arrow-redo" size={21} color="#fff" style={mirror()} />
             </Pressable>
           ) : null}
           <Pressable
             onPress={deleteSelected}
             style={styles.hBtn}
-            accessibilityLabel="Delete">
+            accessibilityLabel={t('delete')}>
             <Ionicons name="trash-outline" size={21} color="#fff" />
           </Pressable>
           {more.length ? (
             <Pressable
               onPress={() => setMoreOpen(true)}
               style={styles.hBtn}
-              accessibilityLabel="More options">
+              accessibilityLabel={t('more.options')}>
               <Ionicons name="ellipsis-vertical" size={21} color="#fff" />
             </Pressable>
           ) : null}
@@ -956,8 +954,8 @@ export function ChatScreen({
           <Pressable
             onPress={() => navigation.goBack()}
             style={styles.hBtn}
-            accessibilityLabel="Back">
-            <Ionicons name="arrow-back" size={23} color="#fff" />
+            accessibilityLabel={t('back')}>
+            <Ionicons name="arrow-back" size={23} color="#fff" style={mirror()} />
           </Pressable>
           <Pressable
             style={styles.who}
@@ -985,13 +983,13 @@ export function ChatScreen({
               <Pressable
                 onPress={() => call(true)}
                 style={styles.hBtn}
-                accessibilityLabel="Video call">
+                accessibilityLabel={t('call.video')}>
                 <Ionicons name="videocam" size={22} color="#fff" />
               </Pressable>
               <Pressable
                 onPress={() => call(false)}
                 style={styles.hBtn}
-                accessibilityLabel="Voice call">
+                accessibilityLabel={t('call.voice')}>
                 <Ionicons name="call" size={20} color="#fff" />
               </Pressable>
             </>
@@ -999,7 +997,7 @@ export function ChatScreen({
           <Pressable
             onPress={search.start}
             style={styles.hBtn}
-            accessibilityLabel="Search this chat">
+            accessibilityLabel={t('search.chat')}>
             <Ionicons name="search" size={21} color="#fff" />
           </Pressable>
         </View>
@@ -1025,9 +1023,7 @@ export function ChatScreen({
           />
           <Text style={styles.callbarText}>
             {/* Joining moves the call here; the other device drops out of it. */}
-            {myState === 'joined'
-              ? 'On this call on another device · Tap to move it here'
-              : 'Call in progress · Tap to join'}
+            {myState === 'joined' ? t('callbar.move') : t('callbar.join')}
           </Text>
         </Pressable>
       ) : null}
@@ -1041,13 +1037,13 @@ export function ChatScreen({
             setPinIndex(pinIndex + 1);
             jumpTo(shown.id);
           }}
-          accessibilityLabel="Pinned message">
+          accessibilityLabel={t('pinned.message')}>
           <Ionicons name="pin" size={16} color={BRAND.accent} />
           <View style={styles.pinText}>
             <Text style={styles.pinTitle}>
-              Pinned message
+              {t('pinned.message')}
               {pinned5.length > 1
-                ? ` · ${(pinIndex % pinned5.length) + 1} of ${pinned5.length}`
+                ? ` · ${t('x.of.y', {i: (pinIndex % pinned5.length) + 1, n: pinned5.length})}`
                 : ''}
             </Text>
             <Text style={styles.pinBody} numberOfLines={1}>
@@ -1120,7 +1116,7 @@ export function ChatScreen({
                 ].map(e => (
                   <Pressable
                     key={e}
-                    accessibilityLabel={`React ${e}`}
+                    accessibilityLabel={t('react.with', {emoji: e})}
                     style={[
                       styles.quickBtn,
                       reaction === e && {backgroundColor: BRAND.accentSoft},
@@ -1130,14 +1126,14 @@ export function ChatScreen({
                       clearSelection();
                       messenger
                         .react(m, e)
-                        .catch(error => Alert.alert('Messenger', error.message));
+                        .catch(error => Alert.alert(t('app.name'), error.message));
                     }}>
                     <Text style={styles.quickEmoji}>{e}</Text>
                   </Pressable>
                 ))}
                 <Pressable
                   style={styles.quickMore}
-                  accessibilityLabel="More reactions"
+                  accessibilityLabel={t('more.reactions')}
                   onPress={() => {
                     const m = stripFor;
                     clearSelection();
@@ -1151,7 +1147,7 @@ export function ChatScreen({
           {!atBottom || th.newer ? (
             <Pressable
               style={styles.down}
-              accessibilityLabel="Jump to latest"
+              accessibilityLabel={t('jump.latest')}
               onPress={async () => {
                 if (th.newer) await messenger.loadMessages(id);
                 list.current?.scrollToOffset({offset: 0, animated: true});
@@ -1217,7 +1213,7 @@ export function ChatScreen({
           if (m)
             messenger
               .react(m, e)
-              .catch(error => Alert.alert('Messenger', error.message));
+              .catch(error => Alert.alert(t('app.name'), error.message));
         }}
       />
       <ReactionsSheet
@@ -1233,7 +1229,7 @@ export function ChatScreen({
         onRemove={(m, e) =>
           messenger
             .react(m, e)
-            .catch(error => Alert.alert('Messenger', error.message))
+            .catch(error => Alert.alert(t('app.name'), error.message))
         }
       />
       {/* A photo or video opens in a gallery of the chat's photos and videos. Forward opens its
@@ -1272,9 +1268,9 @@ export function ChatScreen({
         transparent
         animationType="fade"
         onRequestClose={() => setInfo(null)}>
-        <Pressable style={styles.backdrop} onPress={() => setInfo(null)}>
+        <Pressable style={[styles.backdrop, dirStyle()]} onPress={() => setInfo(null)}>
           <View style={styles.results}>
-            <Text style={styles.resultsHead}>Message info</Text>
+            <Text style={styles.resultsHead}>{t('message.info')}</Text>
             <FlatList
               data={info?.members || []}
               keyExtractor={r => r.user}
@@ -1290,14 +1286,14 @@ export function ChatScreen({
                     </Text>
                     <Text style={styles.resultText}>
                       {item.playedAt
-                        ? `Played ${dayLabel(item.playedAt)} ${time(item.playedAt)}`
+                        ? t('info.played', {when: `${dayLabel(item.playedAt)} ${time(item.playedAt)}`})
                         : item.readAt
-                        ? `Read ${dayLabel(item.readAt)} ${time(item.readAt)}`
+                        ? t('info.read', {when: `${dayLabel(item.readAt)} ${time(item.readAt)}`})
                         : item.deliveredAt
-                        ? `Delivered ${dayLabel(item.deliveredAt)} ${time(
-                            item.deliveredAt,
-                          )}`
-                        : 'Sent'}
+                        ? t('info.delivered', {
+                            when: `${dayLabel(item.deliveredAt)} ${time(item.deliveredAt)}`,
+                          })
+                        : t('info.sent')}
                     </Text>
                   </View>
                   <Ionicons
@@ -1368,21 +1364,21 @@ export function ForwardModal({
       const {chats: n, failed} = await messenger.forward(items, selected, note);
       onClose();
       if (n) {
-        const what = items.length > 1 ? `${items.length} messages` : 'Message';
-        const chats = `${n} chat${n === 1 ? '' : 's'}`;
+        const what = t('fwd.messages', {n: items.length});
+        const chats = t('fwd.chats', {n});
         toast(
           messenger.state.connection === 'offline'
-            ? `${what} will be forwarded to ${chats} when you're online`
-            : `${what} forwarded to ${chats}`,
+            ? t('fwd.later', {what, chats})
+            : t('fwd.done', {what, chats}),
         );
       }
       // Only what was refused in the end (or a new chat that couldn't be opened) is reported.
       failed.then(names => {
         if (names.length)
-          Alert.alert('Forward', `Couldn't forward to ${names.join(', ')}.`);
+          Alert.alert(t('forward'), t('fwd.failed', {names: joinNames(names)}));
       });
     } catch (error: any) {
-      Alert.alert('Forward', error.message);
+      Alert.alert(t('forward'), error.message);
     } finally {
       setBusy(false);
     }
@@ -1392,15 +1388,15 @@ export function ForwardModal({
     {toastView}
     <Modal visible={!!items} animationType="slide" onRequestClose={onClose}>
       <SafeAreaProvider>
-      <SafeAreaView style={{flex: 1, backgroundColor: '#fff'}}>
+      <SafeAreaView style={[{flex: 1, backgroundColor: '#fff'}, dirStyle()]}>
         <View style={styles.header}>
           <Pressable
             onPress={onClose}
             style={styles.hBtn}
-            accessibilityLabel="Close">
+            accessibilityLabel={t('close')}>
             <Ionicons name="close" size={24} color="#fff" />
           </Pressable>
-          <Text style={[styles.title, {flex: 1}]}>Forward to…</Text>
+          <Text style={[styles.title, {flex: 1}]}>{t('forward.to')}</Text>
         </View>
         <Picker
           people={messenger.people}
@@ -1408,25 +1404,22 @@ export function ForwardModal({
           chats={chats}
           multiple
           selected={selected}
-          onToggle={t =>
+          onToggle={target =>
             setSelected(s =>
               s.some(x =>
-                t.user
-                  ? x.user === t.user
-                  : x.conversationId === t.conversationId,
+                target.user
+                  ? x.user === target.user
+                  : x.conversationId === target.conversationId,
               )
                 ? s.filter(x =>
-                    t.user
-                      ? x.user !== t.user
-                      : x.conversationId !== t.conversationId,
+                    target.user
+                      ? x.user !== target.user
+                      : x.conversationId !== target.conversationId,
                   )
                 : s.length >= MAX_FORWARD
-                ? (Alert.alert(
-                    'Forward',
-                    `You can forward to up to ${MAX_FORWARD} chats at once.`,
-                  ),
+                ? (Alert.alert(t('forward'), t('fwd.max', {n: MAX_FORWARD})),
                   s)
-                : [...s, t],
+                : [...s, target],
             )
           }
         />
@@ -1435,24 +1428,24 @@ export function ForwardModal({
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             <View style={styles.forwardBar}>
               <TextInput
-                style={styles.forwardNote}
+                style={[styles.forwardNote, fieldAlign(note)]}
                 value={note}
                 onChangeText={setNote}
-                placeholder="Add a message"
+                placeholder={t('add.message')}
                 placeholderTextColor={BRAND.sub}
                 multiline
                 maxLength={messenger.state.limits.body}
-                accessibilityLabel="Add a message"
+                accessibilityLabel={t('add.message')}
               />
               <Pressable
                 style={styles.forwardSend}
                 onPress={send}
                 disabled={busy}
-                accessibilityLabel="Send">
+                accessibilityLabel={t('send')}>
                 {busy ? (
                   <ActivityIndicator color="#fff" />
                 ) : (
-                  <Ionicons name="send" size={22} color="#fff" />
+                  <Ionicons name="send" size={22} color="#fff" style={mirror()} />
                 )}
               </Pressable>
             </View>
@@ -1470,11 +1463,11 @@ const MAX_FORWARD = 20;
 
 const pinPreview = (m: Message) =>
   m.kind === 'voice'
-    ? '🎤 Voice message'
+    ? t('preview.voice')
     : m.kind === 'image'
-    ? `📷 ${m.body || 'Photo'}`
+    ? `📷 ${m.body || t('photo')}`
     : m.kind === 'file'
-    ? `📄 ${m.file?.name || 'File'}`
+    ? `📄 ${m.file?.name || t('file')}`
     : m.body.replace(/\s+/g, ' ');
 
 const styles = StyleSheet.create({
@@ -1539,7 +1532,7 @@ const styles = StyleSheet.create({
   },
   down: {
     position: 'absolute',
-    right: 12,
+    end: 12,
     bottom: 12,
     width: 42,
     height: 42,
@@ -1555,7 +1548,7 @@ const styles = StyleSheet.create({
   downBadge: {
     position: 'absolute',
     top: -6,
-    right: -2,
+    end: -2,
     backgroundColor: BRAND.accent,
     color: '#fff',
     fontSize: 11,
@@ -1564,7 +1557,7 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     overflow: 'hidden',
   },
-  count: {flex: 1, marginLeft: 6},
+  count: {flex: 1, marginStart: 6},
   stripWrap: {
     position: 'absolute',
     top: 10,

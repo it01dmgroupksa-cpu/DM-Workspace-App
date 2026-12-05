@@ -12,6 +12,7 @@ import {
   type Installed,
 } from '../appInstaller';
 import {appName, offerName} from '../../appName';
+import {dirStyle, t} from '../i18n';
 
 // A failed background download tries again this much later (then at the next start).
 const RETRY_MS = 5 * 60_000;
@@ -82,7 +83,7 @@ export function AppUpdatePrompt() {
     try {
       let file = path;
       if (installed.updater && !file) {
-        setNote('Downloading the update…');
+        setNote(t('update.downloading'));
         file = await downloadUpdate(now);
         setPath(file);
         setNote('');
@@ -90,12 +91,12 @@ export function AppUpdatePrompt() {
       const result = await installUpdate(now, installed, file);
       if (result === 'needs-permission') {
         waitingForPermission.current = true;
-        setNote(`Turn on "Allow from this source" for ${appName()}, then come back. The update continues by itself.`);
+        setNote(t('update.allow.source', {app: appName()}));
       } else if (result === 'browser')
-        setNote('The update is downloading in your browser. When it finishes, open the file and tap Install.');
+        setNote(t('update.in.browser'));
       else if (typeof result === 'object') setNote(result.problem);
     } catch (error: any) {
-      setNote(error?.message || "Couldn't open the installer. Try again.");
+      setNote(error?.message || t('update.installer.failed'));
     } finally {
       setBusy(false);
     }
@@ -116,13 +117,13 @@ export function AppUpdatePrompt() {
   if (!newer || !ready || later === code) return null;
   return (
     <Modal transparent animationType="fade" visible onRequestClose={() => setLater(code)}>
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, dirStyle()]}>
         <View style={styles.card} accessibilityViewIsModal>
-          <Text style={styles.title}>Update application</Text>
+          <Text style={styles.title}>{t('update.title')}</Text>
           <Text style={styles.body}>
-            {offerName(offer.versionCode)} {offer.versionName} is ready
-            {path ? '' : ` (${Math.round(offer.size / 1024 / 1024)} MB download)`}. Your chats and
-            sign-in stay as they are.
+            {t('update.ready', {name: offerName(offer.versionCode), version: offer.versionName})}
+            {path ? '' : t('update.size', {n: Math.round(offer.size / 1024 / 1024)})}
+            {t('update.keeps')}
           </Text>
           {offer.notes ? <Text style={styles.notes}>{offer.notes}</Text> : null}
           {note ? <Text style={styles.note}>{note}</Text> : null}
@@ -131,14 +132,14 @@ export function AppUpdatePrompt() {
               accessibilityRole="button"
               onPress={() => setLater(code)}
               style={({pressed}) => [styles.button, pressed && styles.pressed]}>
-              <Text style={styles.later}>Later</Text>
+              <Text style={styles.later}>{t('update.later')}</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
               disabled={busy}
               onPress={install}
               style={({pressed}) => [styles.button, styles.primary, pressed && styles.pressed]}>
-              {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.update}>Update</Text>}
+              {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.update}>{t('update.now')}</Text>}
             </Pressable>
           </View>
         </View>

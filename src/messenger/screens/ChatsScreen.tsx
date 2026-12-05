@@ -44,6 +44,7 @@ import {
   type ChatFilter,
 } from '../format';
 import {useMessenger} from '../store';
+import {fieldAlign, isRTL, mirror, t, type StringKey} from '../i18n';
 import {StandaloneContext, type MessengerStack} from '../navigation';
 import {useChatSession} from '../session';
 import type {Conversation, Person} from '../types';
@@ -165,7 +166,7 @@ export function ChatsScreen({
     setSearching(online);
     if (!online) return;
     let current = true;
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       relay<{results: Hit[]}>('messages.search', {query})
         .then(
           ({results}) =>
@@ -177,7 +178,7 @@ export function ChatsScreen({
     }, 350);
     return () => {
       current = false;
-      clearTimeout(t);
+      clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
@@ -196,7 +197,7 @@ export function ChatsScreen({
       try {
         navigation.navigate('Chat', {id: await messenger.openDirect(user)});
       } catch (e: any) {
-        Alert.alert('Messenger', e.message);
+        Alert.alert(t('app.name'), e.message);
       } finally {
         opening.current = false;
       }
@@ -208,7 +209,7 @@ export function ChatsScreen({
     (conversationId: string, peer: string | null) => {
       if (messenger.convs.has(conversationId)) openChat(conversationId);
       else if (peer) openPerson(peer);
-      else Alert.alert('Messenger', "You're no longer in this group.");
+      else Alert.alert(t('app.name'), t('group.no.longer.member'));
     },
     [messenger, openChat, openPerson],
   );
@@ -226,7 +227,7 @@ export function ChatsScreen({
     (id: string, data: Record<string, unknown>) =>
       messenger
         .settings(id, data)
-        .catch(e => Alert.alert('Messenger', e.message)),
+        .catch(e => Alert.alert(t('app.name'), e.message)),
     [messenger],
   );
   const toggleRead = useCallback(
@@ -308,11 +309,9 @@ export function ChatsScreen({
               color={BRAND.muted}
             />
             <Text style={styles.error}>{error}</Text>
-            <Text style={styles.error}>
-              Messenger keeps trying by itself and opens as soon as it can.
-            </Text>
+            <Text style={styles.error}>{t('chats.keeps.trying')}</Text>
             <Pressable style={styles.retry} onPress={() => messenger.start()}>
-              <Text style={styles.retryText}>Try again</Text>
+              <Text style={styles.retryText}>{t('try.again')}</Text>
             </Pressable>
           </>
         ) : (
@@ -325,7 +324,7 @@ export function ChatsScreen({
     const change = (data: Record<string, unknown>) =>
       messenger
         .settings(c.id, data)
-        .catch(e => Alert.alert('Messenger', e.message));
+        .catch(e => Alert.alert(t('app.name'), e.message));
     const until = (hours: number) =>
       hours === 0
         ? null
@@ -337,54 +336,54 @@ export function ChatsScreen({
       {
         // As in WhatsApp: a reminder to come back to the chat. It changes nothing for
         // the others (their ticks stay blue); opening the chat clears it.
-        label: unreadNow ? 'Mark as read' : 'Mark as unread',
+        label: unreadNow ? t('mark.read') : t('mark.unread'),
         icon: unreadNow ? 'checkmark-done-outline' : 'mail-unread-outline',
         onPress: () => toggleRead(c.id),
       },
       {
-        label: c.pinned ? 'Unpin chat' : 'Pin chat',
+        label: c.pinned ? t('chat.unpin') : t('chat.pin'),
         icon: 'pin-outline',
         onPress: () => change({pinned: !c.pinned}),
       },
       ...(muted(c)
         ? [
             {
-              label: 'Unmute',
+              label: t('unmute'),
               icon: 'notifications-outline',
               onPress: () => change({mutedUntil: until(0)}),
             } as SheetItem,
           ]
         : ([
             {
-              label: 'Mute for 8 hours',
+              label: t('mute.8h'),
               icon: 'notifications-off-outline',
               onPress: () => change({mutedUntil: until(8)}),
             },
             {
-              label: 'Mute for 1 week',
+              label: t('mute.week'),
               icon: 'notifications-off-outline',
               onPress: () => change({mutedUntil: until(168)}),
             },
             {
-              label: 'Mute always',
+              label: t('mute.always'),
               icon: 'notifications-off-outline',
               onPress: () => change({mutedUntil: until(-1)}),
             },
           ] as SheetItem[])),
       {
-        label: c.archived ? 'Unarchive chat' : 'Archive chat',
+        label: c.archived ? t('chat.unarchive') : t('chat.archive'),
         icon: 'archive-outline',
         onPress: () => change({archived: !c.archived}),
       },
       {
-        label: 'Clear messages',
+        label: t('clear.messages'),
         icon: 'trash-outline',
         danger: true,
         onPress: () =>
-          Alert.alert('Clear messages?', 'Messages are removed for you only.', [
-            {text: 'Cancel', style: 'cancel'},
+          Alert.alert(t('clear.messages.q'), t('clear.messages.body'), [
+            {text: t('cancel'), style: 'cancel'},
             {
-              text: 'Clear',
+              text: t('clear'),
               style: 'destructive',
               onPress: () => change({clear: true}),
             },
@@ -414,9 +413,9 @@ export function ChatsScreen({
       online: c.kind === 'direct' && online(peer),
       when: c.last ? listTime(c.last.at) : '',
       text: blocked
-        ? 'Blocked'
+        ? t('blocked')
         : !!c.last && c.last.sender !== me && messenger.isBlocked(c.last.sender)
-        ? 'Message hidden'
+        ? t('message.hidden')
         : preview(c, me, messenger.people),
       typing: typingText(typingUsers, messenger.people, c.kind === 'group'),
       draft: draft ? draft.replace(/\s+/g, ' ') : '',
@@ -451,8 +450,8 @@ export function ChatsScreen({
             }
             style={styles.headerBtn}
             hitSlop={6}
-            accessibilityLabel="Back">
-            <Ionicons name="arrow-back" size={23} color="#fff" />
+            accessibilityLabel={t('back')}>
+            <Ionicons name="arrow-back" size={23} color="#fff" style={mirror()} />
           </Pressable>
         ) : null}
         {/* Tapping the title goes back to the top of the list. */}
@@ -463,37 +462,37 @@ export function ChatsScreen({
             list.current?.scrollToOffset({offset: 0, animated: true})
           }
           accessibilityRole="header"
-          accessibilityHint="Scrolls to the top">
-          <Text style={styles.heading}>{archived ? 'Archived' : 'Messenger'}</Text>
+          accessibilityHint={t('scrolls.top')}>
+          <Text style={styles.heading}>{archived ? t('archived') : t('app.name')}</Text>
         </Pressable>
         {!archived ? (
           <Pressable
             onPress={() => setMoreMenu(true)}
             style={styles.headerBtn}
             hitSlop={6}
-            accessibilityLabel="More options">
+            accessibilityLabel={t('more.options')}>
             <Ionicons name="ellipsis-vertical" size={22} color="#fff" />
           </Pressable>
         ) : null}
       </View>
       {!archived ? (
         <View style={styles.tabs} accessibilityRole="tablist">
-          {TABS.map(t => (
+          {TABS.map(x => (
             <Pressable
-              key={t.key}
-              onPress={() => setTab(t.key)}
-              style={[styles.tab, tab === t.key && styles.tabOn]}
+              key={x.key}
+              onPress={() => setTab(x.key)}
+              style={[styles.tab, tab === x.key && styles.tabOn]}
               accessibilityRole="tab"
-              accessibilityState={{selected: tab === t.key}}
+              accessibilityState={{selected: tab === x.key}}
               accessibilityLabel={
-                t.key === 'calls' && missed
-                  ? `Calls, ${missed} missed`
-                  : t.label
+                x.key === 'calls' && missed
+                  ? t('calls.missed.label', {n: missed})
+                  : t(x.label)
               }>
-              <Text style={[styles.tabText, tab === t.key && styles.tabTextOn]}>
-                {t.label}
+              <Text style={[styles.tabText, tab === x.key && styles.tabTextOn]}>
+                {t(x.label)}
               </Text>
-              {t.key === 'calls' && missed ? (
+              {x.key === 'calls' && missed ? (
                 <Text style={styles.tabBadge}>{missed > 99 ? '99+' : missed}</Text>
               ) : null}
             </Pressable>
@@ -509,16 +508,16 @@ export function ChatsScreen({
           <View style={styles.search}>
             <Ionicons name="search" size={18} color={BRAND.muted} />
             <TextInput
-              style={styles.input}
+              style={[styles.input, fieldAlign(q)]}
               value={q}
               onChangeText={setQ}
-              placeholder="Search chats, people and messages"
+              placeholder={t('chats.search')}
               placeholderTextColor={BRAND.muted}
             />
             {q ? (
               <Pressable
                 onPress={() => setQ('')}
-                accessibilityLabel="Clear search">
+                accessibilityLabel={t('clear.search')}>
                 <Ionicons name="close-circle" size={18} color={BRAND.muted} />
               </Pressable>
             ) : null}
@@ -534,7 +533,7 @@ export function ChatsScreen({
                   accessibilityState={{selected: filter === f.key}}>
                   <Text
                     style={[styles.chipText, filter === f.key && styles.chipTextOn]}>
-                    {f.label}
+                    {t(f.label)}
                   </Text>
                 </Pressable>
               ))}
@@ -567,14 +566,14 @@ export function ChatsScreen({
             }
             ListHeaderComponent={
               q && chats.length && (contacts.length || hits.length) ? (
-                <Text style={styles.section}>Chats</Text>
+                <Text style={styles.section}>{t('chats')}</Text>
               ) : !archived && !q && filter === 'all' && archivedInfo.count ? (
                 <Pressable
                   style={styles.archivedRow}
                   onPress={() => setArchived(true)}
-                  accessibilityLabel={`Archived, ${archivedInfo.unread} unread`}>
+                  accessibilityLabel={t('archived.label', {n: archivedInfo.unread})}>
                   <Ionicons name="archive-outline" size={20} color={BRAND.sub} />
-                  <Text style={styles.archivedText}>Archived</Text>
+                  <Text style={styles.archivedText}>{t('archived')}</Text>
                   {archivedInfo.unread ? (
                     <Text style={[styles.when, {color: BRAND.accent, fontWeight: '700'}]}>
                       {archivedInfo.unread}
@@ -587,7 +586,7 @@ export function ChatsScreen({
               <>
                 {contacts.length ? (
                   <View>
-                    <Text style={styles.section}>Contacts</Text>
+                    <Text style={styles.section}>{t('contacts')}</Text>
                     {contacts.map(p => (
                       <Pressable
                         key={p.user}
@@ -596,7 +595,7 @@ export function ChatsScreen({
                           pressed && {backgroundColor: BRAND.bg},
                         ]}
                         onPress={() => openPerson(p.user)}
-                        accessibilityLabel={`Contact: ${p.name}`}>
+                        accessibilityLabel={t('contact.label', {name: p.name})}>
                         <Avatar person={p} />
                         <View style={styles.body}>
                           <Text style={styles.name} numberOfLines={1}>
@@ -612,9 +611,9 @@ export function ChatsScreen({
                 ) : null}
                 {hits.length ? (
                   <View>
-                    <Text style={styles.section}>Messages</Text>
+                    <Text style={styles.section}>{t('messages.title')}</Text>
                     {phoneOnly ? (
-                      <Text style={styles.phoneOnly}>Showing messages on this phone</Text>
+                      <Text style={styles.phoneOnly}>{t('search.phone.only')}</Text>
                     ) : null}
                     {hits.map(h => {
                       const c = messenger.convs.get(h.conversationId);
@@ -632,7 +631,7 @@ export function ChatsScreen({
                           <Text style={styles.hitWho} numberOfLines={1}>
                             {c ? convTitle(c, messenger.people) : ''} ·{' '}
                             {h.sender === me
-                              ? 'You'
+                              ? t('you')
                               : personOf(messenger.people, h.sender).name}
                           </Text>
                           <Text style={styles.preview} numberOfLines={2}>
@@ -656,31 +655,29 @@ export function ChatsScreen({
                 {searching ? (
                   <View style={styles.searching}>
                     <ActivityIndicator size="small" color={BRAND.muted} />
-                    <Text style={styles.when}>Searching messages…</Text>
+                    <Text style={styles.when}>{t('searching.messages')}</Text>
                   </View>
                 ) : null}
               </>
             }
             ListEmptyComponent={
               searching || hits.length || contacts.length ? null : q ? (
-                <Text style={styles.empty}>No chats, people or messages found.</Text>
+                <Text style={styles.empty}>{t('search.nothing')}</Text>
               ) : archived ? (
-                <Text style={styles.empty}>No archived chats.</Text>
+                <Text style={styles.empty}>{t('no.archived')}</Text>
               ) : filter !== 'all' ? (
                 <Text style={styles.empty}>
-                  {filter === 'unread' ? 'No unread chats.' : 'No groups yet.'}
+                  {filter === 'unread' ? t('no.unread') : t('no.groups')}
                 </Text>
               ) : (
                 <View style={styles.emptyBox}>
                   <Ionicons name="chatbubbles-outline" size={48} color={BRAND.muted} />
-                  <Text style={styles.emptyTitle}>No chats yet</Text>
-                  <Text style={styles.empty}>
-                    Message a colleague or start a group.
-                  </Text>
+                  <Text style={styles.emptyTitle}>{t('no.chats')}</Text>
+                  <Text style={styles.empty}>{t('no.chats.hint')}</Text>
                   <Pressable
                     style={styles.startButton}
                     onPress={() => setNewMenu(true)}>
-                    <Text style={styles.startText}>Start a chat</Text>
+                    <Text style={styles.startText}>{t('start.chat')}</Text>
                   </Pressable>
                 </View>
               )
@@ -690,7 +687,7 @@ export function ChatsScreen({
             <Pressable
               style={styles.fab}
               onPress={() => setNewMenu(true)}
-              accessibilityLabel="New chat">
+              accessibilityLabel={t('new.chat')}>
               <Ionicons name="chatbubble-ellipses" size={24} color="#fff" />
             </Pressable>
           ) : null}
@@ -706,27 +703,24 @@ export function ChatsScreen({
         onClose={() => setMoreMenu(false)}
         items={[
           {
-            label: 'Call check',
+            label: t('call.check'),
             icon: 'pulse-outline',
             onPress: () => navigation.navigate('Diagnostics'),
           },
           {
-            label: 'Sign out of Messenger',
+            label: t('sign.out.messenger'),
             icon: 'log-out-outline',
             danger: true,
             onPress: () =>
               Alert.alert(
-                'Sign out of Messenger?',
+                t('sign.out.messenger.q'),
                 (messenger.pendingCount()
-                  ? `${messenger.pendingCount()} unsent message${
-                      messenger.pendingCount() === 1 ? '' : 's'
-                    } will be deleted. `
-                  : '') +
-                  "Your chats are removed from this phone, and you won't get message or call notifications here until you sign in again.",
+                  ? t('sign.out.unsent', {n: messenger.pendingCount()})
+                  : '') + t('sign.out.body'),
                 [
-                  {text: 'Cancel', style: 'cancel'},
+                  {text: t('cancel'), style: 'cancel'},
                   {
-                    text: 'Sign out',
+                    text: t('sign.out'),
                     style: 'destructive',
                     onPress: () => signOut(),
                   },
@@ -740,14 +734,14 @@ export function ChatsScreen({
         onClose={() => setNewMenu(false)}
         items={[
           {
-            label: 'New chat',
+            label: t('new.chat'),
             icon: 'person-add-outline',
             onPress: () => navigation.navigate('NewChat', {}),
           },
           ...(messenger.state.limits.canCreateGroups
             ? [
                 {
-                  label: 'New group',
+                  label: t('new.group'),
                   icon: 'people-outline' as const,
                   onPress: () => navigation.navigate('NewChat', {group: true}),
                 },
@@ -759,14 +753,14 @@ export function ChatsScreen({
   );
 }
 
-const TABS: {key: 'chats' | 'calls'; label: string}[] = [
-  {key: 'chats', label: 'Chats'},
-  {key: 'calls', label: 'Calls'},
+const TABS: {key: 'chats' | 'calls'; label: StringKey}[] = [
+  {key: 'chats', label: 'chats'},
+  {key: 'calls', label: 'calls'},
 ];
-const FILTERS: {key: ChatFilter; label: string}[] = [
-  {key: 'all', label: 'All'},
-  {key: 'unread', label: 'Unread'},
-  {key: 'groups', label: 'Groups'},
+const FILTERS: {key: ChatFilter; label: StringKey}[] = [
+  {key: 'all', label: 'filter.all'},
+  {key: 'unread', label: 'filter.unread'},
+  {key: 'groups', label: 'filter.groups'},
 ];
 
 type RowData = {
@@ -808,7 +802,10 @@ const sameRow = (a: RowProps, b: RowProps) =>
 // How far a row slides to show its swipe action.
 const SWIPE_WIDTH = 88;
 
-// One chat in the list. Swipe right: read / unread; swipe left: archive.
+// One chat in the list. Swipe from the start (right in English, left in Arabic): read /
+// unread; the other way: archive. The swipe row itself is laid out left to right in Arabic too
+// (its actions are placed by left and right), with the row and the actions inside it right to
+// left.
 const ChatRow = memo(function ChatRow({
   data: d,
   onOpen,
@@ -831,6 +828,42 @@ const ChatRow = memo(function ChatRow({
       transform: [{scale: dragX.interpolate({inputRange: range, outputRange: side === 1 ? [0.6, 1] : [1, 0.6], extrapolate: 'clamp'})}],
     };
   };
+  const readAction = (dragX: Animated.AnimatedInterpolation<number>, side: 1 | -1) => (
+    <Pressable
+      style={[styles.swipeAction, {backgroundColor: BRAND.accent}]}
+      onPress={act(onToggleRead)}
+      accessibilityLabel={unreadNow ? t('mark.read') : t('mark.unread')}>
+      <Animated.View style={[styles.swipeInner, grow(dragX, side)]}>
+        <Ionicons
+          name={unreadNow ? 'checkmark-done' : 'mail-unread'}
+          size={22}
+          color="#fff"
+        />
+        <Text style={styles.swipeText} numberOfLines={1}>
+          {unreadNow ? t('swipe.read') : t('swipe.unread')}
+        </Text>
+      </Animated.View>
+    </Pressable>
+  );
+  const archiveAction = (dragX: Animated.AnimatedInterpolation<number>, side: 1 | -1) => (
+    <Pressable
+      style={[styles.swipeAction, {backgroundColor: BRAND.sub}]}
+      onPress={act(onArchive)}
+      accessibilityLabel={d.archived ? t('swipe.unarchive') : t('swipe.archive')}>
+      <Animated.View style={[styles.swipeInner, grow(dragX, side)]}>
+        <Ionicons
+          name={d.archived ? 'arrow-undo' : 'archive'}
+          size={22}
+          color="#fff"
+          style={d.archived ? mirror() : undefined}
+        />
+        <Text style={styles.swipeText} numberOfLines={1}>
+          {d.archived ? t('swipe.unarchive') : t('swipe.archive')}
+        </Text>
+      </Animated.View>
+    </Pressable>
+  );
+  const rtl = isRTL();
   return (
     <Swipeable
       ref={swipe}
@@ -839,43 +872,17 @@ const ChatRow = memo(function ChatRow({
       overshootRight={false}
       leftThreshold={SWIPE_WIDTH / 2}
       rightThreshold={SWIPE_WIDTH / 2}
-      renderLeftActions={(_progress, dragX) => (
-        <Pressable
-          style={[styles.swipeAction, {backgroundColor: BRAND.accent}]}
-          onPress={act(onToggleRead)}
-          accessibilityLabel={unreadNow ? 'Mark as read' : 'Mark as unread'}>
-          <Animated.View style={[styles.swipeInner, grow(dragX, 1)]}>
-            <Ionicons
-              name={unreadNow ? 'checkmark-done' : 'mail-unread'}
-              size={22}
-              color="#fff"
-            />
-            <Text style={styles.swipeText} numberOfLines={1}>
-              {unreadNow ? 'Read' : 'Unread'}
-            </Text>
-          </Animated.View>
-        </Pressable>
-      )}
-      renderRightActions={(_progress, dragX) => (
-        <Pressable
-          style={[styles.swipeAction, {backgroundColor: BRAND.sub}]}
-          onPress={act(onArchive)}
-          accessibilityLabel={d.archived ? 'Unarchive' : 'Archive'}>
-          <Animated.View style={[styles.swipeInner, grow(dragX, -1)]}>
-            <Ionicons
-              name={d.archived ? 'arrow-undo' : 'archive'}
-              size={22}
-              color="#fff"
-            />
-            <Text style={styles.swipeText} numberOfLines={1}>
-              {d.archived ? 'Unarchive' : 'Archive'}
-            </Text>
-          </Animated.View>
-        </Pressable>
-      )}>
+      containerStyle={rtl ? styles.ltr : undefined}
+      childrenContainerStyle={rtl ? styles.rtl : undefined}
+      renderLeftActions={(_progress, dragX) =>
+        rtl ? archiveAction(dragX, 1) : readAction(dragX, 1)
+      }
+      renderRightActions={(_progress, dragX) =>
+        rtl ? readAction(dragX, -1) : archiveAction(dragX, -1)
+      }>
       {/* Solid white (styles.row): the swipe action lies under the row and must not show through it. */}
       <Pressable
-        accessibilityLabel={`Chat: ${d.title}`}
+        accessibilityLabel={t('chat.label', {title: d.title})}
         style={({pressed}) => [
           styles.row,
           pressed && {backgroundColor: BRAND.bg},
@@ -906,7 +913,7 @@ const ChatRow = memo(function ChatRow({
                 name={d.ticks === 'sent' ? 'checkmark' : 'checkmark-done'}
                 size={16}
                 color={d.ticks === 'read' ? BRAND.read : BRAND.muted}
-                accessibilityLabel={d.ticks}
+                accessibilityLabel={t(`ticks.${d.ticks}`)}
               />
             ) : null}
             <Text
@@ -916,7 +923,7 @@ const ChatRow = memo(function ChatRow({
                 d.typing
               ) : d.draft ? (
                 <>
-                  <Text style={styles.draft}>Draft: </Text>
+                  <Text style={styles.draft}>{t('draft.prefix')}</Text>
                   {d.draft}
                 </>
               ) : (
@@ -929,7 +936,7 @@ const ChatRow = memo(function ChatRow({
             ) : null}
             {d.pinned ? <Ionicons name="pin" size={14} color={BRAND.muted} /> : null}
             {d.mentioned ? (
-              <Text style={styles.mentionBadge} accessibilityLabel="Mentioned you">
+              <Text style={styles.mentionBadge} accessibilityLabel={t('mentioned.you')}>
                 @
               </Text>
             ) : null}
@@ -940,7 +947,7 @@ const ChatRow = memo(function ChatRow({
             ) : d.marked ? (
               <View
                 style={[styles.markedDot, d.quiet && {backgroundColor: BRAND.muted}]}
-                accessibilityLabel="Marked as unread"
+                accessibilityLabel={t('marked.unread')}
               />
             ) : null}
           </View>
@@ -1027,6 +1034,8 @@ const styles = StyleSheet.create({
     borderRadius: 22,
   },
   startText: {color: '#fff', fontWeight: '700', fontSize: 15},
+  ltr: {direction: 'ltr'},
+  rtl: {direction: 'rtl'},
   swipeAction: {width: SWIPE_WIDTH, alignItems: 'center', justifyContent: 'center'},
   swipeInner: {alignItems: 'center', justifyContent: 'center', gap: 4},
   swipeText: {color: '#fff', fontSize: 12.5, fontWeight: '600'},
@@ -1052,7 +1061,7 @@ const styles = StyleSheet.create({
   },
   dot: {
     position: 'absolute',
-    right: 1,
+    end: 1,
     bottom: 1,
     width: 12,
     height: 12,
@@ -1133,7 +1142,7 @@ const styles = StyleSheet.create({
   },
   fab: {
     position: 'absolute',
-    right: 18,
+    end: 18,
     bottom: 20,
     width: 56,
     height: 56,

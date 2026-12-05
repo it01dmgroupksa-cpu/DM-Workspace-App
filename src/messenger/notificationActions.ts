@@ -12,6 +12,7 @@ import {dismissChatNotifications} from './notify';
 import {transient} from './outbox';
 import type {Messenger} from './store';
 import {appName} from '../appName';
+import {t} from './i18n';
 
 // Reply and Mark as read on a message notification, like WhatsApp. The panel tags every
 // message push with the "message" category (apps/ceopanel/lib/messenger/push.ts).
@@ -34,13 +35,13 @@ export function messageActions(
   return [
     {
       identifier: REPLY,
-      buttonTitle: 'Reply',
-      textInput: {submitButtonTitle: 'Send', placeholder: 'Message'},
+      buttonTitle: t('notif.reply'),
+      textInput: {submitButtonTitle: t('send'), placeholder: t('notif.message')},
       options: {opensAppToForeground: os === 'android'},
     },
     {
       identifier: MARK_READ,
-      buttonTitle: 'Mark as read',
+      buttonTitle: t('notif.mark.read'),
       options: {opensAppToForeground: false},
     },
   ];
@@ -117,7 +118,7 @@ export async function handleMessageAction(
       data.conversationId,
       response.userText || '',
       identifier,
-      content.title || 'the chat',
+      content.title || t('the.chat'),
     );
   return true;
 }
@@ -156,8 +157,8 @@ async function reply(
       return notify(
         `reply-${replyClientId(notificationId, body)}`,
         conversationId,
-        'Reply not sent',
-        `To ${chat}: ${error?.message || 'it could not be sent'}\n“${short(body)}”`,
+        t('reply.not.sent'),
+        `${t('reply.to.reason', {chat, reason: error?.message || t('reply.could.not')})}\n“${short(body)}”`,
       );
     }
     return dismissChatNotifications(conversationId);
@@ -186,11 +187,11 @@ export async function deliver(item: QueuedReply) {
     // Still starting after all this time: it stays queued (the timed notice says so).
     if (!session && !sessionKnown()) return;
     if (!session)
-      return await fail(item, 'Messenger is signed out. Sign in and send it again.');
+      return await fail(item, t('reply.signed.out'));
     if (item.user && item.user !== session.user)
-      return await fail(item, 'Messenger is now signed in as someone else.');
+      return await fail(item, t('reply.someone.else'));
     if (Date.now() - item.at > KEEP_MS)
-      return await fail(item, 'it waited too long to send.');
+      return await fail(item, t('reply.too.long'));
     try {
       await relay('messages.send', {
         conversationId: item.conversationId,
@@ -204,15 +205,15 @@ export async function deliver(item: QueuedReply) {
         await notify(
           `reply-${item.clientId}`,
           item.conversationId,
-          'Reply not sent yet',
-          `To ${item.chat}: no connection. It will be sent when you open ${appName()}.\n“${short(item.body)}”`,
+          t('reply.not.sent.yet'),
+          `${t('reply.no.connection', {chat: item.chat, app: appName()})}\n“${short(item.body)}”`,
         );
         // The app is open (Android's Reply opens it): try again by itself.
         if (AppState.currentState === 'active')
           setTimeout(() => void deliver(item), RETRY_MS);
         return;
       }
-      return await fail(item, error?.message || 'it could not be sent.');
+      return await fail(item, error?.message || t('reply.could.not.dot'));
     }
     await forget(item.clientId);
     await clearNotice(item.clientId);
@@ -228,8 +229,8 @@ async function fail(item: QueuedReply, reason: string) {
   await notify(
     `reply-${item.clientId}`,
     item.conversationId,
-    'Reply not sent',
-    `To ${item.chat}: ${reason}\n“${short(item.body)}”`,
+    t('reply.not.sent'),
+    `${t('reply.to.reason', {chat: item.chat, reason})}\n“${short(item.body)}”`,
   );
 }
 
@@ -271,8 +272,8 @@ async function waitNotice(item: QueuedReply) {
   await Notifications.scheduleNotificationAsync({
     identifier: `reply-${item.clientId}`,
     content: {
-      title: 'Reply not sent yet',
-      body: `To ${item.chat}. Open ${appName()} to send it.\n“${short(item.body)}”`,
+      title: t('reply.not.sent.yet'),
+      body: `${t('reply.open.to.send', {chat: item.chat, app: appName()})}\n“${short(item.body)}”`,
       data: noticeData(item.conversationId),
       sound: 'default',
     },

@@ -1,5 +1,6 @@
 import {Linking, NativeModules, Platform} from 'react-native';
 import RNBlobUtil from 'react-native-blob-util';
+import {t} from './i18n';
 
 /* The Android in-app updater. The panel's App updates page publishes a new APK (built in
    Android Studio and sent in a Messenger chat); bootstrap tells every phone about the newest
@@ -80,11 +81,11 @@ export async function downloadUpdate(offer: AppOffer): Promise<string> {
     const status = res.info().status;
     if (status !== 200) {
       await fs.unlink(path).catch(() => {});
-      throw new Error(`The update download failed (${status}).`);
+      throw new Error(t('update.download.failed', {status}));
     }
     if ((await fs.hash(path, 'sha256')) !== offer.sha256) {
       await fs.unlink(path).catch(() => {});
-      throw new Error('The downloaded update is damaged. It will download again.');
+      throw new Error(t('update.damaged'));
     }
     return path;
   })();

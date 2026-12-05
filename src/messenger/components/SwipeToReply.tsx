@@ -11,18 +11,20 @@ import Animated, {
 import {scheduleOnRN} from 'react-native-worklets';
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
+import {mirror, startSign} from '../i18n';
 
 // Past this far, letting go starts a reply.
 const THRESHOLD = 64;
 // Beyond the threshold the message only follows the finger a little, up to this.
 const MAX = 96;
-// A drag starting this close to the left edge is Android's back swipe, not a reply.
+// A drag starting this close to the start edge is Android's back swipe, not a reply.
 const EDGE = 24;
 
-// Swipe a message right to reply, as on WhatsApp: the message follows the finger, a reply
-// arrow grows in on its left, a light buzz (Android) says letting go will reply, and it
-// springs back. Only a clearly rightward drag counts, so scrolling the chat, holding for
-// the menu and tapping photos and links work as before. Runs on the UI thread.
+// Swipe a message away from the start edge to reply, as on WhatsApp (right in English, left
+// in Arabic): the message follows the finger, a reply arrow grows in at the start, a light
+// buzz (Android) says letting go will reply, and it springs back. Only a clear drag that way
+// counts, so scrolling the chat, holding for the menu and tapping photos and links work as
+// before. Runs on the UI thread.
 export function SwipeToReply({
   onReply,
   enabled = true,
@@ -44,16 +46,18 @@ export function SwipeToReply({
     buzz: () => Platform.OS === 'android' && Vibration.vibrate(12),
   }).current;
 
+  // 1: the reply swipe goes right (English); -1: it goes left (Arabic).
+  const sign = startSign();
   const pan = useMemo(
     () =>
       Gesture.Pan()
         .enabled(enabled)
-        .activeOffsetX(12)
-        .failOffsetX(-10)
+        .activeOffsetX(12 * sign)
+        .failOffsetX(-10 * sign)
         .failOffsetY([-10, 10])
-        .hitSlop({left: -EDGE})
+        .hitSlop(sign === 1 ? {left: -EDGE} : {right: -EDGE})
         .onUpdate(e => {
-          const t = Math.max(0, e.translationX);
+          const t = Math.max(0, e.translationX * sign);
           x.value =
             t < THRESHOLD ? t : Math.min(MAX, THRESHOLD + (t - THRESHOLD) * 0.35);
           const past = t >= THRESHOLD;
@@ -67,10 +71,10 @@ export function SwipeToReply({
           armed.value = false;
           x.value = withSpring(0, {damping: 18, stiffness: 220});
         }),
-    [x, armed, reply, buzz, enabled],
+    [x, armed, reply, buzz, enabled, sign],
   );
 
-  const moving = useAnimatedStyle(() => ({transform: [{translateX: x.value}]}));
+  const moving = useAnimatedStyle(() => ({transform: [{translateX: x.value * sign}]}));
   const arrow = useAnimatedStyle(() => ({
     opacity: interpolate(x.value, [8, THRESHOLD], [0, 1], Extrapolation.CLAMP),
     transform: [
@@ -82,7 +86,7 @@ export function SwipeToReply({
       <View>
         <Animated.View style={[styles.arrow, arrow]} pointerEvents="none">
           <View style={styles.circle}>
-            <Ionicons name="arrow-undo" size={16} color={BRAND.sub} />
+            <Ionicons name="arrow-undo" size={16} color={BRAND.sub} style={mirror()} />
           </View>
         </Animated.View>
         <Animated.View style={moving}>{children}</Animated.View>
@@ -94,7 +98,7 @@ export function SwipeToReply({
 const styles = StyleSheet.create({
   arrow: {
     position: 'absolute',
-    left: 14,
+    start: 14,
     top: 0,
     bottom: 0,
     justifyContent: 'center',

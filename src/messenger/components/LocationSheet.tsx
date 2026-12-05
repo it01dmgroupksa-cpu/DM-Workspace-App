@@ -12,6 +12,7 @@ import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {accuracyText, coordsText, currentFix} from '../location';
 import type {MessageLocation} from '../types';
+import {dirStyle, mirror, t} from '../i18n';
 
 // "Location" in the attach menu: finds where the phone is (asking for permission the first
 // time), shows the address and how accurate the fix is, and sends it when asked. Refresh takes
@@ -36,7 +37,7 @@ export function LocationSheet({
     setError('');
     currentFix()
       .then(found => mine === run.current && setFix(found.location))
-      .catch(e => mine === run.current && setError(e?.message || 'Your location could not be found.'))
+      .catch(e => mine === run.current && setError(e?.message || t('loc.not.found')))
       .finally(() => mine === run.current && setFinding(false));
   }
   useEffect(() => {
@@ -47,15 +48,15 @@ export function LocationSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  const denied = /permission/i.test(error);
+  const denied = /permission|إذن/i.test(error);
   const near = fix ? accuracyText(fix.accuracy) : '';
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable style={[styles.backdrop, dirStyle()]} onPress={onClose}>
         <Pressable style={styles.sheet} onPress={() => {}}>
           <View style={styles.head}>
-            <Text style={styles.heading}>Share location</Text>
-            <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Close">
+            <Text style={styles.heading}>{t('loc.share')}</Text>
+            <Pressable onPress={onClose} hitSlop={8} accessibilityLabel={t('close')}>
               <Ionicons name="close" size={24} color={BRAND.sub} />
             </Pressable>
           </View>
@@ -69,13 +70,13 @@ export function LocationSheet({
               ) : fix ? (
                 <>
                   <Text style={styles.address} numberOfLines={3}>
-                    {fix.address || 'No address found for this spot'}
+                    {fix.address || t('loc.no.address')}
                   </Text>
                   <Text style={styles.sub}>{coordsText(fix)}</Text>
                   {near ? <Text style={styles.sub}>{near}</Text> : null}
                 </>
               ) : (
-                <Text style={styles.sub}>Finding your location…</Text>
+                <Text style={styles.sub}>{t('loc.finding')}</Text>
               )}
             </View>
             {finding ? <ActivityIndicator color={BRAND.accent} /> : null}
@@ -85,25 +86,25 @@ export function LocationSheet({
               style={[styles.send, finding && styles.dim]}
               disabled={finding}
               onPress={() => onSend(fix)}
-              accessibilityLabel="Send your current location">
-              <Ionicons name="send" size={18} color="#fff" />
-              <Text style={styles.sendText}>Send your current location</Text>
+              accessibilityLabel={t('loc.send.current')}>
+              <Ionicons name="send" size={18} color="#fff" style={mirror()} />
+              <Text style={styles.sendText}>{t('loc.send.current')}</Text>
             </Pressable>
           ) : null}
           <View style={styles.actions}>
             {denied ? (
               <Pressable style={styles.action} onPress={() => Linking.openSettings().catch(() => {})}>
                 <Ionicons name="settings-outline" size={18} color={BRAND.accent} />
-                <Text style={styles.actionText}>Open Settings</Text>
+                <Text style={styles.actionText}>{t('open.settings')}</Text>
               </Pressable>
             ) : null}
             <Pressable
               style={[styles.action, finding && styles.dim]}
               disabled={finding}
               onPress={find}
-              accessibilityLabel={error ? 'Try again' : 'Refresh location'}>
+              accessibilityLabel={error ? t('try.again') : t('loc.refresh.label')}>
               <Ionicons name="refresh" size={18} color={BRAND.accent} />
-              <Text style={styles.actionText}>{error ? 'Try again' : 'Refresh'}</Text>
+              <Text style={styles.actionText}>{error ? t('try.again') : t('loc.refresh')}</Text>
             </Pressable>
           </View>
         </Pressable>

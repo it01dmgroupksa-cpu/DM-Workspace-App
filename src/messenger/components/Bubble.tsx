@@ -24,6 +24,7 @@ import {PollCard} from './Poll';
 import {LocationCard} from './LocationCard';
 import {saveFile} from '../downloads';
 import {useMessengerActions} from '../store';
+import {mirror, t} from '../i18n';
 import {ChatImage, mediaLength} from './ChatImage';
 import {selectable} from '../selection';
 import {META_FONT_LIMIT, useBubbleSizes} from './bubbleSizes';
@@ -113,11 +114,11 @@ function PendingMedia({
       <View style={styles.pendingShade}>
         {m.failed ? (
           <Pressable
-            accessibilityLabel="Retry"
+            accessibilityLabel={t('retry')}
             style={styles.retry}
             onPress={() => onRetry(m)}>
             <Ionicons name="refresh" size={18} color="#fff" />
-            <Text style={styles.retryText}>Retry</Text>
+            <Text style={styles.retryText}>{t('retry')}</Text>
           </Pressable>
         ) : pct !== undefined ? (
           <Svg width={48} height={48} viewBox="0 0 48 48">
@@ -140,10 +141,10 @@ function PendingMedia({
         )}
         <Text style={styles.pendingText}>
           {m.failed
-            ? 'Not sent'
+            ? t('not.sent')
             : pct !== undefined
-            ? `Sending ${Math.round(pct * 100)}%`
-            : 'Sending…'}
+            ? t('sending.pct', {pct: Math.round(pct * 100)})
+            : t('sending')}
         </Text>
       </View>
     </View>
@@ -186,7 +187,7 @@ export const Bubble = memo(function Bubble({selected, ...props}: Props) {
           delayLongPress={HOLD}
           accessibilityRole={can ? 'checkbox' : undefined}
           accessibilityState={can ? {checked: !!selected} : undefined}
-          accessibilityLabel={can ? (selected ? 'Selected message' : 'Select message') : undefined}
+          accessibilityLabel={can ? (selected ? t('message.selected') : t('message.select')) : undefined}
         />
       ) : null}
     </View>
@@ -326,10 +327,10 @@ const BubbleContent = memo(function BubbleContent({
             delayLongPress={HOLD}
             onPress={() => onQuote(m.reply!.id)}>
             <Text style={styles.quoteWho}>
-              {m.reply.sender === me ? 'You' : personOf(people, m.reply.sender).name}
+              {m.reply.sender === me ? t('you') : personOf(people, m.reply.sender).name}
             </Text>
             <Text numberOfLines={1} style={styles.quoteText}>
-              {m.reply.deleted ? 'Deleted message' : m.reply.body || m.reply.file || 'Attachment'}
+              {m.reply.deleted ? t('deleted.message') : m.reply.body || m.reply.file || t('attachment')}
             </Text>
           </Pressable>
         ) : null}
@@ -338,14 +339,14 @@ const BubbleContent = memo(function BubbleContent({
           onLongPress={hold}
           delayLongPress={HOLD}
           style={[styles.sticker, highlight && styles.flash]}
-          accessibilityLabel={m.forwarded ? 'Forwarded sticker' : 'Sticker'}>
+          accessibilityLabel={m.forwarded ? t('sticker.forwarded') : t('sticker')}>
           {f.url ? (
             <ChatImage m={m} pick={photoLink} style={styles.stickerImage} resizeMode="contain" />
           ) : uri ? (
             <Image source={{uri}} style={styles.stickerImage} resizeMode="contain" />
           ) : null}
-          <View style={[styles.stickerMeta, mine ? {right: 2} : {left: 2}]}>
-            {m.forwarded ? <Ionicons name="arrow-redo" size={11} color="#fff" /> : null}
+          <View style={[styles.stickerMeta, mine ? {end: 2} : {start: 2}]}>
+            {m.forwarded ? <Ionicons name="arrow-redo" size={11} color="#fff" style={mirror()} /> : null}
             <Text style={styles.stickerTime} maxFontSizeMultiplier={META_FONT_LIMIT}>
               {time(m.createdAt)}
             </Text>
@@ -359,12 +360,12 @@ const BubbleContent = memo(function BubbleContent({
         </Pressable>
         {m.failed ? (
           <Text style={styles.failed}>
-            {m.error ? `Not sent: ${m.error}` : 'Not sent.'} Tap to retry.
+            {m.error ? t('not.sent.reason', {reason: m.error}) : t('not.sent.dot')} {t('tap.retry')}
           </Text>
         ) : null}
         {m.reactions?.length ? (
           <Pressable
-            accessibilityLabel="Reactions"
+            accessibilityLabel={t('reactions')}
             hitSlop={6}
             onPress={() => onReactions?.(m)}
             onLongPress={hold}
@@ -406,14 +407,14 @@ const BubbleContent = memo(function BubbleContent({
         ) : null}
         {m.deleted ? (
           <Text style={styles.deleted}>
-            <Ionicons name="ban-outline" size={13} /> This message was deleted
+            <Ionicons name="ban-outline" size={13} /> {t('message.deleted')}
           </Text>
         ) : (
           <>
             {m.byAssistant && m.sender !== ASSISTANT ? (
               <View style={styles.tag}>
                 <Ionicons name="sparkles" size={12} color={BRAND.accent} />
-                <Text style={styles.tagText}>Sent by Durar Assistant</Text>
+                <Text style={styles.tagText}>{t('sent.by.assistant')}</Text>
               </View>
             ) : null}
             {m.forwarded ? (
@@ -422,13 +423,14 @@ const BubbleContent = memo(function BubbleContent({
                   name="arrow-redo-outline"
                   size={12}
                   color={BRAND.muted}
+                  style={mirror()}
                 />
                 <Text
                   style={[
                     styles.tagText,
                     {color: BRAND.muted, fontStyle: 'italic'},
                   ]}>
-                  Forwarded
+                  {t('forwarded')}
                 </Text>
               </View>
             ) : null}
@@ -440,13 +442,13 @@ const BubbleContent = memo(function BubbleContent({
                 onPress={() => onQuote(m.reply!.id)}>
                 <Text style={styles.quoteWho}>
                   {m.reply.sender === me
-                    ? 'You'
+                    ? t('you')
                     : personOf(people, m.reply.sender).name}
                 </Text>
                 <Text numberOfLines={2} style={styles.quoteText}>
                   {m.reply.deleted
-                    ? 'Deleted message'
-                    : m.reply.body || m.reply.file || 'Attachment'}
+                    ? t('deleted.message')
+                    : m.reply.body || m.reply.file || t('attachment')}
                 </Text>
               </Pressable>
             ) : null}
@@ -461,16 +463,14 @@ const BubbleContent = memo(function BubbleContent({
                 />
                 <View style={styles.grow}>
                   <Text numberOfLines={1} style={styles.fileName}>
-                    {m.kind === 'voice' ? 'Voice message' : f.name}
+                    {m.kind === 'voice' ? t('voice.message') : f.name}
                   </Text>
                   <Text style={styles.fileSize}>
                     {m.failed
-                      ? 'Not sent'
+                      ? t('not.sent')
                       : progress !== undefined
-                      ? `Uploading ${Math.round(progress * 100)}% of ${fileSize(
-                          f.size,
-                        )}`
-                      : `Waiting to send · ${fileSize(f.size)}`}
+                      ? t('uploading.pct', {pct: Math.round(progress * 100), size: fileSize(f.size)})
+                      : t('waiting.send', {size: fileSize(f.size)})}
                   </Text>
                   {progress !== undefined && !m.failed ? (
                     <View style={styles.track}>
@@ -554,8 +554,8 @@ const BubbleContent = memo(function BubbleContent({
                     : f.canDownload !== false
                     ? (actions ? actions.freshFile(m) : Promise.resolve(f))
                         .then(saveFile)
-                        .catch(error => Alert.alert('Download', error.message))
-                    : Alert.alert('Downloads are not permitted.')
+                        .catch(error => Alert.alert(t('download'), error.message))
+                    : Alert.alert(t('downloads.not.permitted'))
                 }>
                 <Ionicons name="document-text" size={26} color={BRAND.accent} />
                 <View style={{flex: 1}}>
@@ -591,9 +591,8 @@ const BubbleContent = memo(function BubbleContent({
               <Pressable style={styles.tag} onPress={() => onOriginal(m)} onLongPress={hold} delayLongPress={HOLD}>
                 <Ionicons name="language" size={12} color={BRAND.muted} />
                 <Text style={[styles.tagText, {color: BRAND.muted}]}>
-                  Translated to{' '}
-                  {m.translation.lang === 'ar' ? 'Arabic' : 'English'} ·{' '}
-                  <Text style={{color: BRAND.accent}}>Show original</Text>
+                  {m.translation.lang === 'ar' ? t('translated.ar') : t('translated.en')} ·{' '}
+                  <Text style={{color: BRAND.accent}}>{t('show.original')}</Text>
                 </Text>
               </Pressable>
             ) : null}
@@ -602,7 +601,7 @@ const BubbleContent = memo(function BubbleContent({
         <View style={styles.meta}>
           {m.editedAt && !m.deleted ? (
             <Text style={styles.metaText} maxFontSizeMultiplier={META_FONT_LIMIT}>
-              edited
+              {t('edited')}
             </Text>
           ) : null}
           <Text style={styles.metaText} maxFontSizeMultiplier={META_FONT_LIMIT}>
@@ -612,13 +611,14 @@ const BubbleContent = memo(function BubbleContent({
         </View>
         {m.failed ? (
           <Text style={styles.failed}>
-            {m.error ? `Not sent: ${m.error}` : 'Not sent.'}{pendingMedia ? '' : ' Tap to retry.'}
+            {m.error ? t('not.sent.reason', {reason: m.error}) : t('not.sent.dot')}
+            {pendingMedia ? '' : ` ${t('tap.retry')}`}
           </Text>
         ) : null}
       </Pressable>
       {m.reactions?.length ? (
         <Pressable
-          accessibilityLabel="Reactions"
+          accessibilityLabel={t('reactions')}
           hitSlop={6}
           onPress={() => onReactions?.(m)}
           onLongPress={hold}
@@ -672,8 +672,8 @@ const styles = StyleSheet.create({
   tag: {flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2},
   tagText: {fontSize: 11.5, fontWeight: '600', color: BRAND.accent, flexShrink: 1},
   quote: {
-    borderLeftWidth: 3,
-    borderLeftColor: BRAND.accent,
+    borderStartWidth: 3,
+    borderStartColor: BRAND.accent,
     backgroundColor: 'rgba(0,0,0,0.05)',
     borderRadius: 6,
     padding: 6,
@@ -783,7 +783,7 @@ const styles = StyleSheet.create({
   sysTime: {color: BRAND.muted, fontSize: 11},
   sticker: {width: 160, height: 160, borderRadius: 10},
   stickerImage: {width: 160, height: 160},
-  stickerWho: {marginLeft: 4},
+  stickerWho: {marginStart: 4},
   stickerQuote: {maxWidth: 220, backgroundColor: '#fff'},
   stickerMeta: {
     position: 'absolute',

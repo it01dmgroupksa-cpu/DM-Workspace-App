@@ -14,6 +14,7 @@ import {Ionicons} from '@expo/vector-icons';
 import type {StackScreenProps} from '@react-navigation/stack';
 import {relay, uploadGroupImage} from '../api';
 import {BRAND} from '../config';
+import {fieldAlign, mirror, t} from '../i18n';
 import {useMessenger} from '../store';
 import type {MessengerStack} from '../navigation';
 import {Picker, type Target} from '../components/Picker';
@@ -44,22 +45,22 @@ export function NewChatScreen({
       .catch(() => setMembers(new Set()));
   }, [addTo]);
 
-  async function toggle(t: Target) {
+  async function toggle(target: Target) {
     if (!multiple) {
       setBusy(true);
       try {
-        const id = await messenger.openDirect(t.user!);
+        const id = await messenger.openDirect(target.user!);
         navigation.replace('Chat', {id});
       } catch (error: any) {
-        Alert.alert('Messenger', error.message);
+        Alert.alert(t('app.name'), error.message);
         setBusy(false);
       }
       return;
     }
     setSelected(s =>
-      s.some(x => x.user === t.user)
-        ? s.filter(x => x.user !== t.user)
-        : [...s, t],
+      s.some(x => x.user === target.user)
+        ? s.filter(x => x.user !== target.user)
+        : [...s, target],
     );
   }
   async function choosePhoto() {
@@ -67,14 +68,14 @@ export function NewChatScreen({
       const picked = await pickGroupPhoto();
       if (picked) setPhoto(picked);
     } catch (error: any) {
-      Alert.alert('Group picture', error?.message || 'The picture could not be opened.');
+      Alert.alert(t('group.picture'), error?.message || t('picture.open.failed'));
     }
   }
   async function done() {
-    const users = selected.map(t => t.user!);
+    const users = selected.map(x => x.user!);
     if (!users.length) return;
     if (group && !title.trim())
-      return Alert.alert('New group', 'Give the group a name.');
+      return Alert.alert(t('new.group'), t('group.name.needed'));
     setBusy(true);
     try {
       if (addTo) {
@@ -86,7 +87,7 @@ export function NewChatScreen({
       } else {
         const id = await messenger.createGroup(title.trim(), users);
         // The group exists now; a picture or description that fails is said, not undone.
-        const failed: string[] = [];
+        const failed: ('picture' | 'description')[] = [];
         if (photo)
           try {
             const file = await uploadGroupImage(id, photo);
@@ -109,12 +110,16 @@ export function NewChatScreen({
         navigation.replace('Chat', {id});
         if (failed.length)
           Alert.alert(
-            'New group',
-            `The group was made, but its ${failed.join(' and ')} could not be set. Add it from Group info.`,
+            t('new.group'),
+            failed.length === 2
+              ? t('group.made.both.failed')
+              : failed[0] === 'picture'
+              ? t('group.made.picture.failed')
+              : t('group.made.description.failed'),
           );
       }
     } catch (error: any) {
-      Alert.alert('Messenger', error.message);
+      Alert.alert(t('app.name'), error.message);
       setBusy(false);
     }
   }
@@ -124,15 +129,15 @@ export function NewChatScreen({
         <Pressable
           onPress={() => navigation.goBack()}
           style={{padding: 8}}
-          accessibilityLabel="Back">
-          <Ionicons name="arrow-back" size={23} color="#fff" />
+          accessibilityLabel={t('back')}>
+          <Ionicons name="arrow-back" size={23} color="#fff" style={mirror()} />
         </Pressable>
         <View style={{flex: 1}}>
           <Text style={styles.heading}>
-            {addTo ? 'Add members' : group ? 'New group' : 'New chat'}
+            {addTo ? t('add.members') : group ? t('new.group') : t('new.chat')}
           </Text>
           {multiple ? (
-            <Text style={styles.sub}>{selected.length} selected</Text>
+            <Text style={styles.sub}>{t('selected', {n: selected.length})}</Text>
           ) : null}
         </View>
       </View>
@@ -143,21 +148,21 @@ export function NewChatScreen({
               <Pressable
                 onPress={() =>
                   photo
-                    ? Alert.alert('Group picture', undefined, [
-                        {text: 'Choose another', onPress: choosePhoto},
+                    ? Alert.alert(t('group.picture'), undefined, [
+                        {text: t('choose.another'), onPress: choosePhoto},
                         {
-                          text: 'Remove picture',
+                          text: t('remove.picture'),
                           style: 'destructive',
                           onPress: () => setPhoto(null),
                         },
-                        {text: 'Cancel', style: 'cancel'},
+                        {text: t('cancel'), style: 'cancel'},
                       ])
                     : choosePhoto()
                 }
                 disabled={busy}
                 style={styles.photo}
                 accessibilityLabel={
-                  photo ? 'Change group picture' : 'Add group picture'
+                  photo ? t('change.group.picture') : t('add.group.picture')
                 }>
                 {photo ? (
                   <Image source={{uri: photo.uri}} style={styles.photoImage} />
@@ -166,23 +171,23 @@ export function NewChatScreen({
                 )}
               </Pressable>
               <TextInput
-                style={styles.title}
+                style={[styles.title, fieldAlign(title)]}
                 value={title}
                 onChangeText={setTitle}
-                placeholder="Group name"
+                placeholder={t('group.name')}
                 placeholderTextColor={BRAND.muted}
                 maxLength={80}
               />
             </View>
             <TextInput
-              style={styles.description}
+              style={[styles.description, fieldAlign(description)]}
               value={description}
               onChangeText={setDescription}
-              placeholder="Description (optional)"
+              placeholder={t('description.optional')}
               placeholderTextColor={BRAND.muted}
               maxLength={500}
               multiline
-              accessibilityLabel="Group description"
+              accessibilityLabel={t('group.description')}
             />
           </View>
         ) : null}
@@ -208,7 +213,7 @@ export function NewChatScreen({
             style={styles.fab}
             onPress={done}
             disabled={busy}
-            accessibilityLabel="Done">
+            accessibilityLabel={t('done')}>
             {busy ? (
               <ActivityIndicator color="#fff" />
             ) : (
@@ -262,7 +267,7 @@ const styles = StyleSheet.create({
   },
   fab: {
     position: 'absolute',
-    right: 20,
+    end: 20,
     bottom: 26,
     width: 58,
     height: 58,

@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNBlobUtil from 'react-native-blob-util';
 import {Asset} from 'expo-asset';
 import {PACK, type PackSticker} from './pack';
+import {t} from '../i18n';
 
 // Stickers, as in WhatsApp: kept on this phone for this employee. Company (the set uploaded on
 // the panel, first in the tray), Recent (the last 30 sent), Favourites (starred, from the tray
@@ -110,7 +111,7 @@ export function createStickerLibrary(
   }
   async function keep(id: string, source: 'mine' | 'saved', fill: (path: string) => Promise<void>, ext: string) {
     if (data.saved.length >= MAX_SAVED)
-      throw new Error(`You can keep up to ${MAX_SAVED} stickers. Remove some first.`);
+      throw new Error(t('sticker.max', {n: MAX_SAVED}));
     await ensureDir();
     const path = `${dir}/${safe(id)}-${Date.now()}.${ext}`;
     await fill(path);
@@ -142,7 +143,7 @@ export function createStickerLibrary(
         const res = await RNBlobUtil.config({path}).fetch('GET', url);
         if (res.info().status !== 200) {
           await RNBlobUtil.fs.unlink(path).catch(() => {});
-          throw new Error('The sticker could not be saved.');
+          throw new Error(t('sticker.save.failed'));
         }
       },
       'webp',
@@ -172,10 +173,10 @@ export function createStickerLibrary(
       await asset.downloadAsync();
       uri = asset.localUri || asset.uri;
     }
-    if (!uri) throw new Error('This sticker is not on the phone any more.');
+    if (!uri) throw new Error(t('sticker.gone'));
     const path = plain(uri);
     const size = Number((await RNBlobUtil.fs.stat(path).catch(() => null))?.size) || 0;
-    if (!size) throw new Error('This sticker is not on the phone any more.');
+    if (!size) throw new Error(t('sticker.gone'));
     const ext = path.split('.').pop()?.toLowerCase() || 'webp';
     const mime = ext === 'png' ? 'image/png' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
     return {uri: uri.startsWith('file://') || !uri.startsWith('/') ? uri : fileUri(uri), name: `sticker.${ext}`, mime, size};

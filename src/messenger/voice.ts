@@ -11,6 +11,7 @@ import {relay} from './api';
 import {nativeCalls} from './nativeCalls';
 import {transient} from './outbox';
 import type {FileInfo, Message} from './types';
+import {t} from './i18n';
 
 // Voice notes play here, in one player for the whole app, not in their bubbles: a note keeps
 // playing while the chat scrolls (the list unmounts bubbles far from view) and after leaving
@@ -327,7 +328,7 @@ function finished() {
   else close();
 }
 function refuseInCall() {
-  Alert.alert('In a call', "You can't play voice messages during a call.");
+  Alert.alert(t('in.call'), t('voice.in.call'));
 }
 async function start(m: Message, at: number, play: boolean) {
   const url = m.file?.url;

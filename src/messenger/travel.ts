@@ -1,4 +1,5 @@
 import {currentSession, erpCall} from './session';
+import {t as say} from './i18n';
 import {withStatus} from './errors';
 import type {Lang} from '../twoFactor';
 
@@ -140,7 +141,7 @@ export const travelText = (lang: Lang = 'en') => T[lang];
 
 async function call<T = any>(method: string, body: Record<string, unknown>) {
   const sid = currentSession()?.sid;
-  if (!sid) throw new Error('Sign in to Messenger.');
+  if (!sid) throw new Error(say('sign.in.to.messenger'));
   try {
     return (await erpCall<T>(method, body, sid)).message;
   } catch (error: any) {
