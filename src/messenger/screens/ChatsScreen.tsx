@@ -49,6 +49,7 @@ import type {Conversation, Person} from '../types';
 import {Avatar} from '../components/Avatar';
 import {Sheet, type SheetItem} from '../components/Sheet';
 import {ConnectionBar} from '../components/ConnectionBar';
+import {NowPlaying} from '../components/NowPlaying';
 
 type Hit = {
   id: string;
@@ -344,6 +345,7 @@ export function ChatsScreen({
         ) : null}
       </View>
       <ConnectionBar messenger={messenger} />
+      <NowPlaying />
       <GestureHandlerRootView style={styles.list}>
         <View style={styles.search}>
           <Ionicons name="search" size={18} color={BRAND.muted} />

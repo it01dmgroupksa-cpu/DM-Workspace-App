@@ -1,113 +1,133 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import React, {useEffect, useMemo, useState} from 'react';
+import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
-import {
-  createAudioPlayer,
-  setAudioModeAsync,
-  type AudioPlayer,
-} from 'expo-audio';
 import {BRAND} from '../config';
 import {clock} from '../format';
+import type {Message} from '../types';
+import {
+  cycleRate,
+  measure,
+  playedByOthers,
+  seek,
+  setEarpiece,
+  toggle,
+  unplayed,
+  useDuration,
+  useVoiceFor,
+} from '../voice';
 import {Waveform, shapeFor} from './Waveform';
 
-// One voice note plays at a time, as in WhatsApp.
-let current: {id: string; player: AudioPlayer; stop: () => void} | null = null;
-const RATES = [1, 1.5, 2];
-
-export function VoicePlayer({id, url}: {id: string; url: string}) {
-  const [playing, setPlaying] = useState(false);
-  const [position, setPosition] = useState(0);
-  const [duration, setDuration] = useState(0);
-  const [rate, setRate] = useState(1);
+// A voice note's bubble. The note plays in the app's one voice player (voice.ts), so it keeps
+// playing when this bubble scrolls away; this only shows and controls it.
+export function VoicePlayer({
+  m,
+  me,
+  memberCount,
+}: {
+  m: Message;
+  me: string;
+  memberCount: number;
+}) {
+  const current = useVoiceFor(m.id);
+  const known = useDuration(m);
   const [width, setWidth] = useState(1);
-  const player = useRef<AudioPlayer | null>(null);
-  const bars = useMemo(() => shapeFor(id, 32), [id]);
+  const bars = useMemo(() => shapeFor(m.id, 32), [m.id]);
+  const url = m.file?.url;
 
-  useEffect(
-    () => () => {
-      if (current?.id === id) current = null;
-      player.current?.remove();
-      player.current = null;
-    },
-    [id],
-  );
-  function ensure() {
-    if (player.current) return player.current;
-    const p = createAudioPlayer({uri: url}, {updateInterval: 250});
-    p.addListener('playbackStatusUpdate', status => {
-      setPosition(status.currentTime || 0);
-      if (status.duration && Number.isFinite(status.duration))
-        setDuration(status.duration);
-      setPlaying(!!status.playing);
-      if (status.didJustFinish) {
-        p.pause();
-        p.seekTo(0);
-        setPosition(0);
-        setPlaying(false);
-      }
-    });
-    player.current = p;
-    return p;
-  }
-  async function toggle() {
-    const p = ensure();
-    if (p.playing || playing) {
-      setPlaying(false); // react at once; the player confirms a moment later
-      return p.pause();
-    }
-    setPlaying(true);
-    if (current && current.id !== id) current.stop();
-    current = {
-      id,
-      player: p,
-      stop: () => {
-        p.pause();
-        setPlaying(false);
-      },
+  // An older note without its length: measured once it has stayed in view a moment (not
+  // while flicking past), one note at a time.
+  useEffect(() => {
+    if (known || !url) return;
+    let cancel = () => {};
+    const t = setTimeout(() => {
+      cancel = measure(m);
+    }, 700);
+    return () => {
+      clearTimeout(t);
+      cancel();
     };
-    await setAudioModeAsync({
-      playsInSilentMode: true,
-      allowsRecording: false,
-    }).catch(() => {});
-    p.setPlaybackRate(rate);
-    p.play();
-  }
-  function cycleRate() {
-    const next = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
-    setRate(next);
-    player.current?.setPlaybackRate(next);
-  }
-  function seek(x: number) {
-    const p = ensure();
-    if (duration) p.seekTo(Math.max(0, Math.min(1, x / width)) * duration);
-  }
-  const progress = duration ? Math.min(1, position / duration) : 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m.id, url, known]);
+
+  const duration = current?.duration || known;
+  const position = current?.position || 0;
+  const playing = !!current?.playing;
+  const progress = current && duration ? Math.min(1, position / duration) : 0;
+  const mine = m.sender === me;
+  const heard = mine ? playedByOthers(m, me, memberCount) : null;
+  const fresh = unplayed(m, me);
   return (
     <View style={styles.row}>
       <Pressable
-        onPress={toggle}
+        onPress={() => toggle(m)}
         style={({pressed}) => [styles.play, pressed && {opacity: 0.7}]}
         hitSlop={8}
         accessibilityLabel={playing ? 'Pause' : 'Play voice message'}>
-        <Ionicons name={playing ? 'pause' : 'play'} size={20} color="#fff" />
+        {current?.loading ? (
+          <ActivityIndicator color="#fff" />
+        ) : (
+          <Ionicons
+            name={current?.failed ? 'refresh' : playing ? 'pause' : 'play'}
+            size={20}
+            color="#fff"
+          />
+        )}
+        {heard !== null ? (
+          // My note: the microphone turns blue once it was played, as in WhatsApp.
+          <View style={styles.mic}>
+            <Ionicons
+              name="mic"
+              size={13}
+              color={heard ? BRAND.read : BRAND.muted}
+              accessibilityLabel={heard ? 'Played' : 'Not played yet'}
+            />
+          </View>
+        ) : null}
       </Pressable>
-      <Pressable
-        style={styles.track}
-        hitSlop={{top: 10, bottom: 10}}
-        onLayout={e => setWidth(e.nativeEvent.layout.width)}
-        onPress={e => seek(e.nativeEvent.locationX)}>
-        <Waveform levels={bars} progress={progress} height={26} />
-      </Pressable>
-      <Text style={styles.time}>
-        {clock(position > 0 ? position : duration)}
-      </Text>
-      <Pressable
-        onPress={cycleRate}
-        hitSlop={8}
-        style={styles.rate}
-        accessibilityLabel="Playback speed">
-        <Text style={styles.rateText}>{rate}×</Text>
-      </Pressable>
+      <View style={styles.middle}>
+        <Pressable
+          style={styles.track}
+          hitSlop={{top: 10, bottom: 10}}
+          onLayout={e => setWidth(e.nativeEvent.layout.width)}
+          onPress={e => seek(m, e.nativeEvent.locationX / width)}>
+          <Waveform levels={bars} progress={progress} height={26} />
+        </Pressable>
+        <View style={styles.under}>
+          <Text style={[styles.time, current?.failed && {color: BRAND.danger}]}>
+            {current?.failed
+              ? "Couldn't play"
+              : clock(position > 0 ? position : duration)}
+          </Text>
+          {fresh ? (
+            <View style={styles.dot} accessibilityLabel="Not played yet" />
+          ) : null}
+        </View>
+      </View>
+      {current ? (
+        <View style={styles.side}>
+          <Pressable
+            onPress={cycleRate}
+            hitSlop={8}
+            style={styles.rate}
+            accessibilityLabel="Playback speed">
+            <Text style={styles.rateText}>{current.rate}×</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setEarpiece(!current.earpiece)}
+            hitSlop={8}
+            accessibilityLabel={
+              current.earpiece
+                ? 'Play on the speaker'
+                : 'Play through the earpiece'
+            }>
+            <Ionicons
+              name={current.earpiece ? 'ear' : 'volume-high'}
+              size={18}
+              color={current.earpiece ? BRAND.accent : BRAND.sub}
+            />
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -127,13 +147,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  track: {flex: 1, height: 28, justifyContent: 'center'},
+  mic: {
+    position: 'absolute',
+    right: -4,
+    bottom: -3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  middle: {flex: 1},
+  track: {height: 28, justifyContent: 'center'},
+  under: {flexDirection: 'row', alignItems: 'center', gap: 6},
   time: {
-    minWidth: 34,
     color: BRAND.muted,
     fontSize: 12,
     fontVariant: ['tabular-nums'],
   },
+  dot: {width: 8, height: 8, borderRadius: 4, backgroundColor: BRAND.accent},
+  side: {alignItems: 'center', gap: 6},
   rate: {
     paddingHorizontal: 6,
     paddingVertical: 2,
