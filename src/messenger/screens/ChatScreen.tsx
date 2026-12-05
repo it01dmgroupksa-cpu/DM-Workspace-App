@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import {SafeAreaView} from 'react-native-safe-area-context';
+import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import type {StackScreenProps} from '@react-navigation/stack';
@@ -976,6 +976,7 @@ export function ForwardModal({
   }
   return (
     <Modal visible={!!message} animationType="slide" onRequestClose={onClose}>
+      <SafeAreaProvider>
       <SafeAreaView style={{flex: 1, backgroundColor: '#fff'}}>
         <View style={styles.header}>
           <Pressable
@@ -1028,6 +1029,7 @@ export function ForwardModal({
           </Pressable>
         ) : null}
       </SafeAreaView>
+      </SafeAreaProvider>
     </Modal>
   );
 }

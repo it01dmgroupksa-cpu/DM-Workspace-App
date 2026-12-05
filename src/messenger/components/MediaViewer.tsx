@@ -9,7 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import {SafeAreaView} from 'react-native-safe-area-context';
+import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
 import {useVideoPlayer, VideoView} from 'expo-video';
 import {WebView} from 'react-native-webview';
@@ -180,6 +180,8 @@ export function MediaViewer({
       supportedOrientations={['portrait', 'landscape']}>
       <GestureHandlerRootView style={{flex: 1}}>
         <StatusBar barStyle="light-content" />
+        {/* A Modal is its own window on iPhone: its own provider measures the notch and Dynamic Island. */}
+        <SafeAreaProvider>
         <SafeAreaView style={styles.root}>
           <View style={styles.bar}>
             <Pressable
@@ -209,6 +211,7 @@ export function MediaViewer({
             ) : null}
           </View>
         </SafeAreaView>
+        </SafeAreaProvider>
       </GestureHandlerRootView>
     </Modal>
   );
