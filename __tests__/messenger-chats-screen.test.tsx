@@ -24,6 +24,8 @@ const mockMessenger: any = {
   ]),
   typing: new Map([['g1', new Map([['omar@dm.sa', 1]])]]),
   liveCalls: new Map(),
+  // The messages on this phone, searched before the panel answers.
+  threads: new Map<string, any>(),
   state: {ready: true, error: '', active: null, limits: {callsEnabled: true}, agent: null, connection: 'online'},
   isBlocked: () => false,
   draftOf: () => '',
@@ -42,9 +44,10 @@ jest.mock('../src/messenger/store', () => ({
 jest.mock('../src/messenger/components/NowPlaying', () => ({NowPlaying: () => null}));
 jest.mock('../src/messenger/session', () => ({useChatSession: () => ({signOut: jest.fn()})}));
 const mockCalls: any[] = [];
+const mockFound = {results: [] as any[]};
 jest.mock('../src/messenger/api', () => ({
   relay: jest.fn(async (operation: string) =>
-    operation === 'calls.list' ? {calls: mockCalls} : {results: []},
+    operation === 'calls.list' ? {calls: mockCalls} : operation === 'messages.search' ? mockFound : {results: []},
   ),
 }));
 const mockStart = jest.fn();
@@ -75,6 +78,11 @@ afterEach(async () => {
     while (drawn.length) drawn.pop()!.unmount();
   });
 });
+// Each text as shown, the marked parts inside it included.
+const shown = (r: ReactTestRenderer) => {
+  const flat = (n: any): string => n.children.map((c: any) => (typeof c === 'string' ? c : flat(c))).join('');
+  return r.root.findAllByType(Text).map(flat);
+};
 const texts = (r: ReactTestRenderer) =>
   r.root.findAllByType(Text).map(t => [t.props.children].flat(3).filter(x => typeof x === 'string' || typeof x === 'number').join(''));
 
@@ -130,6 +138,65 @@ describe('chat list screen', () => {
     });
     expect(mockMessenger.openDirect).toHaveBeenCalledWith('huda@dm.sa');
     expect(navigation.navigate).toHaveBeenCalledWith('Chat', {id: 'new1'});
+  });
+
+  it('finds messages on this phone at once and the panel’s after, file names too, with the words marked', async () => {
+    const msg = (over: any) => ({kind: 'text', body: '', reactions: [], ...over});
+    mockMessenger.threads.set('d1', {
+      list: [
+        msg({id: 'p1', conversationId: 'd1', sender: 'sara@dm.sa', body: 'The tender closes Friday', createdAt: '2026-12-03T07:00:00.000Z'}),
+        msg({id: 'p2', conversationId: 'd1', sender: ME, body: 'lunch?', createdAt: '2026-12-03T07:30:00.000Z'}),
+      ],
+    });
+    mockFound.results = [
+      {id: 's1', conversationId: 'g1', sender: 'omar@dm.sa', body: '', file: 'Tender-Docs.pdf', match: 'file', createdAt: '2026-12-03T08:00:00.000Z'},
+      {id: 'p1', conversationId: 'd1', sender: 'sara@dm.sa', body: 'The tender closes Friday', match: 'text', createdAt: '2026-12-03T07:00:00.000Z'},
+    ];
+    let r!: ReactTestRenderer;
+    const navigation = nav();
+    await act(async () => {
+      r = draw(navigation);
+    });
+    const marked = () =>
+      r.root
+        .findAllByType(Text)
+        .filter(t => t.props.style && [t.props.style].flat(5).some((x: any) => x?.backgroundColor === 'rgba(255, 200, 0, 0.5)'))
+        .map(t => [t.props.children].flat().join(''));
+    await act(async () => {
+      r.root.findByType(TextInput).props.onChangeText('TENDER');
+    });
+    // This phone's match shows before the panel answers.
+    expect(texts(r)).toEqual(expect.arrayContaining(['Messages', 'Searching messages…']));
+    expect(marked()).toEqual(['tender']);
+    await act(() => new Promise(done => setTimeout(done, 400)));
+    expect(texts(r)).not.toContain('Searching messages…');
+    // Newest first, once each: the document found by its name, then the text.
+    const previews = shown(r);
+    expect(previews.indexOf('📎 Tender-Docs.pdf')).toBeGreaterThan(-1);
+    expect(previews.indexOf('📎 Tender-Docs.pdf')).toBeLessThan(previews.indexOf('The tender closes Friday'));
+    expect(previews.filter(t => t === 'The tender closes Friday')).toHaveLength(1);
+    expect(marked()).toEqual(['Tender', 'tender']);
+    mockMessenger.threads.clear();
+    mockFound.results = [];
+  });
+
+  it('searches only this phone’s messages when offline, and says so', async () => {
+    mockMessenger.state.connection = 'offline';
+    mockMessenger.threads.set('d1', {
+      list: [{id: 'p1', conversationId: 'd1', kind: 'file', body: '', reactions: [], sender: 'sara@dm.sa', file: {name: 'Tender.pdf', size: 1}, createdAt: '2026-12-03T07:00:00.000Z'}],
+    });
+    let r!: ReactTestRenderer;
+    await act(async () => {
+      r = draw(nav());
+    });
+    await act(async () => {
+      r.root.findByType(TextInput).props.onChangeText('tender');
+    });
+    await act(() => new Promise(done => setTimeout(done, 400)));
+    expect(shown(r)).toEqual(expect.arrayContaining(['Messages', 'Showing messages on this phone', '📎 Tender.pdf']));
+    expect(texts(r)).not.toContain('Searching messages…');
+    mockMessenger.state.connection = 'online';
+    mockMessenger.threads.clear();
   });
 
   it('refreshes the green dots while the list shows, and not in the background', async () => {

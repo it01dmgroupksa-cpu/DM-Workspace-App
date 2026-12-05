@@ -12,7 +12,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   ToastAndroid,
   Vibration,
   View,
@@ -37,6 +36,8 @@ import {captionOf} from '../photo/files';
 import {canForwardToWhatsApp, forwardToWhatsApp} from '../whatsapp';
 import {Avatar} from '../components/Avatar';
 import {Bubble} from '../components/Bubble';
+import {ChatSearchBar} from '../components/ChatSearchBar';
+import {useChatSearch} from '../chatSearch';
 import {
   Composer,
   type ComposerHandle,
@@ -137,11 +138,6 @@ export function ChatScreen({
   const [reporting, setReporting] = useState<ReportTarget | null>(null);
   const [info, setInfo] = useState<{m: Message; members: any[]} | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<
-    {id: string; sender: string; body: string; createdAt: string}[] | null
-  >(null);
   const [atBottom, setAtBottom] = useState(true);
   const pendingJump = useRef<string | null>(null);
   const [pinIndex, setPinIndex] = useState(0);
@@ -426,6 +422,8 @@ export function ChatScreen({
     },
     [rows, messenger, id, scrollTo],
   );
+  // Searching this chat: the header becomes the search bar; matches are marked in their bubbles.
+  const search = useChatSearch({messenger, id, list: th.list, loading: th.loading, jumpTo});
 
   // Bubbles get callbacks that never change: they call the latest handlers through a ref.
   // With the names and the chat fields they show also kept the same, a bubble redraws only
@@ -494,6 +492,8 @@ export function ChatScreen({
           onReactions={setReactionsFor}
           onReply={canVote ? startReply : undefined}
           progress={item.progress}
+          // Only the matching bubbles get the search, so typing doesn't redraw the others.
+          match={search.matched.has(item.m!.id) ? search.query : undefined}
         />
       ),
     [
@@ -507,6 +507,8 @@ export function ChatScreen({
       startReply,
       selecting,
       chosen,
+      search.matched,
+      search.query,
     ],
   );
 
@@ -684,18 +686,6 @@ export function ChatScreen({
     messenger
       .vote(m, options)
       .catch(error => Alert.alert('Poll', error.message));
-  }
-  async function runSearch() {
-    if (query.trim().length < 2) return;
-    try {
-      const {results: found} = await relay('messages.find', {
-        conversationId: id,
-        query: query.trim(),
-      });
-      setResults(found);
-    } catch (error: any) {
-      Alert.alert('Search', error.message);
-    }
   }
 
   // ---------- selecting messages ----------
@@ -958,35 +948,8 @@ export function ChatScreen({
             </Pressable>
           ) : null}
         </View>
-      ) : searching ? (
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => {
-              setSearching(false);
-              setResults(null);
-              setQuery('');
-            }}
-            style={styles.hBtn}
-            accessibilityLabel="Close search">
-            <Ionicons name="arrow-back" size={23} color="#fff" />
-          </Pressable>
-          <TextInput
-            autoFocus
-            style={styles.searchInput}
-            value={query}
-            onChangeText={setQuery}
-            onSubmitEditing={runSearch}
-            returnKeyType="search"
-            placeholder="Search this chat"
-            placeholderTextColor="#c7d2e0"
-          />
-          <Pressable
-            onPress={runSearch}
-            style={styles.hBtn}
-            accessibilityLabel="Search">
-            <Ionicons name="search" size={21} color="#fff" />
-          </Pressable>
-        </View>
+      ) : search.open ? (
+        <ChatSearchBar search={search} />
       ) : (
         <View style={styles.header}>
           <Pressable
@@ -1033,7 +996,7 @@ export function ChatScreen({
             </>
           ) : null}
           <Pressable
-            onPress={() => setSearching(true)}
+            onPress={search.start}
             style={styles.hBtn}
             accessibilityLabel="Search this chat">
             <Ionicons name="search" size={21} color="#fff" />
@@ -1304,45 +1267,6 @@ export function ChatScreen({
       />
 
       <Modal
-        visible={!!results}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setResults(null)}>
-        <Pressable style={styles.backdrop} onPress={() => setResults(null)}>
-          <View style={styles.results}>
-            <Text style={styles.resultsHead}>
-              {results?.length
-                ? `${results.length} found`
-                : 'No messages found'}
-            </Text>
-            <FlatList
-              data={results || []}
-              keyExtractor={r => r.id}
-              renderItem={({item}) => (
-                <Pressable
-                  style={styles.result}
-                  onPress={() => {
-                    setResults(null);
-                    setSearching(false);
-                    jumpTo(item.id);
-                  }}>
-                  <Text style={styles.resultWho}>
-                    {item.sender === me
-                      ? 'You'
-                      : personOf(messenger.people, item.sender).name}{' '}
-                    · {dayLabel(item.createdAt)} {time(item.createdAt)}
-                  </Text>
-                  <Text numberOfLines={2} style={styles.resultText}>
-                    {item.body}
-                  </Text>
-                </Pressable>
-              )}
-            />
-          </View>
-        </Pressable>
-      </Modal>
-
-      <Modal
         visible={!!info}
         transparent
         animationType="fade"
@@ -1585,7 +1509,6 @@ const styles = StyleSheet.create({
   who: {flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10},
   title: {color: '#fff', fontSize: 17, fontWeight: '700'},
   status: {color: '#c7d2e0', fontSize: 12.5},
-  searchInput: {flex: 1, color: '#fff', fontSize: 16, paddingVertical: 8},
   callbar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1690,12 +1613,6 @@ const styles = StyleSheet.create({
     color: BRAND.text,
     paddingHorizontal: 16,
     paddingVertical: 8,
-  },
-  result: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderTopWidth: 1,
-    borderTopColor: BRAND.line,
   },
   resultWho: {color: BRAND.text, fontWeight: '600', fontSize: 13.5},
   resultText: {color: BRAND.sub, fontSize: 13.5},

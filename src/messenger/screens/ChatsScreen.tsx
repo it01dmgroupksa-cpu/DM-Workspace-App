@@ -53,6 +53,18 @@ import {ConnectionBar} from '../components/ConnectionBar';
 import {useCallHistory} from '../callHistory';
 import {CallsList} from './CallsList';
 import {NowPlaying} from '../components/NowPlaying';
+import {Highlight} from '../components/Highlight';
+import {
+  findRanges,
+  localHits,
+  mergeHits,
+  messageMatch,
+  MIN_QUERY,
+  newestFirst,
+  normalize,
+  searchName,
+  snippet,
+} from '../search';
 
 type Hit = {
   id: string;
@@ -60,6 +72,9 @@ type Hit = {
   sender: string;
   body: string;
   createdAt: string;
+  // A photo's or document's name, and whether the text or the name matched.
+  file?: string | null;
+  match?: 'text' | 'file';
 };
 
 export function ChatsScreen({
@@ -79,6 +94,8 @@ export function ChatsScreen({
   const [filter, setFilter] = useState<ChatFilter>('all');
   // A message search on its way: "Searching…" instead of "No chats found."
   const [searching, setSearching] = useState(false);
+  // The panel couldn't be asked (offline, an error): the messages found are this phone's.
+  const [phoneOnly, setPhoneOnly] = useState(false);
   const list = useRef<FlatList<Conversation>>(null);
   // Chats | Calls, as in WhatsApp. The call history loads with the list, for the badge.
   const [tab, setTab] = useState<'chats' | 'calls'>('chats');
@@ -115,25 +132,54 @@ export function ChatsScreen({
     };
   }, [messenger, navigation]);
 
-  // Messages matching the search, from the panel, a moment after typing stops.
+  // Messages matching the search: the ones on this phone at once (also offline), then the
+  // panel's search of every chat a moment after typing stops. Text, captions and file names.
   useEffect(() => {
     const query = q.trim();
-    if (query.length < 2) {
+    if (normalize(query).length < MIN_QUERY) {
       setSearching(false);
+      setPhoneOnly(false);
       return setHits([]);
     }
-    setSearching(true);
+    const hidden = (sender: string) => sender !== me && messenger.isBlocked(sender);
+    const onPhone = () => {
+      const found: Hit[] = [];
+      for (const [conversationId, th] of messenger.threads)
+        for (const m of localHits(th.list, query, x => hidden(x.sender)))
+          found.push({
+            id: m.id,
+            conversationId,
+            sender: m.sender,
+            // The translation shown, when only it has the words.
+            body: findRanges(m.body, query).length ? m.body : m.translation?.body || m.body,
+            createdAt: m.createdAt,
+            file: searchName(m) || null,
+            match: messageMatch(m, query) || undefined,
+          });
+      return found.sort(newestFirst).slice(0, 40);
+    };
+    const mine = onPhone();
+    setHits(mine);
+    const online = messenger.state.connection === 'online';
+    setPhoneOnly(!online);
+    setSearching(online);
+    if (!online) return;
     let current = true;
     const t = setTimeout(() => {
       relay<{results: Hit[]}>('messages.search', {query})
-        .then(({results}) => current && setHits(results))
-        .catch(() => current && setHits([]))
+        .then(
+          ({results}) =>
+            current &&
+            setHits(mergeHits(mine, results.filter(h => !hidden(h.sender))).slice(0, 60)),
+        )
+        .catch(() => current && setPhoneOnly(true))
         .finally(() => current && setSearching(false));
     }, 350);
     return () => {
       current = false;
       clearTimeout(t);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
 
   // Row actions, stable so rows don't redraw for a new function each time.
@@ -564,16 +610,15 @@ export function ChatsScreen({
                     ))}
                   </View>
                 ) : null}
-                {searching ? (
-                  <View style={styles.searching}>
-                    <ActivityIndicator size="small" color={BRAND.muted} />
-                    <Text style={styles.when}>Searching messages…</Text>
-                  </View>
-                ) : hits.length ? (
+                {hits.length ? (
                   <View>
                     <Text style={styles.section}>Messages</Text>
+                    {phoneOnly ? (
+                      <Text style={styles.phoneOnly}>Showing messages on this phone</Text>
+                    ) : null}
                     {hits.map(h => {
                       const c = messenger.convs.get(h.conversationId);
+                      const byName = h.match === 'file' || (!h.body && !!h.file);
                       return (
                         <Pressable
                           key={h.id}
@@ -591,7 +636,14 @@ export function ChatsScreen({
                               : personOf(messenger.people, h.sender).name}
                           </Text>
                           <Text style={styles.preview} numberOfLines={2}>
-                            {h.body}
+                            {byName ? (
+                              <>
+                                {'📎 '}
+                                <Highlight text={h.file || ''} match={q.trim()} />
+                              </>
+                            ) : (
+                              <Highlight text={snippet(h.body, q.trim())} match={q.trim()} />
+                            )}
                           </Text>
                           <Text style={styles.when}>
                             {dayLabel(h.createdAt)} {time(h.createdAt)}
@@ -599,6 +651,12 @@ export function ChatsScreen({
                         </Pressable>
                       );
                     })}
+                  </View>
+                ) : null}
+                {searching ? (
+                  <View style={styles.searching}>
+                    <ActivityIndicator size="small" color={BRAND.muted} />
+                    <Text style={styles.when}>Searching messages…</Text>
                   </View>
                 ) : null}
               </>
@@ -958,6 +1016,7 @@ const styles = StyleSheet.create({
   chipText: {fontSize: 13.5, fontWeight: '600', color: BRAND.sub},
   chipTextOn: {color: '#fff'},
   searching: {flexDirection: 'row', alignItems: 'center', gap: 8, padding: 16},
+  phoneOnly: {color: BRAND.muted, fontSize: 12.5, paddingHorizontal: 16, paddingBottom: 4},
   emptyBox: {alignItems: 'center', gap: 6, paddingTop: 60, paddingHorizontal: 30},
   emptyTitle: {fontSize: 17, fontWeight: '700', color: BRAND.text},
   startButton: {
