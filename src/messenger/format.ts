@@ -50,7 +50,70 @@ export const hue = (s: string) =>
 export function personOf(people: Map<string, Person>, user: string): Person {
   if (user === ASSISTANT)
     return {user, name: 'Durar Assistant', designation: 'CEO assistant'};
-  return people.get(user) || {user, name: user.split('@')[0]};
+  return people.get(user) || {user, name: nameFromUser(user)};
+}
+// Someone the phone knows nothing about yet: a readable name from their login
+// ("omar.khan@dm.sa" -> "Omar Khan") rather than the raw address.
+export function nameFromUser(user: string) {
+  const words = String(user || '')
+    .split('@')[0]
+    .split(/[._\-\s]+/)
+    .filter(Boolean);
+  return (
+    words.map(w => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(' ') ||
+    String(user || '?')
+  );
+}
+// How often each first name, and each first-two-names, occurs among the people the phone
+// knows. Worked out once per people map, and again only when it grows (the directory
+// arriving), so every chat row can ask cheaply.
+const nameCounts = new WeakMap<
+  Map<string, Person>,
+  {size: number; first: Map<string, number>; pair: Map<string, number>}
+>();
+const PARTICLE = /^(bin|ibn|bint|binti|al|el|abu|abd|abdul)$/i;
+function nameWords(name: string) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  // "Mohammed bin Salman": the next name is "bin Salman", not "bin".
+  const next =
+    words.length > 2 && PARTICLE.test(words[1])
+      ? `${words[1]} ${words[2]}`
+      : words[1] || '';
+  return {words, first: words[0] || '', next};
+}
+function countsOf(people: Map<string, Person>) {
+  const known = nameCounts.get(people);
+  if (known && known.size === people.size) return known;
+  const first = new Map<string, number>();
+  const pair = new Map<string, number>();
+  for (const p of people.values()) {
+    const w = nameWords(p.name);
+    if (!w.first) continue;
+    const f = w.first.toLowerCase();
+    first.set(f, (first.get(f) || 0) + 1);
+    if (w.next) {
+      const two = `${f} ${w.next.toLowerCase()}`;
+      pair.set(two, (pair.get(two) || 0) + 1);
+    }
+  }
+  const counts = {size: people.size, first, pair};
+  nameCounts.set(people, counts);
+  return counts;
+}
+// The name a group shows for someone: the first name, unless another person the phone
+// knows has it too (two Mohammeds), then with the next name, or the last when that is
+// shared as well ("Mohammed Ali", "Mohammed Hassan").
+export function shortName(people: Map<string, Person>, user: string) {
+  const name = personOf(people, user).name;
+  const w = nameWords(name);
+  if (w.words.length < 2) return name.trim() || name;
+  const {first, pair} = countsOf(people);
+  if ((first.get(w.first.toLowerCase()) || 0) < 2) return w.first;
+  const two = `${w.first} ${w.next}`;
+  const last = w.words[w.words.length - 1];
+  if ((pair.get(two.toLowerCase()) || 0) < 2 || two.endsWith(` ${last}`))
+    return two;
+  return `${w.first} ${last}`;
 }
 export const convTitle = (c: Conversation, people: Map<string, Person>) =>
   c.kind === 'group'
@@ -120,7 +183,7 @@ export function systemText(
       if (e.reason === 'completed') return `${kind} · ${clock(e.seconds)}`;
       if (m.sender === me)
         return `${kind} · ${
-          e.reason === 'declined' ? 'Declined' : 'No answer'
+          e.reason === 'declined' ? 'Declined' : e.busy ? 'Busy' : 'No answer'
         }`;
       return `Missed ${e.video ? 'video' : 'voice'} call from ${who}`;
     }
@@ -143,26 +206,30 @@ export function preview(
   if (l.kind === 'system')
     return systemText({body: l.body || '', sender: l.sender}, me, people);
   if (l.deleted) return 'This message was deleted';
+  // A photo, video or file sent with a caption shows the caption, as in WhatsApp.
+  const caption = plain(l.body).trim();
   const label =
     l.kind === 'image' && l.sticker
       ? '🖼️ Sticker'
       : l.kind === 'image'
-      ? '📷 Photo'
+      ? `📷 ${caption || 'Photo'}`
       : l.kind === 'voice'
       ? '🎤 Voice message'
       : l.kind === 'file' && VIDEO.test(l.file || '')
-      ? '🎥 Video'
+      ? `🎥 ${caption || 'Video'}`
       : l.kind === 'file'
-      ? `📄 ${l.file || 'File'}`
+      ? `📄 ${caption || l.file || 'File'}`
       : l.kind === 'poll'
       ? `📊 Poll: ${plain(l.body)}`
+      : l.kind === 'location'
+      ? '📍 Location'
       : // An air ticket card's text is long: its first line says what it is.
       (l.body || '').startsWith('✈️')
       ? plain((l.body || '').split('\n')[0])
       : plain(l.body);
   const who =
     c.kind === 'group' && l.sender !== me
-      ? `${personOf(people, l.sender).name.split(' ')[0]}: `
+      ? `${shortName(people, l.sender)}: `
       : '';
   return who + label;
 }
@@ -184,7 +251,7 @@ export function typingText(
 ) {
   if (!users.length) return '';
   if (!group) return 'typing…';
-  const first = (u: string) => personOf(people, u).name.split(' ')[0];
+  const first = (u: string) => shortName(people, u);
   if (users.length === 1) return `${first(users[0])} is typing…`;
   if (users.length === 2)
     return `${first(users[0])} and ${first(users[1])} are typing…`;

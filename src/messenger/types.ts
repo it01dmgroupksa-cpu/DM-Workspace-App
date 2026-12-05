@@ -15,6 +15,13 @@ export type FileInfo = {
   width?: number;
   height?: number;
   url?: string;
+  // When url (and thumbnail) stop working; the store asks for fresh ones before (links.ts).
+  // Missing on an older panel: the expiry is read from the link itself.
+  expiresAt?: string;
+  // A video's poster frame (a JPEG link signed like url), once the panel has made it.
+  thumbnail?: string;
+  // Seconds, for videos, voice notes and audio, once the panel has read the file.
+  duration?: number;
   // The panel's file rule (lib/messenger/file-policy.ts): false means "don't offer saving it".
   // Missing (an older panel) means it may be saved. The panel refuses a download either way.
   canDownload?: boolean;
@@ -24,6 +31,9 @@ export type Poll = {
   options: {id: number; text: string}[];
   votes: {user: string; option: number}[];
 };
+// A shared location (kind "location"): where the sender was, as their phone found it
+// (accuracy in metres). The panel's lib/messenger/store.ts, Location.
+export type MessageLocation = {lat: number; lng: number; accuracy?: number; address?: string};
 // The panel's POLL_LIMITS: checked here first so a poll is never refused after it shows.
 export const POLL_LIMITS = {question: 255, option: 100, minOptions: 2, maxOptions: 12} as const;
 export type Message = {
@@ -31,13 +41,15 @@ export type Message = {
   conversationId: string;
   sender: string;
   clientId?: string;
-  kind: 'text' | 'image' | 'file' | 'voice' | 'system' | 'poll';
+  kind: 'text' | 'image' | 'file' | 'voice' | 'system' | 'poll' | 'location';
   // A sticker (kind "image"): shown on its own, without a bubble, as in WhatsApp.
   sticker?: boolean;
   body: string;
   // A poll (kind "poll"; body is the question): its options, whether several answers
   // are allowed, and every vote (the panel's lib/messenger/store.ts, Poll).
   poll?: Poll | null;
+  // A location (kind "location"; body is its address or coordinates, for older apps).
+  location?: MessageLocation | null;
   forwarded?: boolean;
   byAssistant?: boolean;
   // Posted by the CEO agent: its chat, and the answer's run or the approval card's request.
@@ -57,6 +69,10 @@ export type Message = {
     deleted?: boolean;
   } | null;
   reactions: {user: string; emoji: string}[];
+  // A voice note: who played it and when (the panel's messages.played). The sender gets
+  // everyone; anyone else only their own play. Missing on older notes and older panels:
+  // then nothing is shown either way.
+  played?: {user: string; at: string}[];
   // Employees named with @, and whether it was "@all" (group admins only).
   mentions?: string[];
   mentionAll?: boolean;
@@ -82,12 +98,19 @@ export type Conversation = {
   role: 'admin' | 'member';
   left?: boolean;
   onlyAdminsSend?: boolean;
+  // "Edit group info": true (every group's start) when only admins may change the name,
+  // description and picture; false once an admin opened it to all members. Missing (an older
+  // panel) is read as only admins (groupInfo.ts).
+  onlyAdminsEdit?: boolean;
   // A group's picture: a signed link to one of the chat's own images.
   image?: string | null;
   pinned: boolean;
   archived: boolean;
   mutedUntil?: string | null;
   unread: number;
+  // Until when I have read this chat (the server's time): the first unread message is the
+  // first one from someone else after it.
+  readAt?: string | null;
   // Marked unread by hand from the chat list (shows a dot until the chat is opened).
   markedUnread?: boolean;
   // Someone @mentioned me in what I haven't read yet.
@@ -111,6 +134,8 @@ export type Call = {
   id: string;
   conversationId: string;
   conversationKind: 'direct' | 'group';
+  // A group call's group name (null for a direct call; absent from an older panel).
+  conversationTitle?: string | null;
   video: boolean;
   startedBy: string;
   startedAt: string;

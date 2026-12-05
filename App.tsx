@@ -1,4 +1,4 @@
-import React, { useContext, useState, useMemo } from 'react';
+import React, { useContext, useEffect, useState, useMemo } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
@@ -33,7 +33,18 @@ import MaterialsServiceRequestForm from './src/components/MaterialsServiceReques
 import DeliveryTrip from './src/components/DeliveryTrip';
 import DMWebView from './src/components/DMWebViewScreen';
 import { EmployeeProvider, EmployeeContext } from './src/context/EmployeeContext';
-import { MessengerRoot, MessengerScreen, navigationRef, useUnread } from './src/messenger';
+import {
+  MessengerRoot,
+  MessengerScreen,
+  messengerStart,
+  navigationReady,
+  navigationRef,
+  startPlace,
+  useChatSession,
+  useUnread,
+  watchPlace,
+  type Place,
+} from './src/messenger';
 import { AppShell, BRAND_BLUE, MenuButton, type MenuItem } from './src/components/AppShell';
 
 const Tab = createBottomTabNavigator();
@@ -78,6 +89,7 @@ function pagesFor(flags: Flags): Page[] {
 const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { employeeDetails } = useContext(EmployeeContext);
   const unread = useUnread();
+  const chatSession = useChatSession();
   const [active, setActive] = useState('Attendance');
 
   const flags: Flags = {
@@ -99,7 +111,15 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
       onSelect={name => navigation.navigate('Home', { screen: name })}
       name={employeeDetails?.employee_name}
       subtitle={employeeDetails?.designation || employeeDetails?.department}
-      chat={flags.showChat ? { unread: unread || 0, onPress: () => navigation.navigate('Messenger') } : null}>
+      chat={
+        flags.showChat
+          ? {
+              unread: unread || 0,
+              signedOut: chatSession.status === 'signedOut',
+              onPress: () => navigation.navigate('Messenger'),
+            }
+          : null
+      }>
       <Tab.Navigator
         tabBar={noTabBar}
         screenListeners={({ route }) => ({ focus: () => setActive(route.name) })}
@@ -121,10 +141,28 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
 
 const AppContent: React.FC = () => {
   const { employeeDetails } = useContext(EmployeeContext);
+  // Where the app opens (src/messenger/entry.ts): the ERP sign-in, or straight into
+  // Messenger when opened from a message notification or when the employee left the app
+  // there a short while ago. Deciding takes a few milliseconds; showing nothing until
+  // then means the sign-in page never flashes first.
+  const [start, setStart] = useState<Place | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    startPlace().then(place => live && setStart(place), () => live && setStart(null));
+    const stop = watchPlace();
+    return () => {
+      live = false;
+      stop();
+    };
+  }, []);
+  if (start === undefined) return null;
   // No opening animation: the app goes straight in (the phone's own launch screen covers
   // the start). It used to hold every start for 3 seconds, calls included.
   return (
-    <NavigationContainer ref={navigationRef}>
+    <NavigationContainer
+      ref={navigationRef}
+      initialState={start && !employeeDetails ? messengerStart(start) : undefined}
+      onReady={navigationReady}>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         {!employeeDetails ? (
           <>

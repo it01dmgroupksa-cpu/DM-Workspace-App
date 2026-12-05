@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,18 +14,35 @@ import {SafeAreaView} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
 import {useFocusEffect} from '@react-navigation/native';
 import type {StackScreenProps} from '@react-navigation/stack';
-import * as ImagePicker from 'expo-image-picker';
 import {relay, uploadGroupImage} from '../api';
 import {ASSISTANT, BRAND} from '../config';
 import {convTitle, lastSeen, muted, personOf} from '../format';
 import {useMessenger} from '../store';
+import {useCalls} from '../calls';
 import type {MessengerStack} from '../navigation';
 import type {Person} from '../types';
 import {Avatar} from '../components/Avatar';
 import {Sheet, type SheetItem} from '../components/Sheet';
 import {ReportModal, type ReportTarget} from '../components/ReportModal';
+import {MediaRow} from './MediaScreen';
+import {
+  canEditInfo,
+  filterMembers,
+  onlyAdminsEdit,
+  MEMBER_SEARCH_FROM,
+  MUTE_CHOICES,
+  muteUntil,
+  mutedLabel,
+  sortMembers,
+  type Member,
+} from '../groupInfo';
+import {pickGroupPhoto} from '../groupPhoto';
 
-type Member = {user: string; role: 'admin' | 'member'};
+type SheetState =
+  | {kind: 'member'; member: Member}
+  | {kind: 'mute'}
+  | {kind: 'editInfo'}
+  | null;
 
 // Contact info for a direct chat; group info, members and admin settings for a group.
 export function InfoScreen({
@@ -34,17 +51,34 @@ export function InfoScreen({
 }: StackScreenProps<MessengerStack, 'Info'>) {
   const {id} = route.params;
   const {messenger} = useMessenger();
+  const calls = useCalls();
   const me = messenger.me;
   const c = messenger.convs.get(id);
   const [members, setMembers] = useState<Member[] | null>(null);
-  const [title, setTitle] = useState(c?.title || '');
-  const [description, setDescription] = useState(c?.description || '');
-  const [memberMenu, setMemberMenu] = useState<Member | null>(null);
+  const [query, setQuery] = useState('');
+  const [sheet, setSheet] = useState<SheetState>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [reporting, setReporting] = useState<ReportTarget | null>(null);
 
+  // Leaving the group (exit, removed by an admin, or the group deleted) goes back to the
+  // chat list, as in WhatsApp: this screen has nothing left to show or change.
+  const gone = useRef(false);
+  const backToList = useCallback(() => {
+    if (gone.current) return;
+    gone.current = true;
+    navigation.popToTop();
+  }, [navigation]);
+  const was = useRef({had: !!c, left: !!c?.left});
+  const exists = !!c;
+  const left = !!c?.left;
+  useEffect(() => {
+    const before = was.current;
+    was.current = {had: before.had || exists, left};
+    if (before.had && (!exists || (left && !before.left))) backToList();
+  }, [exists, left, backToList]);
+
   const load = useCallback(() => {
-    if (c?.kind !== 'group') return;
+    if (c?.kind !== 'group' || gone.current) return;
     relay<{members: Member[]; people: Record<string, Person>}>(
       'conversations.members',
       {conversationId: id},
@@ -55,16 +89,24 @@ export function InfoScreen({
             messenger.people.set(user, {...messenger.people.get(user), ...p});
         setMembers(result.members);
       })
-      .catch(error => Alert.alert('Messenger', error.message));
+      .catch(error => {
+        if (!gone.current) Alert.alert('Messenger', error.message);
+      });
   }, [c?.kind, id, messenger]);
   useFocusEffect(load); // again after "Add members"
-  useEffect(() => {
-    setTitle(c?.title || '');
-    setDescription(c?.description || '');
-  }, [c?.title, c?.description]);
-  if (!c) return null;
 
-  const admin = c.kind === 'group' && c.role === 'admin' && !c.left;
+  if (!c) return null;
+  // Admins, then me, then by name; filtered by the search field (people is updated in place,
+  // so this is worked out on every draw rather than memoised).
+  const nameFor = (u: string) => personOf(messenger.people, u);
+  const shown = members
+    ? filterMembers(sortMembers(members, me, nameFor), query, me, nameFor)
+    : null;
+
+  const isGroup = c.kind === 'group';
+  const admin = isGroup && c.role === 'admin' && !c.left;
+  const editor = canEditInfo(c);
+  const adminsEdit = isGroup && onlyAdminsEdit(c);
   const peer = c.peer ? personOf(messenger.people, c.peer) : undefined;
   const act = (operation: string, data: Record<string, unknown>) =>
     messenger
@@ -75,6 +117,8 @@ export function InfoScreen({
     messenger
       .settings(id, data)
       .catch(error => Alert.alert('Messenger', error.message));
+  const saveInfo = (data: {title?: string; description?: string}) =>
+    messenger.groupAction('groups.update', {conversationId: id, ...data});
   // A direct chat with a colleague (not my own notes or the assistant) can be
   // reported and blocked (App Store guideline 1.2).
   const person =
@@ -105,23 +149,13 @@ export function InfoScreen({
     );
   }
 
-  // Any member can change the group's picture, not only admins.
+  // Whoever may edit the group's info (all members, or only admins) changes its picture.
   async function choosePhoto() {
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.7,
-      });
-      if (result.canceled) return;
-      const a = result.assets[0];
+      const picked = await pickGroupPhoto();
+      if (!picked) return;
       setPhotoBusy(true);
-      const file = await uploadGroupImage(id, {
-        uri: a.uri,
-        name: a.fileName || `group-${Date.now()}.jpg`,
-        mime: a.mimeType || 'image/jpeg',
-      });
+      const file = await uploadGroupImage(id, picked);
       await messenger.groupAction('groups.image', {
         conversationId: id,
         fileId: file.id,
@@ -153,46 +187,145 @@ export function InfoScreen({
       {text: 'Cancel', style: 'cancel' as const},
     ]);
   }
-
-  function memberItems(m: Member): SheetItem[] {
-    const name = personOf(messenger.people, m.user).name;
-    return [
+  function exitGroup() {
+    Alert.alert('Exit group?', undefined, [
+      {text: 'Cancel', style: 'cancel'},
       {
-        label: `Message ${name}`,
+        text: 'Exit',
+        style: 'destructive',
+        onPress: () =>
+          messenger
+            .groupAction('groups.leave', {conversationId: id})
+            .then(backToList)
+            .catch(error => Alert.alert('Messenger', error.message)),
+      },
+    ]);
+  }
+
+  // A member's profile: Message and Call for everyone; admins also manage them.
+  function memberItems(m: Member): SheetItem[] {
+    const p = personOf(messenger.people, m.user);
+    const direct = [...messenger.convs.values()].find(
+      x => x.kind === 'direct' && x.peer === m.user,
+    );
+    const callsEnabled = !!messenger.state.limits?.callsEnabled;
+    const call = (video: boolean) =>
+      messenger
+        .openDirect(m.user)
+        .then(cid => calls.start(cid, video))
+        .catch(error => Alert.alert('Messenger', error.message));
+    const items: SheetItem[] = [
+      {
+        label: `Message ${p.name}`,
         icon: 'chatbubble-outline',
         onPress: () =>
           messenger
             .openDirect(m.user)
-            .then(cid => navigation.push('Chat', {id: cid})),
-      },
-      m.role === 'admin'
-        ? {
-            label: 'Dismiss as admin',
-            icon: 'shield-outline',
-            onPress: () => act('groups.admin', {user: m.user, admin: false}),
-          }
-        : {
-            label: 'Make group admin',
-            icon: 'shield-checkmark-outline',
-            onPress: () => act('groups.admin', {user: m.user, admin: true}),
-          },
-      {
-        label: `Remove ${name}`,
-        icon: 'person-remove-outline',
-        danger: true,
-        onPress: () =>
-          Alert.alert(`Remove ${name}?`, undefined, [
-            {text: 'Cancel', style: 'cancel'},
-            {
-              text: 'Remove',
-              style: 'destructive',
-              onPress: () => act('groups.remove', {user: m.user}),
-            },
-          ]),
+            .then(cid => navigation.push('Chat', {id: cid}))
+            .catch(error => Alert.alert('Messenger', error.message)),
       },
     ];
+    if (callsEnabled)
+      items.push(
+        {label: 'Voice call', icon: 'call-outline', onPress: () => call(false)},
+        {label: 'Video call', icon: 'videocam-outline', onPress: () => call(true)},
+      );
+    if (direct)
+      items.push({
+        label: 'View contact info',
+        icon: 'person-circle-outline',
+        onPress: () => navigation.push('Info', {id: direct.id}),
+      });
+    if (admin)
+      items.push(
+        m.role === 'admin'
+          ? {
+              label: 'Dismiss as admin',
+              icon: 'shield-outline',
+              onPress: () => act('groups.admin', {user: m.user, admin: false}),
+            }
+          : {
+              label: 'Make group admin',
+              icon: 'shield-checkmark-outline',
+              onPress: () => act('groups.admin', {user: m.user, admin: true}),
+            },
+        {
+          label: `Remove ${p.name}`,
+          icon: 'person-remove-outline',
+          danger: true,
+          onPress: () =>
+            Alert.alert(`Remove ${p.name}?`, undefined, [
+              {text: 'Cancel', style: 'cancel'},
+              {
+                text: 'Remove',
+                style: 'destructive',
+                onPress: () => act('groups.remove', {user: m.user}),
+              },
+            ]),
+        },
+      );
+    return items;
   }
+  function memberHeader(m: Member) {
+    const p = personOf(messenger.people, m.user);
+    const work = [p.designation, p.department].filter(Boolean).join(' · ');
+    return (
+      <View style={styles.sheetHead}>
+        <Avatar person={p} size={64} />
+        <Text style={styles.sheetName}>{p.name}</Text>
+        {work ? <Text style={styles.small}>{work}</Text> : null}
+        {m.user.includes('@') ? (
+          <Text style={styles.small} selectable>
+            {m.user}
+          </Text>
+        ) : null}
+        <Text style={styles.small}>{lastSeen(p)}</Text>
+        {m.role === 'admin' ? <Text style={styles.tag}>Group admin</Text> : null}
+      </View>
+    );
+  }
+  const sheetItems = (): SheetItem[] => {
+    if (!sheet) return [];
+    if (sheet.kind === 'member') return memberItems(sheet.member);
+    if (sheet.kind === 'mute')
+      return MUTE_CHOICES.map(choice => ({
+        label: choice.label,
+        icon: 'notifications-off-outline',
+        onPress: () => change({mutedUntil: muteUntil(choice.hours)}),
+      }));
+    return [
+      {
+        label: 'All members',
+        icon: adminsEdit ? 'radio-button-off' : 'radio-button-on',
+        onPress: () => adminsEdit && act('groups.update', {onlyAdminsEdit: false}),
+      },
+      {
+        label: 'Only admins',
+        icon: adminsEdit ? 'radio-button-on' : 'radio-button-off',
+        onPress: () => !adminsEdit && act('groups.update', {onlyAdminsEdit: true}),
+      },
+    ];
+  };
+  const sheetHeader =
+    sheet?.kind === 'member' ? (
+      memberHeader(sheet.member)
+    ) : sheet?.kind === 'editInfo' ? (
+      <View style={styles.sheetIntro}>
+        <Text style={styles.sheetTitle}>Edit group info</Text>
+        <Text style={styles.small}>
+          Who can change this group's name, description and picture
+        </Text>
+      </View>
+    ) : sheet?.kind === 'mute' ? (
+      <View style={styles.sheetIntro}>
+        <Text style={styles.sheetTitle}>Mute notifications</Text>
+        <Text style={styles.small}>
+          Other members won't know that you muted this chat.
+        </Text>
+      </View>
+    ) : undefined;
 
+  const mutedNow = muted(c);
   return (
     <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
@@ -203,7 +336,7 @@ export function InfoScreen({
           <Ionicons name="arrow-back" size={23} color="#fff" />
         </Pressable>
         <Text style={styles.heading}>
-          {c.kind === 'group' ? 'Group info' : 'Contact info'}
+          {isGroup ? 'Group info' : 'Contact info'}
         </Text>
       </View>
       <ScrollView
@@ -211,17 +344,12 @@ export function InfoScreen({
         contentContainerStyle={{paddingBottom: 40}}
         keyboardShouldPersistTaps="handled">
         <View style={styles.profile}>
-          {c.kind === 'group' && !c.left ? (
+          {editor ? (
             <Pressable
               onPress={photoMenu}
               disabled={photoBusy}
               accessibilityLabel="Change group picture">
-              <Avatar
-                group
-                groupId={c.id}
-                image={c.image}
-                size={96}
-              />
+              <Avatar group groupId={c.id} image={c.image} size={96} />
               <View style={styles.camera}>
                 {photoBusy ? (
                   <ActivityIndicator size="small" color="#fff" />
@@ -233,29 +361,29 @@ export function InfoScreen({
           ) : (
             <Avatar
               person={peer}
-              group={c.kind === 'group'}
+              group={isGroup}
               groupId={c.id}
               image={c.image}
               size={96}
             />
           )}
-          {admin ? (
-            <TextInput
-              style={styles.titleEdit}
-              value={title}
-              onChangeText={setTitle}
+          {isGroup ? (
+            <EditableText
+              label="group name"
+              value={c.title}
+              canEdit={editor}
               maxLength={100}
-              onEndEditing={() =>
-                title.trim() &&
-                title.trim() !== c.title &&
-                act('groups.update', {title: title.trim()})
-              }
+              required
+              textStyle={styles.title}
+              inputStyle={styles.titleEdit}
+              onSave={title => saveInfo({title})}
+              center
             />
           ) : (
             <Text style={styles.title}>{convTitle(c, messenger.people)}</Text>
           )}
           <Text style={styles.sub}>
-            {c.kind === 'group'
+            {isGroup
               ? `Group · ${members?.length ?? c.memberCount} members`
               : peer?.user === ASSISTANT
               ? 'CEO assistant'
@@ -266,23 +394,30 @@ export function InfoScreen({
           {peer && peer.user !== ASSISTANT ? (
             <Text style={styles.sub}>{lastSeen(peer)}</Text>
           ) : null}
+          {isGroup && !c.left && !editor ? (
+            <Text style={styles.small}>Only admins can edit this group's info</Text>
+          ) : null}
         </View>
+
+        {isGroup && (editor || c.description) ? (
+          <View style={styles.card}>
+            <EditableText
+              label="description"
+              value={c.description || ''}
+              placeholder="Add a group description"
+              canEdit={editor}
+              maxLength={500}
+              multiline
+              textStyle={styles.desc}
+              inputStyle={styles.desc}
+              onSave={description => saveInfo({description})}
+            />
+          </View>
+        ) : null}
 
         {admin ? (
           <View style={styles.card}>
-            <TextInput
-              style={styles.desc}
-              value={description}
-              onChangeText={setDescription}
-              maxLength={500}
-              multiline
-              placeholder="Add a group description"
-              placeholderTextColor={BRAND.muted}
-              onEndEditing={() =>
-                description !== (c.description || '') &&
-                act('groups.update', {description})
-              }
-            />
+            <Text style={styles.section}>Group settings</Text>
             <View style={styles.toggle}>
               <Text style={styles.rowText}>Only admins can send messages</Text>
               <Switch
@@ -291,19 +426,52 @@ export function InfoScreen({
                 trackColor={{true: BRAND.accent}}
               />
             </View>
-          </View>
-        ) : c.description ? (
-          <View style={styles.card}>
-            <Text style={styles.rowText}>{c.description}</Text>
+            <Pressable
+              style={styles.toggle}
+              onPress={() => setSheet({kind: 'editInfo'})}
+              accessibilityLabel="Edit group info">
+              <View style={{flex: 1}}>
+                <Text style={styles.rowText}>Edit group info</Text>
+                <Text style={styles.small}>
+                  {adminsEdit ? 'Only admins' : 'All members'} · name,
+                  description and picture
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={BRAND.muted} />
+            </Pressable>
           </View>
         ) : null}
 
-        {c.kind === 'group' ? (
+        <MediaRow
+          conversationId={id}
+          onOpen={() => navigation.navigate('Media', {id})}
+        />
+
+        {isGroup ? (
           <View style={styles.card}>
             <Text style={styles.section}>
               {members ? `${members.length} members` : 'Members'}
             </Text>
-            {admin ? (
+            {members && members.length > MEMBER_SEARCH_FROM ? (
+              <View style={styles.search}>
+                <Ionicons name="search" size={17} color={BRAND.muted} />
+                <TextInput
+                  style={styles.searchInput}
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Search members"
+                  placeholderTextColor={BRAND.muted}
+                  accessibilityLabel="Search members"
+                  autoCorrect={false}
+                />
+                {query ? (
+                  <Pressable onPress={() => setQuery('')} accessibilityLabel="Clear search">
+                    <Ionicons name="close-circle" size={17} color={BRAND.muted} />
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+            {admin && !query ? (
               <Pressable
                 style={styles.member}
                 onPress={() => navigation.navigate('NewChat', {addTo: id})}>
@@ -318,27 +486,29 @@ export function InfoScreen({
             {!members ? (
               <ActivityIndicator style={{margin: 16}} color={BRAND.navy} />
             ) : null}
-            {members?.map(m => {
+            {shown && query && !shown.length ? (
+              <Text style={[styles.small, {padding: 16}]}>
+                No members match "{query.trim()}"
+              </Text>
+            ) : null}
+            {shown?.map(m => {
               const p = personOf(messenger.people, m.user);
               return (
                 <Pressable
                   key={m.user}
                   style={styles.member}
                   disabled={m.user === me}
-                  onPress={() =>
-                    admin
-                      ? setMemberMenu(m)
-                      : messenger
-                          .openDirect(m.user)
-                          .then(cid => navigation.push('Chat', {id: cid}))
-                  }>
+                  accessibilityLabel={m.user === me ? 'You' : p.name}
+                  onPress={() => setSheet({kind: 'member', member: m})}>
                   <Avatar person={p} size={42} />
                   <View style={{flex: 1}}>
                     <Text style={styles.rowText} numberOfLines={1}>
                       {m.user === me ? 'You' : p.name}
                     </Text>
                     {p.designation ? (
-                      <Text style={styles.small}>{p.designation}</Text>
+                      <Text style={styles.small} numberOfLines={1}>
+                        {p.designation}
+                      </Text>
                     ) : null}
                   </View>
                   {m.role === 'admin' ? (
@@ -353,25 +523,27 @@ export function InfoScreen({
         <View style={styles.card}>
           <Pressable
             style={styles.action}
+            accessibilityLabel={
+              mutedNow ? 'Unmute notifications' : 'Mute notifications'
+            }
             onPress={() =>
-              change({
-                mutedUntil: muted(c)
-                  ? null
-                  : new Date(
-                      Date.now() + 100 * 365 * 24 * 3_600_000,
-                    ).toISOString(),
-              })
+              mutedNow ? change({mutedUntil: null}) : setSheet({kind: 'mute'})
             }>
             <Ionicons
               name={
-                muted(c) ? 'notifications-outline' : 'notifications-off-outline'
+                mutedNow ? 'notifications-outline' : 'notifications-off-outline'
               }
               size={21}
               color={BRAND.sub}
             />
-            <Text style={styles.rowText}>
-              {muted(c) ? 'Unmute notifications' : 'Mute notifications'}
-            </Text>
+            <View style={{flex: 1}}>
+              <Text style={styles.rowText}>
+                {mutedNow ? 'Unmute notifications' : 'Mute notifications'}
+              </Text>
+              {mutedNow ? (
+                <Text style={styles.small}>{mutedLabel(c.mutedUntil)}</Text>
+              ) : null}
+            </View>
           </Pressable>
           <Pressable
             style={styles.action}
@@ -427,19 +599,11 @@ export function InfoScreen({
               </Text>
             </Pressable>
           ) : null}
-          {c.kind === 'group' && !c.left ? (
+          {isGroup && !c.left ? (
             <Pressable
               style={styles.action}
-              onPress={() =>
-                Alert.alert('Exit group?', undefined, [
-                  {text: 'Cancel', style: 'cancel'},
-                  {
-                    text: 'Exit',
-                    style: 'destructive',
-                    onPress: () => act('groups.leave', {}),
-                  },
-                ])
-              }>
+              accessibilityLabel="Exit group"
+              onPress={exitGroup}>
               <Ionicons name="exit-outline" size={21} color={BRAND.danger} />
               <Text style={[styles.rowText, {color: BRAND.danger}]}>
                 Exit group
@@ -449,9 +613,10 @@ export function InfoScreen({
         </View>
       </ScrollView>
       <Sheet
-        visible={!!memberMenu}
-        onClose={() => setMemberMenu(null)}
-        items={memberMenu ? memberItems(memberMenu) : []}
+        visible={!!sheet}
+        onClose={() => setSheet(null)}
+        header={sheetHeader}
+        items={sheetItems()}
       />
       <ReportModal
         target={reporting}
@@ -462,6 +627,139 @@ export function InfoScreen({
     </SafeAreaView>
   );
 }
+
+// A group's name or description: shown as text with a pencil; the pencil opens the field with
+// Save (✓) and Cancel. While saving the field shows a spinner; on an error the typed text
+// stays and the reason shows under it.
+function EditableText({
+  label,
+  value,
+  placeholder,
+  canEdit,
+  maxLength,
+  multiline,
+  required,
+  center,
+  textStyle,
+  inputStyle,
+  onSave,
+}: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  canEdit: boolean;
+  maxLength: number;
+  multiline?: boolean;
+  required?: boolean;
+  center?: boolean;
+  textStyle: any;
+  inputStyle: any;
+  onSave: (value: string) => Promise<unknown>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  // Someone else may lose the right to edit while the field is open (an admin restricted it).
+  useEffect(() => {
+    if (!canEdit) setEditing(false);
+  }, [canEdit]);
+  function start() {
+    setDraft(value);
+    setError('');
+    setEditing(true);
+  }
+  function cancel() {
+    if (saving) return;
+    setEditing(false);
+    setError('');
+  }
+  async function save() {
+    const next = draft.trim();
+    if (required && !next) return setError(`The ${label} can't be empty.`);
+    if (next === value.trim()) return cancel();
+    setSaving(true);
+    setError('');
+    try {
+      await onSave(next);
+      setEditing(false);
+    } catch (e: any) {
+      setError(e?.message || `The ${label} could not be saved.`);
+    } finally {
+      setSaving(false);
+    }
+  }
+  const cap = label[0].toUpperCase() + label.slice(1);
+  if (!editing)
+    return (
+      <View style={[styles.editRow, center && styles.editRowCenter]}>
+        <Text
+          style={[
+            textStyle,
+            center ? {flexShrink: 1} : {flex: 1},
+            !value && {color: BRAND.muted},
+          ]}>
+          {value || (canEdit ? placeholder : '')}
+        </Text>
+        {canEdit ? (
+          <Pressable
+            onPress={start}
+            hitSlop={10}
+            style={styles.pencil}
+            accessibilityLabel={`Edit ${label}`}>
+            <Ionicons name="pencil" size={18} color={BRAND.accent} />
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  return (
+    <View style={{alignSelf: 'stretch', paddingHorizontal: center ? 16 : 0}}>
+      <View style={styles.editRow}>
+        <TextInput
+          style={[inputStyle, styles.editing]}
+          value={draft}
+          onChangeText={t => {
+            setDraft(t);
+            if (error) setError('');
+          }}
+          maxLength={maxLength}
+          multiline={multiline}
+          autoFocus
+          editable={!saving}
+          placeholder={placeholder}
+          placeholderTextColor={BRAND.muted}
+          accessibilityLabel={cap}
+          onSubmitEditing={multiline ? undefined : save}
+        />
+        {saving ? (
+          <ActivityIndicator style={styles.pencil} color={BRAND.accent} />
+        ) : (
+          <>
+            <Pressable
+              onPress={save}
+              hitSlop={8}
+              style={styles.pencil}
+              accessibilityLabel={`Save ${label}`}>
+              <Ionicons name="checkmark" size={24} color={BRAND.accent} />
+            </Pressable>
+            <Pressable
+              onPress={cancel}
+              hitSlop={8}
+              style={styles.pencil}
+              accessibilityLabel={`Cancel editing ${label}`}>
+              <Ionicons name="close" size={24} color={BRAND.muted} />
+            </Pressable>
+          </>
+        )}
+      </View>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      <Text style={styles.counter}>
+        {draft.length}/{maxLength}
+      </Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: BRAND.navy},
   header: {
@@ -500,14 +798,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   titleEdit: {
-    fontSize: 22,
+    flex: 1,
+    fontSize: 20,
     fontWeight: '700',
     color: BRAND.text,
-    textAlign: 'center',
+    paddingVertical: 4,
+  },
+  editRow: {flexDirection: 'row', alignItems: 'center', gap: 4},
+  editRowCenter: {justifyContent: 'center', paddingHorizontal: 16},
+  editing: {
+    flex: 1,
     borderBottomWidth: 2,
     borderBottomColor: BRAND.accent,
-    minWidth: 200,
-    paddingVertical: 4,
+  },
+  pencil: {padding: 8},
+  error: {color: BRAND.danger, fontSize: 13, paddingHorizontal: 16, paddingTop: 4},
+  counter: {
+    color: BRAND.muted,
+    fontSize: 11.5,
+    textAlign: 'right',
+    paddingHorizontal: 16,
   },
   sub: {color: BRAND.muted, fontSize: 14},
   card: {backgroundColor: '#fff', marginTop: 10, paddingVertical: 6},
@@ -522,8 +832,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
     paddingHorizontal: 16,
-    paddingVertical: 6,
+    paddingVertical: 8,
   },
   section: {
     color: BRAND.accent,
@@ -531,6 +842,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
+  search: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 4,
+    paddingHorizontal: 12,
+    borderRadius: 20,
+    backgroundColor: BRAND.bg,
+  },
+  searchInput: {flex: 1, fontSize: 15, color: BRAND.text, paddingVertical: 8},
   member: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -564,4 +886,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 14,
   },
+  sheetHead: {
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 22,
+    paddingTop: 12,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: BRAND.line,
+  },
+  sheetName: {fontSize: 18, fontWeight: '700', color: BRAND.text, marginTop: 6},
+  sheetIntro: {
+    paddingHorizontal: 22,
+    paddingTop: 12,
+    paddingBottom: 8,
+    gap: 2,
+  },
+  sheetTitle: {fontSize: 16, fontWeight: '700', color: BRAND.text},
 });

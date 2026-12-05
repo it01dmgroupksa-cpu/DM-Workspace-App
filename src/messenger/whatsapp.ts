@@ -38,7 +38,7 @@ export async function forwardToWhatsApp(m: Message) {
   if (file && file.canDownload === false) throw new Error('Downloads are not permitted.');
   if (file && Platform.OS === 'android' && !nativeCalls.canShareToWhatsApp)
     throw new Error(
-      'To forward files to WhatsApp, install the latest DM Workspace app. Text can be forwarded already.',
+      'To forward files to WhatsApp, install the latest app update. Text can be forwarded already.',
     );
   await relay('messages.shared', {
     messageId: m.id,

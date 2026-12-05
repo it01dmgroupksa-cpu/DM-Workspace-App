@@ -2,8 +2,8 @@
 // a WebView (already in the app, so it ships in a silent update) on an HTML canvas. The app
 // posts {type:'load', src:<data URL>}; the page answers {type:'done', data:<JPEG data URL>,
 // width, height}, {type:'cancel'} or {type:'error'}. Everything is kept in the photo's own
-// pixels (crop rectangle, pen strokes) and drawn once at the end, at most 2560 px a side.
-export const MAX_SIDE = 2560;
+// pixels (crop rectangle, pen strokes) and drawn once at the end, at most 2048 px a side.
+export const MAX_SIDE = 2048; // the panel's PHOTO_MAX_SIDE: an edited photo is not resized again
 
 export const EDITOR_HTML = `<!doctype html>
 <html><head><meta charset="utf-8">

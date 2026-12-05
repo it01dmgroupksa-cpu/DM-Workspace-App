@@ -8,6 +8,20 @@ export const isPhoto = (f: {mime: string}) => /^image\//i.test(f.mime);
 export const plainPath = (uri: string) =>
   decodeURIComponent(uri.replace(/^file:\/\//, ''));
 
+// Each photo in the preview has its own caption, as in WhatsApp: the caption box follows the
+// photo shown.
+export const withCaption = (items: PickedFile[], index: number, caption: string) =>
+  items.map((f, i) => (i === index ? {...f, caption} : f));
+// What is sent: every item's own caption, trimmed ('' when it has none).
+export const captionsForSend = (items: PickedFile[]) =>
+  items.map(f => ({...f, caption: (f.caption || '').trim()}));
+// One file of a batch to send, and its caption: its own when it has one (from the preview);
+// otherwise a caption given for the whole batch goes with the first file only.
+export function captionOf(f: PickedFile, index: number, batchCaption = '') {
+  const {caption, ...file} = f;
+  return {file, caption: caption !== undefined ? caption : index === 0 ? batchCaption : ''};
+}
+
 // The picked photo as a data URL for the editor page.
 export async function photoDataUrl(f: PickedFile) {
   const base64 = await RNBlobUtil.fs.readFile(plainPath(f.uri), 'base64');
@@ -38,5 +52,6 @@ export async function saveEdited(
     name: editedName(original.name),
     mime: 'image/jpeg',
     size,
+    compressed: true, // the editor's JPEG: the panel doesn't encode it again
   };
 }

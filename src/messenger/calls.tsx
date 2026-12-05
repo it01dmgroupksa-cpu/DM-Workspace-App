@@ -30,7 +30,16 @@ import {
   type AudioPlayer,
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
-import {beforeCallAudio, ringBack, shouldRingBack} from './ringback';
+import {beforeCallAudio, busyTone, ringBack, shouldRingBack} from './ringback';
+import {
+  OUTCOME_MS,
+  outgoingEnd,
+  stillRinging,
+  waitingAfter,
+  type Outcome,
+  type Waiting,
+} from './callWaiting';
+import {setInCall as setVoiceInCall} from './voice';
 import {
   AudioSession,
   LiveKitRoom,
@@ -78,6 +87,9 @@ type Session = {
   incoming?: boolean;
   // Who is calling, from the call alert: shown until Messenger has the conversation.
   title?: string;
+  // An outgoing call that never connected: "No answer", "Declined" or "Busy" shows for a
+  // moment, then the screen closes by itself. The call is already over by then.
+  outcome?: Outcome;
 };
 type CallsApi = {
   start: (conversationId: string, video: boolean) => void;
@@ -195,6 +207,10 @@ function useFacing() {
   );
 }
 
+// The calls live in my chats, from the panel (the truth, not this phone's last news).
+const liveCalls = () =>
+  relay<{calls: Call[]}>('calls.live').then(r => r.calls);
+
 async function permissions(video: boolean) {
   const mic = await requestRecordingPermissionsAsync();
   if (!mic.granted) throw new Error('Allow microphone access to make calls.');
@@ -228,19 +244,44 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     [set],
   );
 
-  const finish = useCallback(
+  // Call waiting: the "X is calling" prompt over the call in progress (callWaiting.ts).
+  const [waiting, setWaitingState] = useState<Waiting | null>(null);
+  const waitingRef = useRef<Waiting | null>(null);
+  const waitingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setWaiting = useCallback((next: Waiting | null) => {
+    const before = waitingRef.current;
+    waitingRef.current = next;
+    setWaitingState(next);
+    if (waitingTimer.current) clearTimeout(waitingTimer.current);
+    waitingTimer.current = null;
+    if (!next) return;
+    // "Call ended" shows for a moment; a ring nobody answers is gone after the ring time
+    // even if its end never reaches this phone.
+    const id = next.call.id;
+    const phase = next.phase;
+    waitingTimer.current = setTimeout(
+      () => {
+        const w = waitingRef.current;
+        if (w?.call.id === id && w.phase === phase) setWaiting(null);
+      },
+      phase === 'ended' ? OUTCOME_MS : (RING_SECONDS + 10) * 1000,
+    );
+    if (before?.call.id !== id && phase === 'ringing')
+      Vibration.vibrate([0, 300, 200, 300]);
+  }, []);
+
+  // Everything a call leaves behind on this phone: timers, ringing, its notifications and
+  // the phone's own call record; the server is told when `operation` says so.
+  const release = useCallback(
     (
-      note?: string,
+      current: Session,
       operation?: 'calls.leave' | 'calls.decline',
       dropped = false,
     ) => {
-      const current = ref.current;
-      if (!current) return;
       if (ringTimer.current) clearTimeout(ringTimer.current);
       Vibration.cancel();
       ring(false, current.call?.id);
       stopRings(current.call, meRef.current);
-      set(null);
       if (current.call) {
         dismissCallNotifications(current.call.id);
         nativeCalls.ended(current.call.id);
@@ -252,21 +293,75 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           ...(dropped ? {dropped: true} : {}),
           devices: thisDevice.tokens(),
         }).catch(() => {});
+    },
+    [],
+  );
+  // My call is over while someone else still rings (call waiting): their call now rings
+  // as an ordinary incoming call, once the panel confirms it still rings.
+  const promoteWaiting = useCallback(() => {
+    const w = waitingRef.current;
+    if (!w || w.phase !== 'ringing') return;
+    setWaiting(null);
+    void stillRinging(w.call.id, meRef.current, liveCalls).then(check => {
+      if (check.state === 'ringing' && !ref.current) onEvent.current(check.call);
+    });
+  }, [setWaiting]);
+  const finish = useCallback(
+    (
+      note?: string,
+      operation?: 'calls.leave' | 'calls.decline',
+      dropped = false,
+    ) => {
+      const current = ref.current;
+      if (!current) return;
+      release(current, operation, dropped);
+      set(null);
+      promoteWaiting();
       if (note) Alert.alert('Call', note);
     },
-    [set],
+    [set, release, promoteWaiting],
+  );
+  // An outgoing call that never connected: the screen says why for a moment (no pop-up to
+  // dismiss), then closes by itself. The call's media is let go at once.
+  const conclude = useCallback(
+    (outcome: Outcome, operation?: 'calls.leave') => {
+      const current = ref.current;
+      if (!current || current.outcome) return;
+      release(current, operation);
+      set({...current, outcome, url: undefined, token: undefined});
+      if (outcome === 'Busy') busyTone();
+      setTimeout(() => {
+        if (ref.current?.key === current.key && ref.current.outcome) {
+          set(null);
+          promoteWaiting();
+        }
+      }, OUTCOME_MS);
+    },
+    [set, release, promoteWaiting],
   );
 
   const start = useCallback(
     async (conversationId: string, video: boolean) => {
+      // A call that just ended ("No answer" still showing) is no call.
+      if (ref.current?.outcome) set(null);
       if (ref.current) return Alert.alert('Call', "You're already in a call.");
+      busyTone(false);
       const key = ++keys;
       set({key, call: null, conversationId, mode: 'outgoing', video});
       try {
         await permissions(video);
         const result = await relay('calls.start', {conversationId, video});
         if (now()?.key !== key)
-          return relay('calls.leave', {callId: result.call.id}).catch(() => {});
+          return result.busy
+            ? undefined
+            : relay('calls.leave', {callId: result.call.id}).catch(() => {});
+        // They are on another call: the panel recorded it as missed for them, and nothing
+        // rings. "Busy" and the busy tone, then the screen closes.
+        if (result.busy) {
+          earlyEvents.current.clear();
+          patch(key, {call: result.call});
+          return conclude('Busy');
+        }
         // Joining a group call already under way connects straight away.
         patch(key, {
           call: result.call,
@@ -283,7 +378,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
             () =>
               now()?.key === key &&
               now()?.mode === 'outgoing' &&
-              finish('No answer', 'calls.leave'),
+              conclude('No answer', 'calls.leave'),
             RING_SECONDS * 1000,
           );
       } catch (error: any) {
@@ -291,11 +386,12 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           finish(error.message || "The call couldn't start.");
       }
     },
-    [set, patch, finish, now],
+    [set, patch, finish, conclude, now],
   );
 
   const join = useCallback(
     async (given: Call, video: boolean, answer = false, title?: string) => {
+      if (ref.current?.outcome) set(null);
       // The call already on screen: the same id, or (Answer on a ring that went out under
       // its Ring again id) the call ringing in that chat.
       const current =
@@ -387,7 +483,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   useEffect(() => {
     if (!messenger) return;
     const handle = (call: Call) => {
-      const current = ref.current;
+      // A call that just ended ("No answer" still showing) is no call.
+      const current = ref.current?.outcome ? null : ref.current;
       const mine = call.members.find(m => m.user === me)?.state;
       // A call from someone I blocked: decline it without ringing (once per call).
       if (
@@ -417,19 +514,15 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         return;
       }
       if (current?.call?.id === call.id) {
-        if (call.endedAt)
-          return finish(
-            current.mode === 'outgoing' && call.endReason === 'declined'
-              ? 'Declined'
-              : undefined,
-          );
+        // Not answered: "Declined" or "No answer" on the call screen for a moment.
+        const outcome = current.mode === 'outgoing' ? outgoingEnd(call) : null;
+        if (outcome) return conclude(outcome);
+        if (call.endedAt) return finish();
         // Answered or declined on the ERP desk: stop ringing here.
         if (current.mode === 'incoming' && mine !== 'ringing') return finish();
         const answered = call.members.some(
           m => m.user !== me && m.state === 'joined',
         );
-        if (current.mode === 'outgoing' && call.endReason === 'declined')
-          return finish('Declined');
         if (current.mode === 'outgoing' && answered) {
           if (ringTimer.current) clearTimeout(ringTimer.current);
           return patch(current.key, {
@@ -440,40 +533,22 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         }
         return patch(current.key, {call});
       }
-      // Call waiting: someone calls while I'm on another call. Offer the choice once
-      // instead of ignoring it (the caller would hear it ring out).
-      if (
-        current &&
-        !call.endedAt &&
-        call.startedBy !== me &&
-        mine === 'ringing' &&
-        !waitingAsked.current.has(call.id)
-      ) {
-        waitingAsked.current.add(call.id);
-        Vibration.vibrate([0, 300, 200, 300]);
-        Alert.alert(
-          `${personOf(messenger.people, call.startedBy).name} is calling`,
-          call.video ? 'Incoming video call' : 'Incoming voice call',
-          [
-            {
-              text: 'Decline',
-              style: 'cancel',
-              onPress: () =>
-                void relay('calls.decline', {
-                  callId: call.id,
-                  devices: thisDevice.tokens(),
-                }).catch(() => {}),
-            },
-            {
-              text: 'End call & answer',
-              onPress: () => {
-                finish(undefined, 'calls.leave');
-                setTimeout(() => join(call, call.video, true), 300);
-              },
-            },
-          ],
+      // Call waiting: someone calls while I'm on another call. Offered once, as a prompt
+      // over the call that follows that call's state: it goes away by itself when the
+      // caller hangs up, it is answered elsewhere or it stops ringing (callWaiting.ts).
+      const w = waitingRef.current;
+      if (current || w?.call.id === call.id) {
+        const next = waitingAfter(
+          w,
+          call,
+          me,
+          current?.call?.id,
+          !!current,
+          waitingAsked.current,
         );
-        return;
+        if (next && next.call.id !== w?.call.id) waitingAsked.current.add(call.id);
+        if (next !== w) setWaiting(next);
+        if (current || w?.call.id === call.id) return;
       }
       if (
         current ||
@@ -531,8 +606,41 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     };
     onEvent.current = handle;
     return messenger.onCalls(handle);
-  }, [messenger, me, set, patch, finish, now, join]);
+  }, [messenger, me, set, patch, finish, conclude, now, setWaiting]);
   const waitingAsked = useRef(new Set<string>());
+
+  // The call-waiting prompt's buttons.
+  const declineWaiting = useCallback(() => {
+    const w = waitingRef.current;
+    if (!w) return;
+    setWaiting(null);
+    if (w.phase === 'ended') return;
+    void relay('calls.decline', {
+      callId: w.call.id,
+      devices: thisDevice.tokens(),
+    }).catch(() => {});
+  }, [setWaiting]);
+  // End call & answer: only once the panel confirms the call still rings for me. If it
+  // stopped (the caller hung up a moment ago), "Call ended" and my call carries on.
+  const answerWaiting = useCallback(async () => {
+    const w = waitingRef.current;
+    if (!w || w.phase !== 'ringing') return;
+    setWaiting({...w, phase: 'checking', note: undefined});
+    const check = await stillRinging(w.call.id, meRef.current, liveCalls);
+    const after = waitingRef.current;
+    // Its end reached the phone meanwhile: the prompt already says "Call ended".
+    if (after?.call.id !== w.call.id || after.phase !== 'checking') return;
+    if (check.state === 'over') return setWaiting({call: w.call, phase: 'ended'});
+    if (check.state === 'unreachable')
+      return setWaiting({
+        ...after,
+        phase: 'ringing',
+        note: "Couldn't reach the server. Your call goes on.",
+      });
+    setWaiting(null);
+    finish(undefined, 'calls.leave');
+    setTimeout(() => join(check.call, check.call.video, true), 300);
+  }, [setWaiting, finish, join]);
 
   // Android: once connecting, the call keeps its microphone and camera with the screen
   // locked (an ongoing-call service) and is registered with Telecom for headset, car and
@@ -583,6 +691,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     nativeCalls.setProximity(true);
     return () => nativeCalls.setProximity(false);
   }, [voiceCall]);
+  // A voice note pauses for a call, and none starts during one (voice.ts).
+  const busy = !!s;
+  useEffect(() => {
+    setVoiceInCall(busy);
+  }, [busy]);
   useEffect(() => {
     if (!videoCall) return;
     nativeCalls.setPip(true);
@@ -596,7 +709,10 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     };
   }, [s?.url]);
   const present = useCallback((call: Call) => onEvent.current(call), []);
-  const api = useMemo(() => ({start, join, present, current: s}), [start, join, present, s]);
+  const api = useMemo(
+    () => ({start, join, present, current: s?.outcome ? null : s}),
+    [start, join, present, s],
+  );
   // Always the same Provider, signed in or not, so signing in or out of Messenger never
   // remounts the app below it.
   if (!messenger)
@@ -663,6 +779,15 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           onEnded={(note, tellServer, dropped) =>
             finish(note, tellServer ? 'calls.leave' : undefined, dropped)
           }
+        />
+      ) : null}
+      {waiting ? (
+        <WaitingPrompt
+          top={barTop + (s?.minimized ? BAR : 0) + 8}
+          waiting={waiting}
+          name={waitingName(messenger, waiting.call)}
+          onDecline={declineWaiting}
+          onAnswer={() => void answerWaiting()}
         />
       ) : null}
     </Context.Provider>
@@ -733,13 +858,14 @@ function CallView(p: ViewProps) {
   }, [s.url, s.video, s.call?.id]);
   // The caller hears the ring-back tone until someone answers (or the call ends), started
   // once the call's audio is ready so the call's audio session doesn't silence it.
-  const ringing = shouldRingBack(s.mode, audioReady);
+  const ringing = shouldRingBack(s.mode, audioReady) && !s.outcome;
   useEffect(() => {
     ringBack(ringing);
     return () => ringBack(false);
   }, [ringing]);
-  const status =
-    s.mode === 'incoming'
+  const status = s.outcome
+    ? s.outcome
+    : s.mode === 'incoming'
       ? p.group && p.caller
         ? `${p.caller} is calling · ${s.video ? 'video' : 'voice'}`
         : s.video
@@ -846,6 +972,77 @@ function RoomWatcher({
   return null;
 }
 
+// Who the waiting call is from: the person, or for a group call the group and the caller.
+function waitingName(
+  messenger: NonNullable<ReturnType<typeof useMaybeMessenger>>,
+  call: Call,
+) {
+  const caller = personOf(messenger.people, call.startedBy).name;
+  const conv = messenger.convs.get(call.conversationId);
+  return conv?.kind === 'group'
+    ? groupCaller(convTitle(conv, messenger.people), caller)
+    : caller;
+}
+
+// Call waiting: "X is calling" over the call in progress (and over the app while that call
+// is minimized), with Decline and End call & answer. It is not a pop-up: it follows the
+// waiting call's state and goes by itself when that call stops ringing.
+function WaitingPrompt({
+  top,
+  waiting,
+  name,
+  onDecline,
+  onAnswer,
+}: {
+  top: number;
+  waiting: Waiting;
+  name: string;
+  onDecline: () => void;
+  onAnswer: () => void;
+}) {
+  const {call, phase, note} = waiting;
+  const checking = phase === 'checking';
+  return (
+    <View style={[styles.waiting, {top}]} accessibilityLiveRegion="polite">
+      <View style={styles.waitingHead}>
+        <Ionicons name={call.video ? 'videocam' : 'call'} size={18} color="#fff" />
+        <View style={{flex: 1}}>
+          <Text style={styles.waitingName} numberOfLines={1}>
+            {phase === 'ended' ? name : `${name} is calling`}
+          </Text>
+          <Text style={styles.waitingSub} numberOfLines={2}>
+            {phase === 'ended'
+              ? 'Call ended'
+              : note || (call.video ? 'Incoming video call' : 'Incoming voice call')}
+          </Text>
+        </View>
+      </View>
+      {phase === 'ended' ? null : (
+        <View style={styles.waitingActions}>
+          <Pressable
+            style={[styles.waitingButton, {backgroundColor: BRAND.danger}]}
+            onPress={onDecline}
+            disabled={checking}
+            accessibilityLabel="Decline">
+            <Text style={styles.waitingButtonText}>Decline</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.waitingButton, {backgroundColor: '#16a34a'}]}
+            onPress={onAnswer}
+            disabled={checking}
+            accessibilityLabel="End call and answer">
+            {checking ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <Text style={styles.waitingButtonText}>End call & answer</Text>
+            )}
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
+}
+
 function Shell({s, children}: ViewProps & {children: React.ReactNode}) {
   return (
     <View
@@ -876,7 +1073,7 @@ function Stage({
     return () => clearInterval(t);
   }, []);
   const elapsed =
-    status === 'Reconnecting…'
+    status === 'Reconnecting…' || s.outcome
       ? status
       : s.answeredAt
       ? clock((now - s.answeredAt) / 1000)
@@ -911,7 +1108,7 @@ function Stage({
     <SafeAreaView style={styles.root}>
       {grid ? <GroupGrid /> : s.url ? <Videos /> : null}
       <View style={styles.top}>
-        {s.mode !== 'incoming' ? (
+        {s.mode !== 'incoming' && !s.outcome ? (
           <Pressable
             onPress={() => onMinimize(true)}
             style={styles.round}
@@ -950,7 +1147,9 @@ function Stage({
             size={96}
           />
           <Text style={styles.title}>{title}</Text>
-          <Text style={styles.status}>{elapsed}</Text>
+          <Text style={[styles.status, s.outcome && styles.outcome]}>
+            {elapsed}
+          </Text>
           {showPeople ? (
             <Text style={styles.status}>
               {joined} joined · {members.length - joined} not joined
@@ -958,7 +1157,7 @@ function Stage({
           ) : null}
         </View>
       )}
-      {s.mode === 'incoming' ? (
+      {s.outcome ? null : s.mode === 'incoming' ? (
         <View style={styles.actions}>
           <Pressable
             style={[styles.big, {backgroundColor: BRAND.danger}]}
@@ -1443,6 +1642,35 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   status: {color: '#aebac1', fontSize: 15},
+  // "No answer", "Declined", "Busy": the call is over.
+  outcome: {color: '#fff', fontSize: 17, fontWeight: '600'},
+  waiting: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    backgroundColor: '#1f2c33',
+    borderRadius: 16,
+    padding: 14,
+    gap: 12,
+    elevation: 12,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    shadowOffset: {width: 0, height: 4},
+    zIndex: 1000,
+  },
+  waitingHead: {flexDirection: 'row', alignItems: 'center', gap: 10},
+  waitingName: {color: '#fff', fontSize: 16, fontWeight: '700'},
+  waitingSub: {color: '#aebac1', fontSize: 13, marginTop: 2},
+  waitingActions: {flexDirection: 'row', gap: 10},
+  waitingButton: {
+    flex: 1,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  waitingButtonText: {color: '#fff', fontWeight: '700', fontSize: 14},
   actions: {
     position: 'absolute',
     bottom: 60,
