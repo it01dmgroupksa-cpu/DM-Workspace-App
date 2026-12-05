@@ -18,26 +18,31 @@ import {useScreenInsets} from '../screenInsets';
 import {Ionicons} from '@expo/vector-icons';
 import type {PickedFile} from '../components/Composer';
 import {EDITOR_HTML} from './editorHtml';
-import {isPhoto, photoDataUrl, saveEdited} from './files';
+import {captionsForSend, isPhoto, photoDataUrl, saveEdited, withCaption} from './files';
+import {clampMessage, lengthNote} from '../length';
 
 // Before photos are sent: see them, crop or draw on any of them, drop the ones not wanted,
-// add a caption (it goes with the first one), then send. Videos picked with them are shown
-// and sent unchanged.
+// give each its own caption (the caption box follows the photo shown, as in WhatsApp), then
+// send. Videos picked with them are shown and sent unchanged.
 export function PhotoReview({
   files,
   onSend,
   onCancel,
+  maxLength = 10000,
 }: {
   files: PickedFile[] | null;
-  onSend: (files: PickedFile[], caption: string) => void;
+  // Every file carries its own caption ('' for none).
+  onSend: (files: PickedFile[]) => void;
   onCancel: () => void;
+  // The panel's longest message (Limits.body): a longer caption is cut, with a note.
+  maxLength?: number;
 }) {
   const insets = useScreenInsets();
   const [items, setItems] = useState<PickedFile[]>([]);
   const [index, setIndex] = useState(0);
   const [editing, setEditing] = useState<string | null>(null); // the photo as a data URL
   const [busy, setBusy] = useState(false);
-  const [caption, setCaption] = useState('');
+  const [note, setNote] = useState('');
   const web = useRef<WebView>(null);
 
   useEffect(() => {
@@ -45,7 +50,7 @@ export function PhotoReview({
     setIndex(0);
     setEditing(null);
     setBusy(false);
-    setCaption('');
+    setNote('');
   }, [files]);
 
   const current = items[Math.min(index, items.length - 1)];
@@ -79,7 +84,8 @@ export function PhotoReview({
       setBusy(true);
       try {
         const saved = await saveEdited(current, m.data);
-        setItems(list => list.map((f, i) => (i === index ? saved : f)));
+        // The edited photo keeps the caption written for it.
+        setItems(list => list.map((f, i) => (i === index ? {...saved, caption: f.caption} : f)));
       } catch (error: any) {
         Alert.alert('Photo', error.message);
       } finally {
@@ -169,15 +175,19 @@ export function PhotoReview({
                 shrinking it: lift the caption on both platforms. The bottom inset below is
                 already room the keyboard covers, so it is taken out of the lift. */}
             <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={-insets.bottom}>
+            {note ? <Text style={styles.note}>{note}</Text> : null}
             <TextInput
-              value={caption}
-              onChangeText={setCaption}
+              value={current?.caption || ''}
+              onChangeText={value => {
+                const kept = clampMessage(value, maxLength);
+                setNote(kept.cut ? lengthNote(maxLength, kept.cut) : '');
+                setItems(list => withCaption(list, Math.min(index, list.length - 1), kept.text));
+              }}
               placeholder="Add a caption"
               placeholderTextColor="rgba(255,255,255,0.55)"
               style={styles.caption}
               multiline
-              maxLength={4000}
-              accessibilityLabel="Caption"
+              accessibilityLabel={items.length > 1 ? `Caption for item ${index + 1}` : 'Caption'}
             />
             <View style={[styles.bottom, {paddingBottom: insets.bottom + 10}]}>
               <ScrollView horizontal contentContainerStyle={styles.thumbs}>
@@ -185,7 +195,11 @@ export function PhotoReview({
                   ? items.map((f, i) => (
                       <Pressable
                         key={f.uri + i}
-                        onPress={() => setIndex(i)}
+                        accessibilityLabel={`Item ${i + 1}${f.caption?.trim() ? ', has a caption' : ''}`}
+                        onPress={() => {
+                          setIndex(i);
+                          setNote('');
+                        }}
                         style={[styles.thumb, i === index && styles.thumbOn]}>
                         {isPhoto(f) ? (
                           <Image source={{uri: f.uri}} style={styles.thumbImage} />
@@ -200,7 +214,7 @@ export function PhotoReview({
                 accessibilityLabel="Send"
                 style={styles.send}
                 disabled={busy || !items.length}
-                onPress={() => onSend(items, caption.trim())}>
+                onPress={() => onSend(captionsForSend(items))}>
                 <Ionicons name="send" size={22} color="#fff" />
                 {items.length > 1 ? <Text style={styles.sendText}>{items.length}</Text> : null}
               </Pressable>
@@ -226,6 +240,7 @@ const styles = StyleSheet.create({
   photo: {flex: 1, width: '100%'},
   other: {alignItems: 'center', gap: 10},
   otherText: {color: '#fff'},
+  note: {marginHorizontal: 14, marginTop: 6, color: '#fbbf24', fontSize: 13},
   caption: {marginHorizontal: 12, marginTop: 8, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, maxHeight: 110, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.14)', color: '#fff', fontSize: 16},
   bottom: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 10, gap: 10},
   thumbs: {gap: 8, alignItems: 'center'},

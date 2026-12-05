@@ -221,6 +221,8 @@ export function preview(
       ? `📄 ${caption || l.file || 'File'}`
       : l.kind === 'poll'
       ? `📊 Poll: ${plain(l.body)}`
+      : l.kind === 'location'
+      ? '📍 Location'
       : // An air ticket card's text is long: its first line says what it is.
       (l.body || '').startsWith('✈️')
       ? plain((l.body || '').split('\n')[0])

@@ -40,8 +40,21 @@ import {
 } from '../mentions';
 import {isRtl} from '../richtext';
 import {Avatar} from './Avatar';
-import type {Message, Person} from '../types';
+import type {Message, MessageLocation, Person} from '../types';
 import {PollComposer} from './Poll';
+import {LocationSheet} from './LocationSheet';
+import {StickerIcon} from './StickerIcon';
+import {ReplyThumb} from './ReplyThumb';
+import {clampMessage, lengthNote} from '../length';
+import {
+  CLIP_IMAGE,
+  clipDecision,
+  fingerprint,
+  loadDismissal,
+  needsFingerprint,
+  saveDismissal,
+  type Dismissal,
+} from '../clipPhoto';
 import {StickerTray} from './StickerTray';
 import type {Sticker, StickerLibrary} from '../stickers/library';
 import {PhotoReview} from '../photo/PhotoReview';
@@ -59,6 +72,8 @@ export type PickedFile = {
   // A JPEG the phone already compressed (the picker's quality, the photo editor): the panel
   // doesn't encode it a second time when it is within the panel's photo size.
   compressed?: boolean;
+  // Its own caption, written for it in the photo preview (PhotoReview).
+  caption?: string;
 };
 type Props = {
   conversationId: string;
@@ -80,6 +95,10 @@ type Props = {
     caption?: string,
   ) => void;
   onTyping: () => void;
+  // Sharing my location is offered where onLocation is given (not in the CEO agent's chat).
+  onLocation?: (location: MessageLocation) => void;
+  // The longest message the panel takes (Limits.body); a longer paste is cut, with a note.
+  maxLength?: number;
   // Polls are offered where onPoll is given (not in the CEO agent's chat).
   onPoll?: (poll: {question: string; options: string[]; multiple: boolean}) => void;
   // Stickers are offered where both are given (not in the CEO agent's chat).
@@ -135,6 +154,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     mentionable,
     canMentionAll,
     onPoll,
+    onLocation,
+    maxLength = 10000,
     stickers,
     onSticker,
     onCutout,
@@ -142,6 +163,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   ref,
 ) {
   const [text, setText] = useState(draft);
+  // Shown when a paste or share went past the longest message (the rest was cut).
+  const [lengthCut, setLengthCut] = useState('');
+  function fitted(value: string) {
+    const kept = clampMessage(value, maxLength);
+    setLengthCut(kept.cut ? lengthNote(maxLength, kept.cut) : '');
+    return kept.text;
+  }
+  const [locating, setLocating] = useState(false);
   // @mentions: where the cursor is, who was picked (user -> name as inserted), and a
   // one-time cursor move after a name is inserted.
   const [cursor, setCursor] = useState(0);
@@ -172,25 +201,58 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const input = useRef<TextInput>(null);
   // A copied picture: the message box's own Paste menu offers text only, so a "Paste photo" chip
   // appears above it and opens the photo preview, as pasting a picture does on WhatsApp. Pasted or
-  // closed, the chip stays away until the clipboard changes (or the app comes back to the front).
+  // closed, the chip stays away for that picture, across restarts too (clipPhoto.ts), and comes
+  // back for a newly copied one.
   const [clipPhoto, setClipPhoto] = useState(false);
-  const clipDone = useRef(false);
-  function checkClip() {
-    if (clipDone.current) return setClipPhoto(false);
-    Clipboard.hasImageAsync()
-      .then(has => setClipPhoto(has && !clipDone.current))
-      .catch(() => setClipPhoto(false));
+  const dismissal = useRef<Dismissal | null | undefined>(undefined); // undefined: not loaded yet
+  const clipCheck = useRef(0);
+  function forgetDismissal() {
+    dismissal.current = null;
+    saveDismissal(null);
+  }
+  async function checkClip() {
+    const mine = ++clipCheck.current;
+    try {
+      if (dismissal.current === undefined) {
+        const loaded = await loadDismissal();
+        if (dismissal.current === undefined) dismissal.current = loaded; // not changed meanwhile
+      }
+      const has = await Clipboard.hasImageAsync();
+      const kept = dismissal.current;
+      let fp: string | null = null;
+      if (has && needsFingerprint(kept, Platform.OS))
+        fp = fingerprint((await Clipboard.getImageAsync(CLIP_IMAGE))?.data || '');
+      if (mine !== clipCheck.current) return; // a newer check is under way
+      const decision = clipDecision(has, kept, fp);
+      if (decision.forget) forgetDismissal();
+      setClipPhoto(decision.show);
+    } catch {
+      if (mine === clipCheck.current) setClipPhoto(false);
+    }
+  }
+  // Closed or pasted: remember this picture (on Android by its fingerprint).
+  async function dismissClip(data?: string) {
+    setClipPhoto(false);
+    const kept: Dismissal = {at: Date.now()};
+    dismissal.current = kept;
+    try {
+      if (!data && Platform.OS === 'android')
+        data = (await Clipboard.getImageAsync(CLIP_IMAGE))?.data || undefined;
+      if (data) kept.fp = fingerprint(data);
+    } catch {
+      /* kept without a fingerprint: it lasts until the clipboard is seen to change */
+    }
+    if (dismissal.current === kept) saveDismissal(kept);
   }
   useEffect(() => {
     checkClip();
+    // Something new was copied while the app is open: whatever was closed no longer applies.
     const changed = Clipboard.addClipboardListener(() => {
-      clipDone.current = false;
+      forgetDismissal();
       checkClip();
     });
     const app = AppState.addEventListener('change', state => {
-      if (state !== 'active') return;
-      clipDone.current = false;
-      checkClip();
+      if (state === 'active') checkClip();
     });
     return () => {
       changed.remove();
@@ -199,12 +261,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   async function pastePhoto() {
-    clipDone.current = true;
     setClipPhoto(false);
     const target = conversationId;
     try {
-      const image = await Clipboard.getImageAsync({format: 'jpeg', jpegQuality: 0.9});
+      const image = await Clipboard.getImageAsync(CLIP_IMAGE);
       if (!image?.data) return;
+      dismissClip(image.data);
       const path = `${RNBlobUtil.fs.dirs.CacheDir}/pasted-${Date.now()}.jpg`;
       await RNBlobUtil.fs.writeFile(path, image.data.replace(/^data:[^,]*,/, ''), 'base64');
       const uri = `file://${path}`;
@@ -288,7 +350,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const receive = (shared: Shared) => {
       const now = latest.current;
       if (shared.text) {
-        const next = now.text.trim() ? `${now.text.replace(/\s+$/, '')} ${shared.text}` : shared.text;
+        const next = fitted(
+          now.text.trim() ? `${now.text.replace(/\s+$/, '')} ${shared.text}` : shared.text,
+        );
         setText(next);
         now.onDraft?.(next);
       }
@@ -430,6 +494,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   function submit() {
     const body = text.replace(/\s+$/, '');
     if (!body.trim()) return;
+    setLengthCut('');
     const mention = stillMentioned(body, chosen);
     if (editing) setText(draft); // an edit leaves the draft as it was
     else {
@@ -500,13 +565,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             <Ionicons name="clipboard-outline" size={18} color={BRAND.accent} />
             <Text style={styles.clipText}>Paste photo</Text>
           </Pressable>
-          <Pressable
-            hitSlop={8}
-            accessibilityLabel="Hide"
-            onPress={() => {
-              clipDone.current = true;
-              setClipPhoto(false);
-            }}>
+          <Pressable hitSlop={8} accessibilityLabel="Hide" onPress={() => dismissClip()}>
             <Ionicons name="close" size={18} color={BRAND.sub} />
           </Pressable>
         </View>
@@ -522,9 +581,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 : personOf(people, target.sender).name}
             </Text>
             <Text numberOfLines={1} style={styles.replyText}>
-              {target.sticker ? 'Sticker' : target.body || target.file?.name || 'Attachment'}
+              {target.sticker
+                ? 'Sticker'
+                : target.kind === 'location'
+                ? '📍 Location'
+                : target.body || target.file?.name || 'Attachment'}
             </Text>
           </View>
+          {!editing ? <ReplyThumb m={target} /> : null}
           <Pressable
             onPress={() => {
               if (editing) setText(draft); // back to the draft
@@ -532,6 +596,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             }}
             accessibilityLabel="Cancel">
             <Ionicons name="close" size={22} color={BRAND.sub} />
+          </Pressable>
+        </View>
+      ) : null}
+      {lengthCut && !recording ? (
+        <View style={styles.lengthNote} accessibilityLiveRegion="polite">
+          <Ionicons name="information-circle-outline" size={17} color={BRAND.sub} />
+          <Text style={styles.lengthText}>{lengthCut}</Text>
+          <Pressable hitSlop={8} accessibilityLabel="Hide" onPress={() => setLengthCut('')}>
+            <Ionicons name="close" size={17} color={BRAND.sub} />
           </Pressable>
         </View>
       ) : null}
@@ -555,11 +628,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 onPress={toggleTray}
                 style={styles.icon}
                 accessibilityLabel={tray ? 'Keyboard' : 'Stickers'}>
-                <Ionicons
-                  name={tray ? 'keypad-outline' : 'happy-outline'}
-                  size={23}
-                  color={tray ? BRAND.accent : BRAND.sub}
-                />
+                {tray ? (
+                  <Ionicons name="keypad-outline" size={23} color={BRAND.accent} />
+                ) : (
+                  <StickerIcon size={23} color={BRAND.sub} />
+                )}
               </Pressable>
             ) : null}
             {!editing ? (
@@ -580,7 +653,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 setCursor(e.nativeEvent.selection.start);
                 if (forced) setForced(undefined);
               }}
-              onChangeText={value => {
+              onChangeText={changed => {
+                const value = changed.length > maxLength || lengthCut ? fitted(changed) : changed;
                 setText(value);
                 if (!editing) onDraft?.(value);
                 if (value.trim()) onTyping();
@@ -588,7 +662,6 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               placeholder="Message"
               placeholderTextColor={BRAND.muted}
               multiline
-              maxLength={4000}
             />
             {!editing ? (
               <Pressable
@@ -647,6 +720,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 <Text style={styles.sheetText}>{label}</Text>
               </Pressable>
             ))}
+            {onLocation ? (
+              <Pressable
+                style={styles.sheetRow}
+                onPress={() => fromMenu(() => setLocating(true))}>
+                <Ionicons name="location" size={22} color={BRAND.accent} />
+                <Text style={styles.sheetText}>Location</Text>
+              </Pressable>
+            ) : null}
             {onPoll ? (
               <Pressable
                 style={styles.sheetRow}
@@ -668,13 +749,25 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           }}
         />
       ) : null}
+      {onLocation ? (
+        <LocationSheet
+          visible={locating}
+          onClose={() => setLocating(false)}
+          onSend={location => {
+            setLocating(false);
+            onLocation(location);
+          }}
+        />
+      ) : null}
       <PhotoReview
         files={review?.files || null}
+        maxLength={maxLength}
         onCancel={() => setReview(null)}
-        onSend={(files, caption) => {
+        onSend={files => {
           const target = review!.target;
           setReview(null);
-          onFiles(files, false, target, caption);
+          // Each file carries its own caption (PickedFile.caption).
+          onFiles(files, false, target);
         }}
       />
     </View>
@@ -754,6 +847,8 @@ const styles = StyleSheet.create({
   dot: {width: 10, height: 10, borderRadius: 5, backgroundColor: BRAND.danger},
   recTime: {fontVariant: ['tabular-nums'], color: BRAND.text, fontSize: 16},
   clip: {flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 10, marginHorizontal: 8, marginTop: 6, paddingLeft: 12, paddingRight: 10, height: 36, borderRadius: 18, backgroundColor: '#fff'},
+  lengthNote: {flexDirection: 'row', alignItems: 'center', gap: 6, marginHorizontal: 8, marginTop: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#fff8e8'},
+  lengthText: {flex: 1, color: BRAND.text, fontSize: 13},
   clipPaste: {flexDirection: 'row', alignItems: 'center', gap: 6},
   clipText: {color: BRAND.accent, fontWeight: '600', fontSize: 15},
   replying: {

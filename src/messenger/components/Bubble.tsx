@@ -20,6 +20,7 @@ import {VoicePlayer} from './VoicePlayer';
 import {AgentCard} from './AgentCard';
 import {TravelCard} from './TravelCard';
 import {PollCard} from './Poll';
+import {LocationCard} from './LocationCard';
 import {saveFile} from '../downloads';
 import {useMessengerActions} from '../store';
 import {ChatImage, mediaLength} from './ChatImage';
@@ -577,6 +578,8 @@ const BubbleContent = memo(function BubbleContent({
                 canVote={!!canVote && !!onVote}
                 onVote={(msg, options) => onVote?.(msg, options)}
               />
+            ) : m.kind === 'location' && m.location ? (
+              <LocationCard location={m.location} onHold={hold} holdDelay={HOLD} />
             ) : shown ? (
               <RichText text={shown} names={mentionNames} meNames={meNames} onHold={hold} />
             ) : null}

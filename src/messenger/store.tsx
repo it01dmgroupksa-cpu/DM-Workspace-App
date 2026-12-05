@@ -40,7 +40,8 @@ import {
 } from './agent';
 import {loadBlocked, saveBlocked, sendReport, syncBlockedCalls} from './blocks';
 import {createStickerLibrary, type CompanySticker, type Sticker} from './stickers/library';
-import type {Call, Conversation, FileInfo, Limits, Message, Person} from './types';
+import type {Call, Conversation, FileInfo, Limits, Message, MessageLocation, Person} from './types';
+import {coordsText} from './location';
 import {linkExpiring} from './links';
 
 type Thread = {
@@ -90,7 +91,7 @@ export const stepDelay = (steps: number[], n: number) =>
   steps[Math.max(0, Math.min(n, steps.length - 1))] * (0.5 + Math.random() * 0.5);
 
 const DEFAULT_LIMITS: Limits = {
-  body: 4000,
+  body: 10000, // the panel's LIMITS.body; bootstrap sends the one in force
   fileBytes: 200 * 1048576,
   editMinutes: 15,
   deleteForAllHours: 48,
@@ -1087,6 +1088,8 @@ export function createMessenger(me: string, render: () => void) {
           : 'file'
         : item.poll
         ? 'poll'
+        : item.location
+        ? 'location'
         : 'text',
       body: item.body,
       sticker: !!item.sticker,
@@ -1097,6 +1100,7 @@ export function createMessenger(me: string, render: () => void) {
             votes: [],
           }
         : null,
+      location: item.location || null,
       mentions: item.mentions,
       mentionAll: item.mentionAll,
       createdAt: item.createdAt,
@@ -1303,7 +1307,7 @@ export function createMessenger(me: string, render: () => void) {
       return message;
     }
     // A question for the CEO agent: through durar_ai_relay, same queue, same client id.
-    if (!item.poll && routeToAgent(item, state.agent?.conversationId ?? null))
+    if (!item.poll && !item.location && routeToAgent(item, state.agent?.conversationId ?? null))
       return askAgent(item.clientId, item.body, languageOf(item.body));
     const {message} = await relay('messages.send', {
       conversationId: item.conversationId,
@@ -1317,6 +1321,7 @@ export function createMessenger(me: string, render: () => void) {
         : {}),
       ...(item.fileId ? {fileId: item.fileId, voice: !!item.file?.voice} : {}),
       ...(item.poll ? {poll: item.poll} : {}),
+      ...(item.location ? {location: item.location} : {}),
       ...(item.sticker ? {sticker: true} : {}),
       ...(item.companySticker ? {companySticker: item.companySticker.id} : {}),
     });
@@ -1369,6 +1374,19 @@ export function createMessenger(me: string, render: () => void) {
       createdAt: new Date().toISOString(),
       body: question,
       poll: {question, options, multiple: input.multiple},
+      state: 'queued',
+      attempts: 0,
+    });
+  }
+  // My current location (location.ts): shows at once and goes through the queue like a message.
+  function sendLocation(conversationId: string, location: MessageLocation, replyTo?: Message | null) {
+    enqueue({
+      clientId: uid(),
+      conversationId,
+      createdAt: new Date().toISOString(),
+      body: location.address || coordsText(location),
+      location,
+      replyTo: replyTo ? quoteOf(replyTo) : null,
       state: 'queued',
       attempts: 0,
     });
@@ -1970,6 +1988,7 @@ export function createMessenger(me: string, render: () => void) {
     send,
     sendFile,
     sendPoll,
+    sendLocation,
     sendSticker,
     // Making a sticker: the picture with its background removed by the panel.
     removeBackground: (conversationId: string, file: {uri: string; mime: string}) =>
