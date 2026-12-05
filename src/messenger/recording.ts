@@ -10,6 +10,8 @@ import {
 } from 'expo-audio';
 import RNBlobUtil from 'react-native-blob-util';
 import {close as stopVoice} from './voice';
+import {clearDrafts} from './recorder';
+import {onBeforeSignOut} from './session';
 
 // The microphone, one recording at a time for the whole app (recorder.ts has the rules,
 // components/VoiceRecorder.tsx the screen). It lives here rather than in the chat's composer
@@ -167,3 +169,10 @@ function release() {
 function restoreAudio() {
   return setAudioModeAsync({allowsRecording: false, playsInSilentMode: true}).catch(() => {});
 }
+
+// Signing out: a recording in progress stops, and no voice draft (or its file) stays behind
+// for the next person to sign in on this phone.
+onBeforeSignOut(async () => {
+  await abort();
+  for (const draft of clearDrafts()) remove(draft.uri);
+});
