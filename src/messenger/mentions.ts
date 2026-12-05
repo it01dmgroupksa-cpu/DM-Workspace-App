@@ -1,38 +1,62 @@
 // @mentions: finding the "@name" being typed, inserting a chosen name, deciding which of
-// the chosen people are still named when the message is sent, and finding "@Name" and
-// web addresses in a message to show them differently.
+// the chosen people are still named when the message is sent, and finding "@Name", web
+// addresses, email addresses and phone numbers in a message to show them differently.
+import {EMAIL_SOURCE, PHONE_SOURCE, isPhoneAt, westernDigits} from './phones';
 
-// A web address; the last character can't be punctuation that ends a sentence.
-const URL_SOURCE = 'https?:\\/\\/[^\\s<>"\']+[^\\s<>"\'.,;:!?)\\]]';
+// A web address; the last character can't be punctuation that ends a sentence, or a
+// formatting mark closing around it (*bold*). A link may end in _, so _link_ stays a link.
+const URL_SOURCE = 'https?:\\/\\/[^\\s<>"\']+[^\\s<>"\'.,;:!?)\\]*~`]';
 const escapeRegex = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-export type Piece = {text: string; kind: 'text' | 'link' | 'mention'};
-// Splits a message into plain text, web addresses and "@Name" of the people mentioned.
-// `names` are the names without the "@" (and "all" for @all).
+export type Piece = {
+  text: string;
+  kind: 'text' | 'link' | 'mention' | 'email' | 'phone';
+};
+// Splits a message into plain text, web addresses, email addresses, phone numbers and
+// "@Name" of the people mentioned. `names` are the names without the "@" (and "all" for
+// @all).
 export function pieces(text: string, names: string[]): Piece[] {
   const alternatives = [URL_SOURCE];
+  // Only looked for when there's an @: on a long word it is the slow part.
+  if (text.includes('@')) alternatives.push(EMAIL_SOURCE);
   if (names.length)
     alternatives.push(
       `@(?:${[...names]
         .sort((a, b) => b.length - a.length)
-        .map(escapeRegex)
+        .map(name => escapeRegex(westernDigits(name)))
         .join('|')})(?![\\p{L}\\p{N}])`,
     );
+  alternatives.push(PHONE_SOURCE);
   const out: Piece[] = [];
+  const add = (part: string, kind: Piece['kind']) => {
+    const prev = out[out.length - 1];
+    if (kind === 'text' && prev?.kind === 'text') prev.text += part;
+    else out.push({text: part, kind});
+  };
   let last = 0;
-  for (const match of text.matchAll(
+  // Arabic digits are matched as 0–9; the pieces keep the text as it was written.
+  for (const match of westernDigits(text).matchAll(
     new RegExp(alternatives.join('|'), 'giu'),
   )) {
     const start = match.index ?? 0;
-    if (start > last) out.push({text: text.slice(last, start), kind: 'text'});
-    out.push({
-      text: match[0],
-      kind: /^https?:/i.test(match[0]) ? 'link' : 'mention',
-    });
+    const found = text.slice(start, start + match[0].length);
+    if (start > last) add(text.slice(last, start), 'text');
+    add(
+      found,
+      /^https?:/i.test(found)
+        ? 'link'
+        : found.startsWith('@')
+        ? 'mention'
+        : found.includes('@')
+        ? 'email'
+        : isPhoneAt(text, start)
+        ? 'phone'
+        : 'text',
+    );
     last = start + match[0].length;
   }
-  if (last < text.length) out.push({text: text.slice(last), kind: 'text'});
+  if (last < text.length) add(text.slice(last), 'text');
   return out;
 }
 

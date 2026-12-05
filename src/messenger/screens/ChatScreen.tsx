@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
+import {GestureHandlerRootView} from 'react-native-gesture-handler';
 import {Ionicons} from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import type {StackScreenProps} from '@react-navigation/stack';
@@ -37,6 +38,8 @@ import {Sheet, type SheetItem} from '../components/Sheet';
 import {receivedId, type Sticker} from '../stickers/library';
 import {ConnectionBar} from '../components/ConnectionBar';
 import {ReportModal, type ReportTarget} from '../components/ReportModal';
+import {ReactionsSheet} from '../components/ReactionsSheet';
+import {EmojiPicker} from '../components/EmojiPicker';
 
 type Row = {
   key: string;
@@ -65,6 +68,15 @@ export function ChatScreen({
   const [menuFor, setMenuFor] = useState<Message | null>(null);
   // A sticker tapped in the chat: its Add to favourites sheet.
   const [stickerFor, setStickerFor] = useState<Message | null>(null);
+  // Who reacted to a message, and the full emoji list for reacting with any emoji.
+  const [reactionsFor, setReactionsFor] = useState<Message | null>(null);
+  const [emojiFor, setEmojiFor] = useState<Message | null>(null);
+  // Swiping a message right: the same as Reply in its menu, with the keyboard up.
+  const startReply = useCallback((m: Message) => {
+    setEditing(null);
+    setReplyTo(m);
+    composer.current?.focus();
+  }, []);
   const [viewing, setViewing] = useState<Message | null>(null);
   const [forwarding, setForwarding] = useState<Message | null>(null);
   const [reporting, setReporting] = useState<ReportTarget | null>(null);
@@ -660,7 +672,8 @@ export function ChatScreen({
       <KeyboardAvoidingView
         style={{flex: 1}}
         behavior="padding">
-        <View style={styles.chat}>
+        {/* Swipe to reply needs this around the list (the app has none at its root). */}
+        <GestureHandlerRootView style={styles.chat}>
           {!th.loaded && th.loading ? (
             <ActivityIndicator style={{marginTop: 30}} color={BRAND.navy} />
           ) : null}
@@ -737,6 +750,8 @@ export function ChatScreen({
                   canVote={!c.left}
                   onVote={vote}
                   onSticker={setStickerFor}
+                  onReactions={setReactionsFor}
+                  onReply={c.left ? undefined : startReply}
                   progress={
                     item.m!.clientId
                       ? messenger.progress.get(item.m!.clientId)
@@ -760,7 +775,7 @@ export function ChatScreen({
               ) : null}
             </Pressable>
           ) : null}
-        </View>
+        </GestureHandlerRootView>
         <SafeAreaView edges={['bottom']} style={{backgroundColor: '#f0f2f5'}}>
           <Composer
             ref={composer}
@@ -809,7 +824,11 @@ export function ChatScreen({
         header={
           menuFor && !c.left ? (
             <View style={styles.quick}>
-              {QUICK.map(e => (
+              {[
+                ...QUICK,
+                // My reaction from the full list shows here too, so it can be taken off.
+                ...(reaction && !QUICK.includes(reaction) ? [reaction] : []),
+              ].map(e => (
                 <Pressable
                   key={e}
                   style={[
@@ -823,11 +842,49 @@ export function ChatScreen({
                       .react(m, e)
                       .catch(error => Alert.alert('Messenger', error.message));
                   }}>
-                  <Text style={{fontSize: 26}}>{e}</Text>
+                  <Text style={styles.quickEmoji}>{e}</Text>
                 </Pressable>
               ))}
+              <Pressable
+                style={styles.quickMore}
+                accessibilityLabel="More reactions"
+                onPress={() => {
+                  setEmojiFor(menuFor);
+                  setMenuFor(null);
+                }}>
+                <Ionicons name="add" size={22} color={BRAND.sub} />
+              </Pressable>
             </View>
           ) : null
+        }
+      />
+      <EmojiPicker
+        visible={!!emojiFor}
+        me={me}
+        onClose={() => setEmojiFor(null)}
+        onPick={e => {
+          const m = emojiFor;
+          setEmojiFor(null);
+          if (m)
+            messenger
+              .react(m, e)
+              .catch(error => Alert.alert('Messenger', error.message));
+        }}
+      />
+      <ReactionsSheet
+        // The message as it is now: reactions can change while the list is open.
+        message={
+          reactionsFor
+            ? th.list.find(x => x.id === reactionsFor.id) || reactionsFor
+            : null
+        }
+        me={me}
+        people={messenger.people}
+        onClose={() => setReactionsFor(null)}
+        onRemove={(m, e) =>
+          messenger
+            .react(m, e)
+            .catch(error => Alert.alert('Messenger', error.message))
         }
       />
       <MediaViewer
@@ -1131,12 +1188,22 @@ const styles = StyleSheet.create({
   quick: {
     flexDirection: 'row',
     justifyContent: 'space-around',
+    alignItems: 'center',
     paddingHorizontal: 10,
     paddingBottom: 8,
     borderBottomWidth: 1,
     borderBottomColor: BRAND.line,
   },
-  quickBtn: {padding: 6, borderRadius: 22},
+  quickBtn: {padding: 5, borderRadius: 22},
+  quickEmoji: {fontSize: 25},
+  quickMore: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: BRAND.bg,
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.35)',
