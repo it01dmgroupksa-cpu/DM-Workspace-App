@@ -3,13 +3,14 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  Platform,
   StatusBar,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
 import {useVideoPlayer, VideoView} from 'expo-video';
 import {WebView} from 'react-native-webview';
@@ -134,9 +135,19 @@ export function pdfViewerUrl(url: string) {
 }
 function Pdf({url}: {url: string}) {
   const [loading, setLoading] = useState(true);
+  // A long PDF can make iOS or Android end the page's process (memory): it showed a blank page
+  // that never came back. The viewer opens again instead.
+  const [attempt, setAttempt] = useState(0);
+  const again = () => {
+    setLoading(true);
+    setAttempt(a => a + 1);
+  };
   return (
     <View style={styles.media}>
       <WebView
+        key={attempt}
+        onContentProcessDidTerminate={again}
+        onRenderProcessGone={again}
         source={{uri: pdfViewerUrl(url)}}
         style={styles.web}
         onLoadEnd={() => setLoading(false)}
@@ -168,6 +179,16 @@ export function MediaViewer({
 }) {
   const f = message?.file;
   const pdf = f?.mime === 'application/pdf';
+  // Measured by the app's screen, not inside the Modal: on iPhone a Modal is its own window and
+  // its safe area could come out as nothing, putting Back under the status bar or Dynamic Island
+  // where it can't be pressed.
+  const insets = useSafeAreaInsets();
+  const edges = {
+    paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 20 : 0),
+    paddingBottom: insets.bottom,
+    paddingLeft: insets.left,
+    paddingRight: insets.right,
+  };
   return (
     <Modal
       visible={!!f?.url}
@@ -180,9 +201,7 @@ export function MediaViewer({
       supportedOrientations={['portrait', 'landscape']}>
       <GestureHandlerRootView style={{flex: 1}}>
         <StatusBar barStyle="light-content" />
-        {/* A Modal is its own window on iPhone: its own provider measures the notch and Dynamic Island. */}
-        <SafeAreaProvider>
-        <SafeAreaView style={styles.root}>
+        <View style={[styles.root, edges]}>
           <View style={styles.bar}>
             <Pressable
               onPress={onClose}
@@ -210,8 +229,7 @@ export function MediaViewer({
               <ZoomableImage key={f.url} url={f.url} />
             ) : null}
           </View>
-        </SafeAreaView>
-        </SafeAreaProvider>
+        </View>
       </GestureHandlerRootView>
     </Modal>
   );
