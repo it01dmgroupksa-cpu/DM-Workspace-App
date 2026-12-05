@@ -7,7 +7,19 @@ import {relay} from './api';
 import {EXPO_PROJECT_ID} from './config';
 import {useCalls} from './calls';
 import {openChat} from './navigation';
-import {dismissCallNotifications} from './notify';
+import {
+  dismissCallNotifications,
+  dismissChatNotifications,
+  dismissReadChats,
+} from './notify';
+import {
+  MESSAGE_CATEGORY,
+  REPLY,
+  isMessageAction,
+  messageActions,
+  setLiveMessenger,
+  startNotificationActions,
+} from './notificationActions';
 import {nativeCalls} from './nativeCalls';
 import {callKit, type CallKitAction} from './callKit';
 import {thisDevice} from './device';
@@ -33,6 +45,14 @@ const handled = new Set<string>();
 Notifications.setNotificationHandler({
   handleNotification: async n => {
     const data: any = n.request.content.data || {};
+    // "Reply not sent" always shows, even in the open app.
+    if (data.type === 'reply-notice')
+      return {
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      };
     // Nothing from someone this employee blocked (their direct chat, or a sender the
     // push names).
     const c = messengerRef?.convs.get(data.conversationId);
@@ -52,6 +72,9 @@ Notifications.setNotificationHandler({
     };
   },
 });
+
+// Reply and Mark as read on message notifications, from the app's first moments.
+startNotificationActions();
 
 async function setup() {
   if (Platform.OS === 'android') {
@@ -89,6 +112,10 @@ async function setup() {
       options: {opensAppToForeground: true, isDestructive: true},
     },
   ]);
+  await Notifications.setNotificationCategoryAsync(
+    MESSAGE_CATEGORY,
+    messageActions(),
+  );
   await Notifications.setNotificationCategoryAsync('missed', [
     {
       identifier: 'call-back',
@@ -298,13 +325,10 @@ function parseCallLink(url: string | null) {
   };
 }
 
-// Opening the chat; a call still ringing shows its screen from the live calls.
+// Opening the chat; a call still ringing shows its screen from the live calls. While the
+// app is still starting, the chat opens as soon as the navigation is ready.
 function openCallChat(messenger: Messenger, data: any) {
-  const tryOpen = (left: number) => {
-    if (!openChat(data.conversationId) && left > 0)
-      setTimeout(() => tryOpen(left - 1), 300);
-  };
-  tryOpen(20); // the app may still be starting
+  openChat(data.conversationId);
   if (data.type === 'call') messenger.resync();
 }
 
@@ -332,6 +356,7 @@ export function PushBridge() {
   callsRef.current = calls;
   useEffect(() => {
     messengerRef = messenger;
+    setLiveMessenger(messenger);
     setReportUser(messenger.me);
     // This phone's tokens from last time, until register() confirms them.
     AsyncStorage.multiGet([TOKEN_KEY, VOIP_KEY, FCM_KEY])
@@ -345,12 +370,21 @@ export function PushBridge() {
       .then(register)
       .then(askBatteryOnce)
       .catch(() => console.warn('Push notifications are not available.'));
-    // Back in the app: clear call notifications for calls that are over.
-    const clean = () =>
+    // Back in the app: clear call notifications for calls that are over, and message
+    // notifications of the chat on screen and of chats read meanwhile (on another
+    // device), once the catch-up has the real unread counts.
+    const clean = () => {
       dismissCallNotifications(
         undefined,
         new Set([...messenger.liveCalls.values()].map(c => c.id)),
       );
+      if (messenger.state.active) dismissChatNotifications(messenger.state.active);
+      if (messenger.state.connection === 'online' && !messenger.state.cached)
+        dismissReadChats(id => {
+          const c = messenger.convs.get(id);
+          return c ? c.unread || (c.markedUnread ? 1 : 0) : null;
+        });
+    };
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') setTimeout(clean, 3000); // after the catch-up
     });
@@ -363,10 +397,29 @@ export function PushBridge() {
     });
     return () => {
       messengerRef = null;
+      setLiveMessenger(null);
       sub.remove();
       rotated.remove();
     };
   }, [messenger]);
+
+  // A chat read here or on another device while the app runs: its notifications leave
+  // the tray. Opening a chat counts as reading it.
+  const unreadBefore = useRef(new Map<string, number>());
+  const shownBefore = useRef<string | null>(null);
+  useEffect(() => {
+    const before = unreadBefore.current;
+    const now = new Map<string, number>();
+    for (const c of messenger.convs.values()) {
+      const n = c.unread || 0;
+      now.set(c.id, n);
+      if (!n && (before.get(c.id) || 0) > 0) dismissChatNotifications(c.id);
+    }
+    unreadBefore.current = now;
+    const shown = AppState.currentState === 'active' ? messenger.state.active : null;
+    if (shown && shown !== shownBefore.current) dismissChatNotifications(shown);
+    shownBefore.current = shown;
+  });
 
   useEffect(() => {
     async function handle(response: Notifications.NotificationResponse | null) {
@@ -376,6 +429,13 @@ export function PushBridge() {
       handled.add(once);
       const data: any = response.notification.request.content.data || {};
       if (!data.conversationId) return;
+      // Reply and Mark as read are notificationActions.ts's. Android's Reply opens the
+      // app: into that chat.
+      if (isMessageAction(response)) {
+        if (response.actionIdentifier === REPLY && Platform.OS === 'android')
+          openChat(data.conversationId);
+        return;
+      }
       // "Missed call from X" → Call back.
       if (response.actionIdentifier === 'call-back') {
         dismissCallNotifications(data.callId);
