@@ -13,6 +13,7 @@ import {transient} from './outbox';
 import type {Messenger} from './store';
 import {appName} from '../appName';
 import {t} from './i18n';
+import {clampMessage} from './length';
 
 // Reply and Mark as read on a message notification, like WhatsApp. The panel tags every
 // message push with the "message" category (apps/ceopanel/lib/messenger/push.ts).
@@ -239,8 +240,9 @@ export async function flushReplies() {
   for (const item of await loadQueue()) await deliver(item);
 }
 
+// Never ends inside an emoji (half of one shows as "?").
 const short = (text: string) =>
-  text.length > 200 ? `${text.slice(0, 200)}…` : text;
+  text.length > 200 ? `${clampMessage(text, 200).text}…` : text;
 
 // Messenger running and loaded for the employee whose session this is.
 function usable() {

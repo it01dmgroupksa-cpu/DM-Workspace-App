@@ -2,6 +2,7 @@ import {NativeModules, Platform} from 'react-native';
 import {requireOptionalNativeModule} from 'expo';
 import type {PickedFile} from '../components/Composer';
 import {t} from '../i18n';
+import {clampMessage} from '../length';
 
 // "Share to Durar" from other apps. Android copies the shared files in ShareInbox.kt, the
 // iPhone's share extension (ios/DurarShare) leaves them for SharedInbox.swift; either way
@@ -60,7 +61,7 @@ export function describeShared(s: Shared) {
     n ? t(key, {n}) : '';
   const parts = [count(photos, 'share.photos'), count(videos, 'share.videos'), count(others, 'share.files')].filter(Boolean);
   if (parts.length) return parts.join(t('list.sep')) + (s.text ? t('share.and.message') : '');
-  return s.text.length > 80 ? s.text.slice(0, 80) + '…' : s.text;
+  return s.text.length > 80 ? clampMessage(s.text, 80).text + '…' : s.text;
 }
 
 // The chat picked for a share, until its composer takes it.

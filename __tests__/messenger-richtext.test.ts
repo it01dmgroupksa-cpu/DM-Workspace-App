@@ -170,3 +170,17 @@ describe('which way a message reads', () => {
     expect(runsRtl(rich('@منى أحمد', ['منى أحمد']))).toBe(true);
   });
 });
+
+describe('emoji in formatted text', () => {
+  const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+  it('never splits an emoji between runs (half of one shows as "?")', () => {
+    for (const text of [
+      '*bold 👍* _🫂 hug_ ~❤️~ `👨‍👩‍👧`',
+      '👍*x*👍 0501234567🇸🇦 a@b.co😂',
+      '*😀* _😀_ ~😀~',
+    ]) {
+      const runs = rich(text, []);
+      for (const run of runs) expect(lone.test(run.text)).toBe(false);
+    }
+  });
+});
