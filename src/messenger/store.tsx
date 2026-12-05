@@ -15,13 +15,12 @@ import {cancelRemoteUpload, relay, removeBackground, uploadFile, withStatus} fro
 import {uid} from './format';
 import {
   backoff,
+  createChatCache,
   dropFile,
   keepFile,
-  loadCache,
   loadDirectoryCache,
   loadDrafts,
   loadOutbox,
-  saveCache,
   saveDirectoryCache,
   saveDrafts,
   saveOutbox,
@@ -71,6 +70,24 @@ type CallListener = (call: Call) => void;
 const HEALTHY_AFTER = 30_000;
 // How long a dropped stream may take to come back before "Connecting…" shows.
 const QUIET_RECONNECT = 4_000;
+// The panel writes a heartbeat (": ping") on the stream every 25 seconds. A stream silent
+// for longer than this is dead even if the phone doesn't know yet (Wi-Fi to mobile data
+// leaves the old connection hanging): it is replaced.
+const STALE_AFTER = 45_000;
+const WATCH_EVERY = 10_000;
+// Without a way to see the heartbeat: a catch-up this often while the app is open.
+const CHECK_EVERY = 30_000;
+// The directory is asked for again when the copy on the phone is older than this, or when
+// someone not in it shows up (at most every 5 minutes).
+const DIRECTORY_FRESH = 12 * 3_600_000;
+const DIRECTORY_UNKNOWN = 5 * 60_000;
+// Waits between reconnects after a dropped stream (the first one quick, for a short blip),
+// and between catch-ups while the live stream keeps failing: each 50–100% of this, so phones
+// coming back together don't all retry at the same moment.
+const RECONNECT_STEPS = [1_000, 5_000, 10_000, 20_000, 40_000, 60_000];
+const POLL_STEPS = [5_000, 10_000, 20_000, 40_000, 60_000];
+export const stepDelay = (steps: number[], n: number) =>
+  steps[Math.max(0, Math.min(n, steps.length - 1))] * (0.5 + Math.random() * 0.5);
 
 const DEFAULT_LIMITS: Limits = {
   body: 4000,
@@ -149,31 +166,42 @@ export function createMessenger(me: string, render: () => void) {
     // The live connection dropped; the next catch-up shows "Syncing messages".
     recovering: false,
   };
-  // Every change re-renders and, a moment later, saves the chats to the phone.
+  // Every change to chats or messages re-renders and, a moment later, saves what changed to
+  // the phone (createChatCache writes only the records that changed). Typing, last seen and
+  // upload progress only re-render (render()): nothing to save.
+  const chatCache = createChatCache(me);
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let chatsChanged = false;
   function bump() {
     render();
+    chatsChanged = true;
     if (!saveTimer && state.ready)
       saveTimer = setTimeout(() => {
         saveTimer = null;
-        if (closed) return;
-        const lists = new Map<string, Message[]>();
-        for (const [id, th] of threads)
-          if (th.loaded && !th.newer) lists.set(id, th.list);
-        const known = new Set<string>([me]);
-        for (const c of convs.values()) {
-          if (c.peer) known.add(c.peer);
-          if (c.last) known.add(c.last.sender);
-        }
-        for (const list of lists.values())
-          for (const m of list) known.add(m.sender);
-        saveCache(
-          me,
-          [...convs.values()],
-          [...known].map(u => people.get(u)).filter(Boolean) as Person[],
-          lists,
-        );
+        saveChats();
       }, 2500);
+  }
+  function saveChats() {
+    if (closed || !state.ready) return;
+    const lists = new Map<string, Message[] | null>();
+    for (const [id, th] of threads)
+      if (th.loaded) lists.set(id, th.newer ? null : th.list);
+    const chats = chatsChanged;
+    chatsChanged = false;
+    chatCache.save({
+      convs,
+      threads: lists,
+      chats,
+      people: users =>
+        [...users].map(u => people.get(u)).filter(Boolean) as Person[],
+    });
+  }
+  // Leaving the app: what waits to be saved is saved now (the phone may stop the app).
+  function flushSave() {
+    if (!saveTimer) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    saveChats();
   }
   // ---------- outgoing queue ----------
   let outbox: OutItem[] = [];
@@ -204,8 +232,13 @@ export function createMessenger(me: string, render: () => void) {
   let failures = 0;
   let healthy: ReturnType<typeof setTimeout> | null = null;
   let grace: ReturnType<typeof setTimeout> | null = null;
-  let poll: ReturnType<typeof setInterval> | null = null;
+  let poll: ReturnType<typeof setTimeout> | null = null;
+  let polls = 0; // catch-ups since the live stream started failing (their waits grow)
   let retry: ReturnType<typeof setTimeout> | null = null;
+  // When the current stream last received anything (a heartbeat included), and the timer
+  // that checks it is still alive.
+  let heardAt = 0;
+  let watchdog: ReturnType<typeof setInterval> | null = null;
   let closed = false;
 
   const thread = (id: string) => {
@@ -264,6 +297,7 @@ export function createMessenger(me: string, render: () => void) {
     const c = convs.get(m.conversationId);
     if (!c) return refreshConv(m.conversationId);
     if (hidden.has(m.id)) return;
+    notePerson(m.sender);
     const th = thread(m.conversationId);
     const known = th.list.some(x => x.id === m.id);
     const fresh =
@@ -326,11 +360,11 @@ export function createMessenger(me: string, render: () => void) {
       user,
       setTimeout(() => {
         map.delete(user);
-        bump();
+        render();
       }, 5000),
     );
     typing.set(conversationId, map);
-    bump();
+    render(); // nothing to save
   }
   function onRead({conversationId, user, readAt, deliveredAt}: any) {
     const c = convs.get(conversationId);
@@ -362,6 +396,7 @@ export function createMessenger(me: string, render: () => void) {
         conversationId: id,
       });
       mergeConv(conversation);
+      notePerson(conversation.peer);
       members.delete(id); // membership may have changed
       if (id === state.active) loadPins(id);
       bump();
@@ -424,9 +459,57 @@ export function createMessenger(me: string, render: () => void) {
     stream = null;
     if (healthy) clearTimeout(healthy);
     healthy = null;
+    stopWatching();
     if (!s) return;
     s.removeAllEventListeners();
     s.close();
+  }
+  // Whether the stream still works. react-native-sse passes everything the panel writes to
+  // its _handleEvent, the heartbeat comments included (it dispatches no event for a comment),
+  // so that is where the stream is heard; nothing heard for STALE_AFTER: it is replaced.
+  // Should a later react-native-sse not have _handleEvent, a catch-up every CHECK_EVERY
+  // while the app is open stands in (and a failed one replaces the stream).
+  function watch(source: EventSource<any>) {
+    stopWatching();
+    heardAt = Date.now();
+    const s = source as any;
+    const hears = typeof s._handleEvent === 'function';
+    if (hears) {
+      const handle = s._handleEvent;
+      s._handleEvent = function (this: unknown, response: string) {
+        if (stream === source) heardAt = Date.now();
+        return handle.call(this, response);
+      };
+    }
+    let checkedAt = Date.now();
+    watchdog = setInterval(() => {
+      if (stream !== source || !state.foreground || closed) return;
+      const silent = Date.now() - heardAt > STALE_AFTER;
+      if (hears ? silent : !streamUp && silent) return stale('silent');
+      if (!hears && streamUp && Date.now() - checkedAt >= CHECK_EVERY) {
+        checkedAt = Date.now();
+        resync().then(ok => {
+          if (!ok && stream === source) stale('check-failed');
+        });
+      }
+    }, WATCH_EVERY);
+  }
+  function stopWatching() {
+    if (watchdog) clearInterval(watchdog);
+    watchdog = null;
+  }
+  // The stream looks open but nothing arrives: "Connecting…" at once, a catch-up for what
+  // may have been missed, and a new stream (as after a drop, so a stream that keeps going
+  // silent backs off too).
+  function stale(why: string) {
+    endStream(why);
+    streamUp = false;
+    state.recovering = true;
+    if (grace) clearTimeout(grace);
+    grace = null;
+    setConnection();
+    reconnectLater();
+    resync();
   }
   let attempt = 0;
   let lastEnd = 'start';
@@ -460,6 +543,7 @@ export function createMessenger(me: string, render: () => void) {
       timeoutBeforeConnection: 0,
     });
     stream = source;
+    watch(source);
     const data = (e: any) => {
       try {
         return JSON.parse(e.data || '{}');
@@ -477,9 +561,11 @@ export function createMessenger(me: string, render: () => void) {
       }, HEALTHY_AFTER);
       if (grace) clearTimeout(grace);
       grace = null;
+      heardAt = Date.now();
       streamUp = true;
       setConnection();
       stopPolling();
+      polls = 0;
       resync();
       kick(true); // the server is reachable: send what's waiting
     });
@@ -504,6 +590,7 @@ export function createMessenger(me: string, render: () => void) {
       source.removeAllEventListeners();
       source.close();
       stream = null;
+      stopWatching();
       streamUp = false;
       state.recovering = true;
       if (healthy) clearTimeout(healthy);
@@ -524,21 +611,34 @@ export function createMessenger(me: string, render: () => void) {
     failures += 1;
     if (failures >= 3) startPolling();
     if (retry) clearTimeout(retry);
-    // With jitter, so many phones coming back at once don't reconnect in lockstep.
-    retry = setTimeout(
-      connect,
-      Math.min(30_000, 1000 * 2 ** Math.min(failures, 5)) *
-        (0.5 + Math.random() * 0.5),
-    );
+    // 1 s, then 5, 10, 20, 40 and 60 s at most (RECONNECT_STEPS), with jitter.
+    retry = setTimeout(connect, stepDelay(RECONNECT_STEPS, failures - 1));
   }
+  // While the live stream keeps failing, catch-ups bring new messages: 5 s apart, then 10,
+  // 20, 40 and 60 s at most (POLL_STEPS), only while the app is open. The network coming
+  // back or changing, or the app reopening, starts again at 5 s.
   function startPolling() {
-    if (!poll) poll = setInterval(resync, 5000);
+    if (poll || closed || !state.foreground) return;
+    poll = setTimeout(() => {
+      poll = null;
+      if (closed || !state.foreground || streamUp) return;
+      polls += 1;
+      resync();
+      startPolling();
+    }, stepDelay(POLL_STEPS, polls));
   }
   function stopPolling() {
-    if (poll) clearInterval(poll);
+    if (poll) clearTimeout(poll);
     poll = null;
   }
-  let resyncing: Promise<void> | null = null;
+  // Starts over: the network came back or changed, or the app reopened.
+  function resetBackoff() {
+    failures = 0;
+    polls = 0;
+    stopPolling();
+  }
+  // Whether the catch-up reached the server.
+  let resyncing: Promise<boolean> | null = null;
   function resync() {
     // One catch-up at a time; a second request joins the one running.
     if (!resyncing)
@@ -579,8 +679,9 @@ export function createMessenger(me: string, render: () => void) {
         calls.filter(c => !newer(c.id)).forEach(onCall);
       }
       bump();
+      return true;
     } catch {
-      /* next tick */
+      return false; // next tick
     }
   }
   // In the background the stream closes, so the panel sends push notifications instead.
@@ -589,14 +690,16 @@ export function createMessenger(me: string, render: () => void) {
     if (foreground === state.foreground) return;
     state.foreground = foreground;
     if (foreground) {
-      failures = 0;
+      resetBackoff();
       connect();
+      if (state.ready && !state.cached) loadDirectory(); // only when the saved copy is old
       if (!state.agent) loadAgent();
       delivered();
       if (state.active) markRead(state.active);
       // Back after hours away: the open chat's photos and files get working links.
       if (state.active) refreshLinks(state.active);
     } else {
+      flushSave();
       endStream('background');
       if (grace) clearTimeout(grace);
       grace = null;
@@ -606,17 +709,30 @@ export function createMessenger(me: string, render: () => void) {
       if (retry) clearTimeout(retry);
     }
   });
-  // The phone's network went away or came back (Wi-Fi to mobile data, airplane mode).
+  // The phone's network went away, came back or changed (Wi-Fi to mobile data, airplane
+  // mode). A change leaves the old stream hanging on the network that went away, looking
+  // open while nothing arrives: a new stream and a catch-up at once, "Connecting…" meanwhile.
+  let networkType: string | null = null; // null until NetInfo first answers
   const netinfo = NetInfo.addEventListener(info => {
     const up = info.isConnected !== false && info.isInternetReachable !== false;
-    if (up === network) return;
+    const type = String(info.type ?? 'unknown');
+    const switched = up && network && networkType !== null && type !== networkType;
+    if (up) networkType = type;
+    if (up === network && !switched) return;
     network = up;
     setConnection();
     if (up && state.foreground) {
-      failures = 0;
+      resetBackoff();
       if (!state.ready || state.cached) start();
       else {
-        if (!stream) connect();
+        endStream('network');
+        streamUp = false;
+        state.recovering = true;
+        if (grace) clearTimeout(grace);
+        grace = null;
+        setConnection();
+        connect();
+        resync();
         if (!state.agent) loadAgent();
       }
       kick(true);
@@ -636,7 +752,7 @@ export function createMessenger(me: string, render: () => void) {
     if (restored) return;
     restored = true;
     const [cache, saved, queued, blockedList] = await Promise.all([
-      loadCache(me),
+      chatCache.load(),
       loadDrafts(me),
       loadOutbox(me),
       loadBlocked(me),
@@ -737,15 +853,41 @@ export function createMessenger(me: string, render: () => void) {
       /* the chat stays a normal Messenger chat until the next start */
     }
   }
-  async function loadDirectory() {
-    try {
-      const {people: list} = await relay<{people: Person[]}>('directory');
-      for (const p of list) people.set(p.user, p);
-      saveDirectoryCache(me, list);
-      bump();
-    } catch {
-      /* the list still works with the people already known */
-    }
+  // The whole staff directory: asked for only when the phone's copy is older than 12 hours,
+  // or always with force (pull to refresh, someone unknown). The saved copy shows meanwhile.
+  // The panel's directory operation has no "changed since": it is the full list each time.
+  let directoryAt = 0; // when the phone's copy came from the server (ms)
+  let directoryLoading: Promise<void> | null = null;
+  function loadDirectory(force = false): Promise<void> {
+    if (directoryLoading) return directoryLoading;
+    if (!force && Date.now() - directoryAt < DIRECTORY_FRESH) return Promise.resolve();
+    directoryLoading = (async () => {
+      try {
+        const {people: list} = await relay<{people: Person[]}>('directory');
+        if (closed) return;
+        for (const p of list) people.set(p.user, p);
+        directoryAt = Date.now();
+        saveDirectoryCache(me, list, directoryAt);
+        bump();
+      } catch {
+        /* the list still works with the people already known */
+      } finally {
+        directoryLoading = null;
+      }
+    })();
+    return directoryLoading;
+  }
+  // Someone not in the phone's directory (a new colleague): the directory is asked for again,
+  // at most every 5 minutes and once for each such person.
+  const unknownAsked = new Set<string>();
+  let unknownAt = 0;
+  function notePerson(user?: string | null) {
+    if (!user || user === me || user === ASSISTANT || people.has(user) || unknownAsked.has(user))
+      return;
+    if (!state.ready || state.cached || Date.now() - unknownAt < DIRECTORY_UNKNOWN) return;
+    unknownAsked.add(user);
+    unknownAt = Date.now();
+    loadDirectory(true);
   }
   async function loadMessages(id: string, mode: Mode = 'latest') {
     const th = thread(id);
@@ -1624,7 +1766,7 @@ export function createMessenger(me: string, render: () => void) {
       const {lastSeen} = await relay('presence', {users});
       for (const [user, at] of Object.entries(lastSeen))
         if (people.has(user)) people.get(user)!.lastSeenAt = at as string;
-      bump();
+      render(); // last seen isn't saved by itself
     } catch {
       /* best effort */
     }
@@ -1636,7 +1778,9 @@ export function createMessenger(me: string, render: () => void) {
   async function restoreLists() {
     const [saved] = await Promise.all([loadDirectoryCache(me), loadAvatars()]);
     if (closed) return;
-    for (const p of saved) if (!people.has(p.user)) people.set(p.user, p);
+    for (const p of saved.people) if (!people.has(p.user)) people.set(p.user, p);
+    // An empty saved copy counts as old: the server is asked.
+    if (saved.people.length && saved.at <= Date.now()) directoryAt = saved.at;
   }
   // The green dots in the chat list: everyone with a direct chat, in one call per 500 (the
   // panel's limit). The list asks every minute while it shows; a quick look back from a

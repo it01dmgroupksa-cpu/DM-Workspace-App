@@ -121,6 +121,8 @@ export function NewChatScreen({
             multiple={multiple}
             selected={selected}
             onToggle={toggle}
+            version={messenger.peopleVersion()}
+            onRefresh={() => messenger.loadDirectory(true)}
           />
         )}
         {multiple && selected.length ? (

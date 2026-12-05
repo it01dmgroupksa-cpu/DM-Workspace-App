@@ -24,6 +24,7 @@ import {saveFile} from '../downloads';
 import {useMessengerActions} from '../store';
 import {ChatImage, mediaLength} from './ChatImage';
 import {selectable} from '../selection';
+import {META_FONT_LIMIT, useBubbleSizes} from './bubbleSizes';
 
 // Which link of a file a picture shows: the photo itself, or a video's poster frame.
 const photoLink = (file: FileInfo) => file.url;
@@ -74,6 +75,7 @@ function PendingMedia({
 }) {
   const uri = m.upload!.uri;
   const video = /^video\//.test(m.upload!.mime);
+  const {media} = useBubbleSizes();
   const [ratio, setRatio] = React.useState(video ? 1.78 : 1.33);
   // Android's image loader draws a frame of a video file on the phone. iOS's would read the
   // whole video into memory and fail, so an iPhone shows a camera icon until the panel's poster.
@@ -94,7 +96,7 @@ function PendingMedia({
   const C = 2 * Math.PI * R;
   const pct = progress !== undefined && progress < 1 ? progress : undefined;
   return (
-    <View style={[styles.image, styles.pending, {aspectRatio: ratio}]}>
+    <View style={[styles.image, styles.pending, {width: media, aspectRatio: ratio}]}>
       {video && noFrame ? (
         <View style={[StyleSheet.absoluteFill, styles.pendingVideo]}>
           <Ionicons name="videocam" size={40} color="rgba(255,255,255,0.7)" />
@@ -211,6 +213,8 @@ const BubbleContent = memo(function BubbleContent({
 }: Omit<Props, 'selected'>) {
   // Links expire: a download asks for a working one first.
   const actions = useMessengerActions();
+  // Photo, video and file widths from the screen (shared by every bubble).
+  const {media} = useBubbleSizes();
   // An approval card from the CEO agent: its own bubble with Approve / Reject.
   if (m.sender === ASSISTANT && m.agent?.requestId && !m.deleted) return <AgentCard m={m} />;
   // An air ticket sent for the CEO's approval.
@@ -253,7 +257,9 @@ const BubbleContent = memo(function BubbleContent({
               ]}>
               {text}
             </Text>
-            <Text style={styles.sysTime}>{time(m.createdAt)}</Text>
+            <Text style={styles.sysTime} maxFontSizeMultiplier={META_FONT_LIMIT}>
+              {time(m.createdAt)}
+            </Text>
           </View>
         </Pressable>
       );
@@ -335,7 +341,9 @@ const BubbleContent = memo(function BubbleContent({
           ) : null}
           <View style={[styles.stickerMeta, mine ? {right: 2} : {left: 2}]}>
             {m.forwarded ? <Ionicons name="arrow-redo" size={11} color="#fff" /> : null}
-            <Text style={styles.stickerTime}>{time(m.createdAt)}</Text>
+            <Text style={styles.stickerTime} maxFontSizeMultiplier={META_FONT_LIMIT}>
+              {time(m.createdAt)}
+            </Text>
             {mine ? <Ticks state={state} /> : null}
           </View>
           {progress !== undefined && !m.failed ? (
@@ -440,7 +448,7 @@ const BubbleContent = memo(function BubbleContent({
             {pendingMedia ? (
               <PendingMedia m={m} progress={progress} onRetry={onRetry} />
             ) : f && !f.url ? (
-              <View style={styles.file}>
+              <View style={[styles.file, {width: media}]}>
                 <Ionicons
                   name={m.failed ? 'alert-circle' : 'cloud-upload-outline'}
                   size={20}
@@ -479,6 +487,7 @@ const BubbleContent = memo(function BubbleContent({
                   style={[
                     styles.image,
                     {
+                      width: media,
                       aspectRatio:
                         f.width && f.height
                           ? Math.max(0.6, Math.min(1.8, f.width / f.height))
@@ -497,6 +506,7 @@ const BubbleContent = memo(function BubbleContent({
                 delayLongPress={HOLD}
                 style={[
                   styles.video,
+                  {width: media},
                   f.width && f.height
                     ? {height: undefined, aspectRatio: Math.max(0.6, Math.min(1.8, f.width / f.height))}
                     : null,
@@ -530,7 +540,7 @@ const BubbleContent = memo(function BubbleContent({
             ) : f ? (
               // A PDF opens in Messenger's viewer; another file is saved only when the panel allows it.
               <Pressable
-                style={styles.file}
+                style={[styles.file, {width: media}]}
                 onLongPress={hold}
                 delayLongPress={HOLD}
                 onPress={() =>
@@ -584,9 +594,13 @@ const BubbleContent = memo(function BubbleContent({
         )}
         <View style={styles.meta}>
           {m.editedAt && !m.deleted ? (
-            <Text style={styles.metaText}>edited</Text>
+            <Text style={styles.metaText} maxFontSizeMultiplier={META_FONT_LIMIT}>
+              edited
+            </Text>
           ) : null}
-          <Text style={styles.metaText}>{time(m.createdAt)}</Text>
+          <Text style={styles.metaText} maxFontSizeMultiplier={META_FONT_LIMIT}>
+            {time(m.createdAt)}
+          </Text>
           {mine ? <Ticks state={state} /> : null}
         </View>
         {m.failed ? (
@@ -649,7 +663,7 @@ const styles = StyleSheet.create({
   who: {fontSize: 13, fontWeight: '700', marginBottom: 2},
   deleted: {fontStyle: 'italic', color: BRAND.muted},
   tag: {flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2},
-  tagText: {fontSize: 11.5, fontWeight: '600', color: BRAND.accent},
+  tagText: {fontSize: 11.5, fontWeight: '600', color: BRAND.accent, flexShrink: 1},
   quote: {
     borderLeftWidth: 3,
     borderLeftColor: BRAND.accent,
@@ -661,13 +675,11 @@ const styles = StyleSheet.create({
   quoteWho: {fontWeight: '700', color: BRAND.accent, fontSize: 12.5},
   quoteText: {color: BRAND.sub, fontSize: 13},
   image: {
-    width: 240,
     borderRadius: 8,
     marginBottom: 3,
     backgroundColor: '#dde3e6',
   },
   video: {
-    width: 240,
     height: 150,
     borderRadius: 8,
     backgroundColor: '#1f2c33',
@@ -716,7 +728,6 @@ const styles = StyleSheet.create({
     padding: 8,
     borderRadius: 8,
     backgroundColor: 'rgba(0,0,0,0.05)',
-    width: 240,
     marginBottom: 3,
   },
   fileName: {color: BRAND.text, fontWeight: '600', flexShrink: 1},

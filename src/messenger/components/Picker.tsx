@@ -32,6 +32,8 @@ export function Picker({
   multiple,
   selected,
   onToggle,
+  version,
+  onRefresh,
 }: {
   people: Map<string, Person>;
   me: string;
@@ -40,8 +42,21 @@ export function Picker({
   multiple: boolean;
   selected: Target[];
   onToggle: (t: Target) => void;
+  // Changes when people were added or renamed (the people map itself stays the same).
+  version?: number;
+  // Pull to refresh: asks the panel for the directory again.
+  onRefresh?: () => Promise<unknown>;
 }) {
   const [q, setQ] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = onRefresh
+    ? () => {
+        setRefreshing(true);
+        onRefresh()
+          .catch(() => {})
+          .finally(() => setRefreshing(false));
+      }
+    : undefined;
   const rows = useMemo(() => {
     const query = q.trim().toLowerCase();
     const list: Row[] = [];
@@ -87,7 +102,8 @@ export function Picker({
         person: p,
       });
     return list;
-  }, [q, people, chats, me, exclude]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, people, chats, me, exclude, version]);
   const isOn = (t: Target) =>
     selected.some(s =>
       t.user ? s.user === t.user : s.conversationId === t.conversationId,
@@ -109,6 +125,8 @@ export function Picker({
         keyExtractor={r => r.key}
         keyboardShouldPersistTaps="handled"
         initialNumToRender={20}
+        onRefresh={refresh}
+        refreshing={refreshing}
         ListEmptyComponent={<Text style={styles.empty}>No one found.</Text>}
         renderItem={({item}) => (
           <Pressable style={styles.row} onPress={() => onToggle(item.target)}>
