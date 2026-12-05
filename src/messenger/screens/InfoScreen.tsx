@@ -24,6 +24,7 @@ import type {Person} from '../types';
 import {Avatar} from '../components/Avatar';
 import {Sheet, type SheetItem} from '../components/Sheet';
 import {ReportModal, type ReportTarget} from '../components/ReportModal';
+import {MediaRow} from './MediaScreen';
 
 type Member = {user: string; role: 'admin' | 'member'};
 
@@ -297,6 +298,11 @@ export function InfoScreen({
             <Text style={styles.rowText}>{c.description}</Text>
           </View>
         ) : null}
+
+        <MediaRow
+          conversationId={id}
+          onOpen={() => navigation.navigate('Media', {id})}
+        />
 
         {c.kind === 'group' ? (
           <View style={styles.card}>

@@ -5,6 +5,8 @@ export type MessengerStack = {
   Chats: undefined;
   Chat: {id: string; focus?: string};
   Info: {id: string};
+  // A chat's "Media, links and docs" (from contact or group info).
+  Media: {id: string; tab?: 'media' | 'docs' | 'links'};
   NewChat: {group?: boolean; addTo?: string};
   // "Call check": what on this phone can stop calls ringing (Android).
   Diagnostics: undefined;
