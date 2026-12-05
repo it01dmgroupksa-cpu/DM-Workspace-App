@@ -46,8 +46,9 @@ export function StickerTray({
   onSend: (sticker: Sticker) => void;
   onCutout?: (file: {uri: string; mime: string}) => Promise<{uri: string; mime: string}>;
 }) {
+  // Opens on the company set; without one, on Recent, then on the Emoji pack.
   const [tab, setTab] = useState<StickerTab>(() =>
-    library.list('recent').length ? 'recent' : library.list('company').length ? 'company' : 'pack',
+    library.list('company').length ? 'company' : library.list('recent').length ? 'recent' : 'pack',
   );
   const [making, setMaking] = useState(false);
   const {width} = useWindowDimensions();
