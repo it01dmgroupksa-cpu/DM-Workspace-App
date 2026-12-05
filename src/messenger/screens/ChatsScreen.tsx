@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  AppState,
   FlatList,
   Platform,
   Pressable,
@@ -27,7 +28,7 @@ import {SafeAreaView} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
 import type {StackScreenProps} from '@react-navigation/stack';
 import {relay} from '../api';
-import {BRAND} from '../config';
+import {ASSISTANT, BRAND} from '../config';
 import {
   chatMatches,
   convTitle,
@@ -49,6 +50,8 @@ import type {Conversation, Person} from '../types';
 import {Avatar} from '../components/Avatar';
 import {Sheet, type SheetItem} from '../components/Sheet';
 import {ConnectionBar} from '../components/ConnectionBar';
+import {useCallHistory} from '../callHistory';
+import {CallsList} from './CallsList';
 
 type Hit = {
   id: string;
@@ -76,6 +79,40 @@ export function ChatsScreen({
   // A message search on its way: "Searching…" instead of "No chats found."
   const [searching, setSearching] = useState(false);
   const list = useRef<FlatList<Conversation>>(null);
+  // Chats | Calls, as in WhatsApp. The call history loads with the list, for the badge.
+  const [tab, setTab] = useState<'chats' | 'calls'>('chats');
+  const history = useCallHistory(messenger);
+  const {markSeen, missed} = history;
+  // Looking at the Calls tab clears its badge (and keeps it clear while it shows).
+  useEffect(() => {
+    if (tab === 'calls' && missed) markSeen();
+  }, [tab, missed, markSeen]);
+
+  // Fresh green dots: while the list shows and the app is in front, the direct chats'
+  // last seen every minute (the dot means "seen in the last 70 seconds").
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const update = () => {
+      const on = navigation.isFocused() && AppState.currentState === 'active';
+      if (on && !timer) {
+        messenger.refreshListPresence();
+        timer = setInterval(() => messenger.refreshListPresence(), 60_000);
+      } else if (!on && timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    update();
+    const offFocus = navigation.addListener('focus', update);
+    const offBlur = navigation.addListener('blur', update);
+    const app = AppState.addEventListener('change', update);
+    return () => {
+      if (timer) clearInterval(timer);
+      offFocus();
+      offBlur();
+      app.remove();
+    };
+  }, [messenger, navigation]);
 
   // Messages matching the search, from the panel, a moment after typing stops.
   useEffect(() => {
@@ -102,6 +139,31 @@ export function ChatsScreen({
   const openChat = useCallback(
     (id: string) => navigation.navigate('Chat', {id}),
     [navigation],
+  );
+  // A colleague from the directory: their chat, started now if there is none yet.
+  const opening = useRef(false);
+  const openPerson = useCallback(
+    async (user: string) => {
+      if (opening.current) return;
+      opening.current = true;
+      try {
+        navigation.navigate('Chat', {id: await messenger.openDirect(user)});
+      } catch (e: any) {
+        Alert.alert('Messenger', e.message);
+      } finally {
+        opening.current = false;
+      }
+    },
+    [messenger, navigation],
+  );
+  // A row in the Calls tab: its chat (a direct one is opened again if the phone lost it).
+  const openCallChat = useCallback(
+    (conversationId: string, peer: string | null) => {
+      if (messenger.convs.has(conversationId)) openChat(conversationId);
+      else if (peer) openPerson(peer);
+      else Alert.alert('Messenger', "You're no longer in this group.");
+    },
+    [messenger, openChat, openPerson],
   );
   const openMenu = useCallback(
     (id: string) => {
@@ -156,6 +218,27 @@ export function ChatsScreen({
       );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, q, archived, filter]);
+  // Searching: colleagues from the directory with no chat yet, by name, job or department.
+  const contacts = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    if (!query) return [];
+    const direct = new Set<string>();
+    for (const c of messenger.convs.values())
+      if (c.kind === 'direct' && c.peer) direct.add(c.peer);
+    return [...messenger.people.values()]
+      .filter(
+        p =>
+          p.user !== me &&
+          p.user !== ASSISTANT &&
+          !direct.has(p.user) &&
+          `${p.name} ${p.department || ''} ${p.designation || ''}`
+            .toLowerCase()
+            .includes(query),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 50);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version, q]);
   // The Archived row: how many archived chats are unread, as in WhatsApp.
   const archivedInfo = useMemo(() => {
     const all = [...messenger.convs.values()].filter(c => c.archived);
@@ -328,7 +411,10 @@ export function ChatsScreen({
         {/* Tapping the title goes back to the top of the list. */}
         <Pressable
           style={styles.flex}
-          onPress={() => list.current?.scrollToOffset({offset: 0, animated: true})}
+          onPress={() =>
+            tab === 'chats' &&
+            list.current?.scrollToOffset({offset: 0, animated: true})
+          }
           accessibilityRole="header"
           accessibilityHint="Scrolls to the top">
           <Text style={styles.heading}>{archived ? 'Archived' : 'Messenger'}</Text>
@@ -343,156 +429,213 @@ export function ChatsScreen({
           </Pressable>
         ) : null}
       </View>
-      <ConnectionBar messenger={messenger} />
-      <GestureHandlerRootView style={styles.list}>
-        <View style={styles.search}>
-          <Ionicons name="search" size={18} color={BRAND.muted} />
-          <TextInput
-            style={styles.input}
-            value={q}
-            onChangeText={setQ}
-            placeholder="Search chats and messages"
-            placeholderTextColor={BRAND.muted}
-          />
-          {q ? (
+      {!archived ? (
+        <View style={styles.tabs} accessibilityRole="tablist">
+          {TABS.map(t => (
             <Pressable
-              onPress={() => setQ('')}
-              accessibilityLabel="Clear search">
-              <Ionicons name="close-circle" size={18} color={BRAND.muted} />
+              key={t.key}
+              onPress={() => setTab(t.key)}
+              style={[styles.tab, tab === t.key && styles.tabOn]}
+              accessibilityRole="tab"
+              accessibilityState={{selected: tab === t.key}}
+              accessibilityLabel={
+                t.key === 'calls' && missed
+                  ? `Calls, ${missed} missed`
+                  : t.label
+              }>
+              <Text style={[styles.tabText, tab === t.key && styles.tabTextOn]}>
+                {t.label}
+              </Text>
+              {t.key === 'calls' && missed ? (
+                <Text style={styles.tabBadge}>{missed > 99 ? '99+' : missed}</Text>
+              ) : null}
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      <ConnectionBar messenger={messenger} />
+      {tab === 'calls' && !archived ? (
+        <CallsList messenger={messenger} history={history} onOpen={openCallChat} />
+      ) : (
+        <GestureHandlerRootView style={styles.list}>
+          <View style={styles.search}>
+            <Ionicons name="search" size={18} color={BRAND.muted} />
+            <TextInput
+              style={styles.input}
+              value={q}
+              onChangeText={setQ}
+              placeholder="Search chats, people and messages"
+              placeholderTextColor={BRAND.muted}
+            />
+            {q ? (
+              <Pressable
+                onPress={() => setQ('')}
+                accessibilityLabel="Clear search">
+                <Ionicons name="close-circle" size={18} color={BRAND.muted} />
+              </Pressable>
+            ) : null}
+          </View>
+          {!q ? (
+            <View style={styles.chips} accessibilityRole="tablist">
+              {FILTERS.map(f => (
+                <Pressable
+                  key={f.key}
+                  onPress={() => setFilter(f.key)}
+                  style={[styles.chip, filter === f.key && styles.chipOn]}
+                  accessibilityRole="tab"
+                  accessibilityState={{selected: filter === f.key}}>
+                  <Text
+                    style={[styles.chipText, filter === f.key && styles.chipTextOn]}>
+                    {f.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          <FlatList
+            ref={list}
+            data={chats}
+            keyExtractor={c => c.id}
+            renderItem={renderChat}
+            extraData={version}
+            keyboardShouldPersistTaps="handled"
+            initialNumToRender={14}
+            maxToRenderPerBatch={10}
+            windowSize={9}
+            removeClippedSubviews={Platform.OS === 'android'}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={async () => {
+                  setRefreshing(true);
+                  // Never spin forever: a catch-up that hangs gives up after 10 s.
+                  await Promise.race([
+                    messenger.resync(),
+                    new Promise(resolve => setTimeout(resolve, 10_000)),
+                  ]);
+                  setRefreshing(false);
+                }}
+              />
+            }
+            ListHeaderComponent={
+              q && chats.length && (contacts.length || hits.length) ? (
+                <Text style={styles.section}>Chats</Text>
+              ) : !archived && !q && filter === 'all' && archivedInfo.count ? (
+                <Pressable
+                  style={styles.archivedRow}
+                  onPress={() => setArchived(true)}
+                  accessibilityLabel={`Archived, ${archivedInfo.unread} unread`}>
+                  <Ionicons name="archive-outline" size={20} color={BRAND.sub} />
+                  <Text style={styles.archivedText}>Archived</Text>
+                  {archivedInfo.unread ? (
+                    <Text style={[styles.when, {color: BRAND.accent, fontWeight: '700'}]}>
+                      {archivedInfo.unread}
+                    </Text>
+                  ) : null}
+                </Pressable>
+              ) : null
+            }
+            ListFooterComponent={
+              <>
+                {contacts.length ? (
+                  <View>
+                    <Text style={styles.section}>Contacts</Text>
+                    {contacts.map(p => (
+                      <Pressable
+                        key={p.user}
+                        style={({pressed}) => [
+                          styles.row,
+                          pressed && {backgroundColor: BRAND.bg},
+                        ]}
+                        onPress={() => openPerson(p.user)}
+                        accessibilityLabel={`Contact: ${p.name}`}>
+                        <Avatar person={p} />
+                        <View style={styles.body}>
+                          <Text style={styles.name} numberOfLines={1}>
+                            {p.name}
+                          </Text>
+                          <Text style={styles.preview} numberOfLines={1}>
+                            {[p.designation, p.department].filter(Boolean).join(' · ')}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
+                {searching ? (
+                  <View style={styles.searching}>
+                    <ActivityIndicator size="small" color={BRAND.muted} />
+                    <Text style={styles.when}>Searching messages…</Text>
+                  </View>
+                ) : hits.length ? (
+                  <View>
+                    <Text style={styles.section}>Messages</Text>
+                    {hits.map(h => {
+                      const c = messenger.convs.get(h.conversationId);
+                      return (
+                        <Pressable
+                          key={h.id}
+                          style={styles.hit}
+                          onPress={() =>
+                            navigation.navigate('Chat', {
+                              id: h.conversationId,
+                              focus: h.id,
+                            })
+                          }>
+                          <Text style={styles.hitWho} numberOfLines={1}>
+                            {c ? convTitle(c, messenger.people) : ''} ·{' '}
+                            {h.sender === me
+                              ? 'You'
+                              : personOf(messenger.people, h.sender).name}
+                          </Text>
+                          <Text style={styles.preview} numberOfLines={2}>
+                            {h.body}
+                          </Text>
+                          <Text style={styles.when}>
+                            {dayLabel(h.createdAt)} {time(h.createdAt)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : null}
+              </>
+            }
+            ListEmptyComponent={
+              searching || hits.length || contacts.length ? null : q ? (
+                <Text style={styles.empty}>No chats, people or messages found.</Text>
+              ) : archived ? (
+                <Text style={styles.empty}>No archived chats.</Text>
+              ) : filter !== 'all' ? (
+                <Text style={styles.empty}>
+                  {filter === 'unread' ? 'No unread chats.' : 'No groups yet.'}
+                </Text>
+              ) : (
+                <View style={styles.emptyBox}>
+                  <Ionicons name="chatbubbles-outline" size={48} color={BRAND.muted} />
+                  <Text style={styles.emptyTitle}>No chats yet</Text>
+                  <Text style={styles.empty}>
+                    Message a colleague or start a group.
+                  </Text>
+                  <Pressable
+                    style={styles.startButton}
+                    onPress={() => setNewMenu(true)}>
+                    <Text style={styles.startText}>Start a chat</Text>
+                  </Pressable>
+                </View>
+              )
+            }
+          />
+          {!archived ? (
+            <Pressable
+              style={styles.fab}
+              onPress={() => setNewMenu(true)}
+              accessibilityLabel="New chat">
+              <Ionicons name="chatbubble-ellipses" size={24} color="#fff" />
             </Pressable>
           ) : null}
-        </View>
-        {!q ? (
-          <View style={styles.chips} accessibilityRole="tablist">
-            {FILTERS.map(f => (
-              <Pressable
-                key={f.key}
-                onPress={() => setFilter(f.key)}
-                style={[styles.chip, filter === f.key && styles.chipOn]}
-                accessibilityRole="tab"
-                accessibilityState={{selected: filter === f.key}}>
-                <Text
-                  style={[styles.chipText, filter === f.key && styles.chipTextOn]}>
-                  {f.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-        <FlatList
-          ref={list}
-          data={chats}
-          keyExtractor={c => c.id}
-          renderItem={renderChat}
-          extraData={version}
-          keyboardShouldPersistTaps="handled"
-          initialNumToRender={14}
-          maxToRenderPerBatch={10}
-          windowSize={9}
-          removeClippedSubviews={Platform.OS === 'android'}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={async () => {
-                setRefreshing(true);
-                // Never spin forever: a catch-up that hangs gives up after 10 s.
-                await Promise.race([
-                  messenger.resync(),
-                  new Promise(resolve => setTimeout(resolve, 10_000)),
-                ]);
-                setRefreshing(false);
-              }}
-            />
-          }
-          ListHeaderComponent={
-            !archived && !q && filter === 'all' && archivedInfo.count ? (
-              <Pressable
-                style={styles.archivedRow}
-                onPress={() => setArchived(true)}
-                accessibilityLabel={`Archived, ${archivedInfo.unread} unread`}>
-                <Ionicons name="archive-outline" size={20} color={BRAND.sub} />
-                <Text style={styles.archivedText}>Archived</Text>
-                {archivedInfo.unread ? (
-                  <Text style={[styles.when, {color: BRAND.accent, fontWeight: '700'}]}>
-                    {archivedInfo.unread}
-                  </Text>
-                ) : null}
-              </Pressable>
-            ) : null
-          }
-          ListFooterComponent={
-            searching ? (
-              <View style={styles.searching}>
-                <ActivityIndicator size="small" color={BRAND.muted} />
-                <Text style={styles.when}>Searching messages…</Text>
-              </View>
-            ) : hits.length ? (
-              <View>
-                <Text style={styles.section}>Messages</Text>
-                {hits.map(h => {
-                  const c = messenger.convs.get(h.conversationId);
-                  return (
-                    <Pressable
-                      key={h.id}
-                      style={styles.hit}
-                      onPress={() =>
-                        navigation.navigate('Chat', {
-                          id: h.conversationId,
-                          focus: h.id,
-                        })
-                      }>
-                      <Text style={styles.hitWho} numberOfLines={1}>
-                        {c ? convTitle(c, messenger.people) : ''} ·{' '}
-                        {h.sender === me
-                          ? 'You'
-                          : personOf(messenger.people, h.sender).name}
-                      </Text>
-                      <Text style={styles.preview} numberOfLines={2}>
-                        {h.body}
-                      </Text>
-                      <Text style={styles.when}>
-                        {dayLabel(h.createdAt)} {time(h.createdAt)}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            ) : null
-          }
-          ListEmptyComponent={
-            searching || hits.length ? null : q ? (
-              <Text style={styles.empty}>No chats or messages found.</Text>
-            ) : archived ? (
-              <Text style={styles.empty}>No archived chats.</Text>
-            ) : filter !== 'all' ? (
-              <Text style={styles.empty}>
-                {filter === 'unread' ? 'No unread chats.' : 'No groups yet.'}
-              </Text>
-            ) : (
-              <View style={styles.emptyBox}>
-                <Ionicons name="chatbubbles-outline" size={48} color={BRAND.muted} />
-                <Text style={styles.emptyTitle}>No chats yet</Text>
-                <Text style={styles.empty}>
-                  Message a colleague or start a group.
-                </Text>
-                <Pressable
-                  style={styles.startButton}
-                  onPress={() => setNewMenu(true)}>
-                  <Text style={styles.startText}>Start a chat</Text>
-                </Pressable>
-              </View>
-            )
-          }
-        />
-        {!archived ? (
-          <Pressable
-            style={styles.fab}
-            onPress={() => setNewMenu(true)}
-            accessibilityLabel="New chat">
-            <Ionicons name="chatbubble-ellipses" size={24} color="#fff" />
-          </Pressable>
-        ) : null}
-      </GestureHandlerRootView>
+        </GestureHandlerRootView>
+      )}
       <Sheet
         visible={!!menuFor}
         onClose={() => setMenuFor(null)}
@@ -556,6 +699,10 @@ export function ChatsScreen({
   );
 }
 
+const TABS: {key: 'chats' | 'calls'; label: string}[] = [
+  {key: 'chats', label: 'Chats'},
+  {key: 'calls', label: 'Calls'},
+];
 const FILTERS: {key: ChatFilter; label: string}[] = [
   {key: 'all', label: 'All'},
   {key: 'unread', label: 'Unread'},
@@ -772,6 +919,32 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   draft: {color: BRAND.danger, fontWeight: '600'},
   headerBtn: {padding: 10},
+  tabs: {flexDirection: 'row'},
+  tab: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderBottomWidth: 3,
+    borderBottomColor: 'transparent',
+  },
+  tabOn: {borderBottomColor: '#fff'},
+  tabText: {color: 'rgba(255,255,255,0.65)', fontSize: 15, fontWeight: '700'},
+  tabTextOn: {color: '#fff'},
+  tabBadge: {
+    minWidth: 18,
+    textAlign: 'center',
+    backgroundColor: '#fff',
+    color: BRAND.navy,
+    fontSize: 11.5,
+    fontWeight: '700',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 9,
+    overflow: 'hidden',
+  },
   chips: {flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingBottom: 6},
   chip: {
     paddingHorizontal: 14,

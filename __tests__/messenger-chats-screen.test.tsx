@@ -1,7 +1,8 @@
-import {describe, expect, it, jest} from '@jest/globals';
+import {afterEach, describe, expect, it, jest} from '@jest/globals';
 import React from 'react';
 import {act, create, type ReactTestRenderer} from 'react-test-renderer';
-import {Text} from 'react-native';
+import {Alert, AppState, Text, TextInput} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // The chat list draws: filter chips, ticks on my last message, who is typing in a
 // group, the Archived row's unread count, and the empty state's button.
@@ -18,36 +19,69 @@ const mockMessenger: any = {
   people: new Map([
     ['sara@dm.sa', {user: 'sara@dm.sa', name: 'Sara Ali'}],
     ['omar@dm.sa', {user: 'omar@dm.sa', name: 'Omar Khan'}],
+    // In the directory, no chat yet.
+    ['huda@dm.sa', {user: 'huda@dm.sa', name: 'Huda Saleh', designation: 'Accountant', department: 'Finance'}],
   ]),
   typing: new Map([['g1', new Map([['omar@dm.sa', 1]])]]),
   liveCalls: new Map(),
-  state: {ready: true, error: '', active: null, limits: {}, agent: null, connection: 'online'},
+  state: {ready: true, error: '', active: null, limits: {callsEnabled: true}, agent: null, connection: 'online'},
   isBlocked: () => false,
   draftOf: () => '',
   pendingCount: () => 0,
   settings: jest.fn(async () => {}),
   markChatRead: jest.fn(),
   resync: jest.fn(async () => {}),
+  refreshListPresence: jest.fn(async () => {}),
+  openDirect: jest.fn(async () => 'new1'),
+  onCalls: jest.fn(() => () => {}),
 };
 jest.mock('../src/messenger/store', () => ({
   useMessenger: () => ({messenger: mockMessenger, version: 1}),
 }));
 jest.mock('../src/messenger/session', () => ({useChatSession: () => ({signOut: jest.fn()})}));
-jest.mock('../src/messenger/api', () => ({relay: jest.fn(async () => ({results: []}))}));
+const mockCalls: any[] = [];
+jest.mock('../src/messenger/api', () => ({
+  relay: jest.fn(async (operation: string) =>
+    operation === 'calls.list' ? {calls: mockCalls} : {results: []},
+  ),
+}));
+const mockStart = jest.fn();
+jest.mock('../src/messenger/calls', () => ({
+  useCalls: () => ({start: mockStart, join: jest.fn(), current: null}),
+}));
 jest.mock('../src/messenger/components/ConnectionBar', () => ({ConnectionBar: () => null}));
 jest.mock('../src/messenger/components/Avatar', () => ({Avatar: () => null}));
 
 import {ChatsScreen} from '../src/messenger/screens/ChatsScreen';
 
+const nav = (): any => ({
+  navigate: jest.fn(),
+  canGoBack: () => false,
+  goBack: jest.fn(),
+  isFocused: () => true,
+  addListener: jest.fn(() => () => {}),
+});
+// Every screen drawn is taken down after its test, so no late answer redraws it.
+const drawn: ReactTestRenderer[] = [];
+const draw = (navigation: any) => {
+  const r = create(<ChatsScreen navigation={navigation} route={{} as any} />);
+  drawn.push(r);
+  return r;
+};
+afterEach(async () => {
+  await act(async () => {
+    while (drawn.length) drawn.pop()!.unmount();
+  });
+});
 const texts = (r: ReactTestRenderer) =>
   r.root.findAllByType(Text).map(t => [t.props.children].flat(3).filter(x => typeof x === 'string' || typeof x === 'number').join(''));
 
 describe('chat list screen', () => {
   it('draws the chips, ticks, typing, preview labels and archived count', async () => {
     let r!: ReactTestRenderer;
-    const navigation: any = {navigate: jest.fn(), canGoBack: () => false, goBack: jest.fn()};
+    const navigation = nav();
     await act(async () => {
-      r = create(<ChatsScreen navigation={navigation} route={{} as any} />);
+      r = draw(navigation);
     });
     const all = texts(r);
     expect(all).toEqual(expect.arrayContaining(['All', 'Unread', 'Groups', 'Omar is typing…', 'See you', 'Archived', '1']));
@@ -60,13 +94,97 @@ describe('chat list screen', () => {
 
   it('draws each row on a solid background, so a swipe action never shows through the names', async () => {
     let r!: ReactTestRenderer;
-    const navigation: any = {navigate: jest.fn(), canGoBack: () => false, goBack: jest.fn()};
+    const navigation = nav();
     await act(async () => {
-      r = create(<ChatsScreen navigation={navigation} route={{} as any} />);
+      r = draw(navigation);
     });
     const rows = r.root.findAll(n => typeof n.type === 'string' && n.props.accessibilityLabel === 'Chat: Sara Ali');
     expect(rows.length).toBeGreaterThan(0);
     const style = Object.assign({}, ...[rows[0].props.style].flat(5).filter(Boolean));
     expect(style.backgroundColor).toBe('#fff');
+  });
+
+  it('lists colleagues without a chat under Contacts when searching, and opens a chat with them', async () => {
+    let r!: ReactTestRenderer;
+    const navigation = nav();
+    await act(async () => {
+      r = draw(navigation);
+    });
+    // By job title; Sara already has a chat, so she is not a contact.
+    await act(async () => {
+      r.root.findByType(TextInput).props.onChangeText('accountant');
+    });
+    expect(texts(r)).toEqual(expect.arrayContaining(['Contacts', 'Huda Saleh', 'Accountant · Finance']));
+    await act(async () => {
+      r.root.findByType(TextInput).props.onChangeText('sara');
+    });
+    expect(texts(r)).not.toContain('Contacts');
+    await act(async () => {
+      r.root.findByType(TextInput).props.onChangeText('fin');
+    });
+    const contact = r.root.findAll(n => typeof n.props.onPress === 'function' && n.props.accessibilityLabel === 'Contact: Huda Saleh')[0];
+    await act(async () => {
+      await contact.props.onPress();
+    });
+    expect(mockMessenger.openDirect).toHaveBeenCalledWith('huda@dm.sa');
+    expect(navigation.navigate).toHaveBeenCalledWith('Chat', {id: 'new1'});
+  });
+
+  it('refreshes the green dots while the list shows, and not in the background', async () => {
+    // The test renderer's AppState has no state: set it as on a phone.
+    const original = AppState.currentState;
+    (AppState as any).currentState = 'active';
+    mockMessenger.refreshListPresence.mockClear();
+    let r!: ReactTestRenderer;
+    await act(async () => {
+      r = draw(nav());
+    });
+    expect(mockMessenger.refreshListPresence).toHaveBeenCalledTimes(1);
+    (AppState as any).currentState = 'background';
+    mockMessenger.refreshListPresence.mockClear();
+    await act(async () => {
+      r = draw(nav());
+    });
+    expect(mockMessenger.refreshListPresence).not.toHaveBeenCalled();
+    (AppState as any).currentState = original;
+  });
+
+  it('shows the Calls tab with a missed-calls badge, folded repeats and call back', async () => {
+    await AsyncStorage.setItem(`messenger.${ME}.callsSeenAt`, JSON.stringify(Date.parse('2026-12-01T00:00:00Z')));
+    const missed = (id: string, at: string) => ({
+      id, conversationId: 'd1', conversationKind: 'direct', video: false, startedBy: 'sara@dm.sa', startedAt: at,
+      answeredAt: null, endedAt: at, endReason: 'missed',
+      members: [{user: 'sara@dm.sa', state: 'joined'}, {user: ME, state: 'missed'}],
+    });
+    mockCalls.splice(0, mockCalls.length, missed('c2', '2026-12-03T10:05:00Z'), missed('c1', '2026-12-03T10:00:00Z'));
+    let r!: ReactTestRenderer;
+    const navigation = nav();
+    await act(async () => {
+      r = draw(navigation);
+    });
+    const tab = () => r.root.findAll(n => typeof n.props.onPress === 'function' && n.props.accessibilityRole === 'tab' && /^Calls/.test(n.props.accessibilityLabel))[0];
+    expect(tab().props.accessibilityLabel).toBe('Calls, 2 missed');
+    await act(async () => {
+      tab().props.onPress();
+    });
+    // Opening the tab clears the badge; the two missed calls are one row.
+    expect(tab().props.accessibilityLabel).toBe('Calls');
+    expect(texts(r)).toContain('Sara Ali (2)');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const callBack = r.root.findAll(n => typeof n.props.onPress === 'function' && n.props.accessibilityLabel === 'Call Sara Ali')[0];
+    await act(async () => {
+      callBack.props.onPress();
+    });
+    expect(alert.mock.calls[0][1]).toBe('Call Sara Ali?');
+    const buttons = alert.mock.calls[0][2] as any[];
+    buttons.find(b => b.text === 'Call').onPress();
+    expect(mockStart).toHaveBeenCalledWith('d1', false);
+    // The row opens the chat.
+    const row = r.root.findAll(n => typeof n.props.onPress === 'function' && /^Missed voice call, Sara Ali/.test(n.props.accessibilityLabel || ''))[0];
+    await act(async () => {
+      row.props.onPress();
+    });
+    expect(navigation.navigate).toHaveBeenCalledWith('Chat', {id: 'd1'});
+    alert.mockRestore();
   });
 });

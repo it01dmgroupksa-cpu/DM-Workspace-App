@@ -111,6 +111,8 @@ export type Call = {
   id: string;
   conversationId: string;
   conversationKind: 'direct' | 'group';
+  // A group call's group name (null for a direct call; absent from an older panel).
+  conversationTitle?: string | null;
   video: boolean;
   startedBy: string;
   startedAt: string;

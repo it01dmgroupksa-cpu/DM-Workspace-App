@@ -18,7 +18,7 @@ import * as Clipboard from 'expo-clipboard';
 import type {StackScreenProps} from '@react-navigation/stack';
 import {relay} from '../api';
 import {ASSISTANT, BRAND} from '../config';
-import {convTitle, dayLabel, lastSeen, personOf, time} from '../format';
+import {convTitle, dayLabel, lastSeen, personOf, shortName, time} from '../format';
 import {useMessenger} from '../store';
 import {useCalls} from '../calls';
 import type {MessengerStack} from '../navigation';
@@ -213,7 +213,7 @@ export function ChatScreen({
   const status = typers.length
     ? c.kind === 'group'
       ? `${typers
-          .map(u => personOf(messenger.people, u).name.split(' ')[0])
+          .map(u => shortName(messenger.people, u))
           .join(', ')} typing…`
       : 'typing…'
     : c.kind === 'group'

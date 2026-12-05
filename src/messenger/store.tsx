@@ -18,9 +18,11 @@ import {
   dropFile,
   keepFile,
   loadCache,
+  loadDirectoryCache,
   loadDrafts,
   loadOutbox,
   saveCache,
+  saveDirectoryCache,
   saveDrafts,
   saveOutbox,
   transient,
@@ -28,6 +30,8 @@ import {
   type OutItem,
 } from './outbox';
 import {onBeforeSignOut} from './session';
+import {loadAvatars} from './avatarCache';
+import {ASSISTANT} from './config';
 import {
   agentAvailable,
   askAgent,
@@ -589,6 +593,7 @@ export function createMessenger(me: string, render: () => void) {
       loadDrafts(me),
       loadOutbox(me),
       loadBlocked(me),
+      restoreLists(),
     ]);
     if (closed) return;
     for (const user of blockedList) blocked.add(user);
@@ -689,6 +694,7 @@ export function createMessenger(me: string, render: () => void) {
     try {
       const {people: list} = await relay<{people: Person[]}>('directory');
       for (const p of list) people.set(p.user, p);
+      saveDirectoryCache(me, list);
       bump();
     } catch {
       /* the list still works with the people already known */
@@ -1297,6 +1303,32 @@ export function createMessenger(me: string, render: () => void) {
       /* best effort */
     }
   }
+  // ---------- the chat list ----------
+  // The directory from the last start and the saved pictures' index (avatarCache.ts), so
+  // names and photos show at once instead of logins and initials. The server's directory
+  // replaces it as soon as it answers (loadDirectory).
+  async function restoreLists() {
+    const [saved] = await Promise.all([loadDirectoryCache(me), loadAvatars()]);
+    if (closed) return;
+    for (const p of saved) if (!people.has(p.user)) people.set(p.user, p);
+  }
+  // The green dots in the chat list: everyone with a direct chat, in one call per 500 (the
+  // panel's limit). The list asks every minute while it shows; a quick look back from a
+  // chat doesn't ask again within 20 seconds.
+  let listPresenceAt = 0;
+  async function refreshListPresence() {
+    if (Date.now() - listPresenceAt < 20_000) return;
+    listPresenceAt = Date.now();
+    const users = [
+      ...new Set(
+        [...convs.values()]
+          .filter(c => c.kind === 'direct' && c.peer && c.peer !== me && c.peer !== ASSISTANT)
+          .map(c => c.peer!),
+      ),
+    ];
+    for (let i = 0; i < users.length; i += 500)
+      await refreshPresence(users.slice(i, i + 500));
+  }
   // Signing out on purpose wipes the employee's chats, drafts and queue from the
   // phone; an automatic sign-out (30 days, password changed) keeps them for next time.
   const offSignOut = onBeforeSignOut(async wipeAll => {
@@ -1368,6 +1400,7 @@ export function createMessenger(me: string, render: () => void) {
     markChatRead,
     sendTyping,
     refreshPresence,
+    refreshListPresence,
     isBlocked,
     block,
     unblock,

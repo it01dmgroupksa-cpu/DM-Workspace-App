@@ -1,11 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNBlobUtil from 'react-native-blob-util';
+import {clearAvatars} from './avatarCache';
 import type {Conversation, Message, Person} from './types';
 
 // What survives on the phone between app starts, per employee:
 // - the outgoing queue: every message sent but not yet accepted by the server
 // - drafts, one per chat
 // - a cache of the chat list and recent messages, so chats open offline
+// - the company directory (names, jobs, photo links), so names show at once on start
+// - when the Calls tab was last looked at (its missed-calls badge)
 // The server stays the source of truth: the cache is replaced as soon as it answers.
 
 export type OutItem = {
@@ -44,6 +47,8 @@ const OUTBOX = 'outbox';
 const DRAFTS = 'drafts';
 const CHATS = 'chats';
 const THREAD = 'thread.';
+const DIRECTORY = 'directory';
+const CALLS_SEEN = 'callsSeenAt';
 
 // Writes to one key never overlap, so a slow write can't overwrite a newer one.
 const chains = new Map<string, Promise<unknown>>();
@@ -132,6 +137,34 @@ export async function saveCache(
       ),
     );
 }
+// The directory as the server last sent it: only what the lists show (no presence).
+export const loadDirectoryCache = (user: string) =>
+  read<Person[]>(prefix(user) + DIRECTORY, []).then(list =>
+    Array.isArray(list) ? list.filter(p => p?.user && p.name) : [],
+  );
+export const saveDirectoryCache = (user: string, list: Person[]) =>
+  write(
+    prefix(user) + DIRECTORY,
+    JSON.stringify(
+      list.map(({user: u, employee, name, department, designation, image}) => ({
+        user: u,
+        employee,
+        name,
+        department,
+        designation,
+        image,
+      })),
+    ),
+  );
+
+// When the Calls tab was last open (ms); null before the first time.
+export const loadCallsSeen = (user: string) =>
+  read<number | null>(prefix(user) + CALLS_SEEN, null).then(at =>
+    typeof at === 'number' ? at : null,
+  );
+export const saveCallsSeen = (user: string, at: number) =>
+  write(prefix(user) + CALLS_SEEN, JSON.stringify(at));
+
 // Signing out of Messenger on purpose removes the employee's chats from the phone.
 export async function wipe(user: string) {
   try {
@@ -143,6 +176,7 @@ export async function wipe(user: string) {
     /* best effort */
   }
   await RNBlobUtil.fs.unlink(outboxDir()).catch(() => {});
+  await clearAvatars();
 }
 
 // A picked file lives in a cache folder the phone may clear; queued files are copied
