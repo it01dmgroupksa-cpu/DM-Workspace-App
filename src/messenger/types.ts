@@ -25,8 +25,6 @@ export type FileInfo = {
   // The panel's file rule (lib/messenger/file-policy.ts): false means "don't offer saving it".
   // Missing (an older panel) means it may be saved. The panel refuses a download either way.
   canDownload?: boolean;
-  // Audio and video: the length in seconds, when the panel measured it at upload.
-  duration?: number;
 };
 export type Poll = {
   multiple: boolean;
