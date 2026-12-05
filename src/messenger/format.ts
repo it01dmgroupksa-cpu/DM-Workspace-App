@@ -183,7 +183,7 @@ export function systemText(
       if (e.reason === 'completed') return `${kind} · ${clock(e.seconds)}`;
       if (m.sender === me)
         return `${kind} · ${
-          e.reason === 'declined' ? 'Declined' : 'No answer'
+          e.reason === 'declined' ? 'Declined' : e.busy ? 'Busy' : 'No answer'
         }`;
       return `Missed ${e.video ? 'video' : 'voice'} call from ${who}`;
     }

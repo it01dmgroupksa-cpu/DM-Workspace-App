@@ -56,3 +56,34 @@ export function ringBack(on: boolean) {
     player = null; // the screen still says "Ringing…"
   }
 }
+
+// The busy tone (425 Hz, 0.5 s on, 0.5 s off, twice): the person called is on another
+// call. Played once while the call screen says "Busy", before any call audio exists, so it
+// mixes with whatever plays and sounds even with the ringer switch off.
+const BUSY = require('./sounds/busy.wav');
+let busyPlayer: AudioPlayer | null = null;
+let busyTimer: ReturnType<typeof setTimeout> | null = null;
+export function busyTone(on = true) {
+  if (busyTimer) clearTimeout(busyTimer);
+  busyTimer = null;
+  try {
+    busyPlayer?.pause();
+    busyPlayer?.remove();
+  } catch {
+    /* already gone */
+  }
+  busyPlayer = null;
+  if (!on) return;
+  try {
+    setAudioModeAsync({interruptionMode: 'mixWithOthers', playsInSilentMode: true}).catch(() => {});
+    const player = createAudioPlayer(BUSY);
+    busyPlayer = player;
+    player.volume = 0.8;
+    player.play();
+    busyTimer = setTimeout(() => {
+      if (busyPlayer === player) busyTone(false);
+    }, 2500);
+  } catch {
+    busyPlayer = null; // the screen still says "Busy"
+  }
+}
