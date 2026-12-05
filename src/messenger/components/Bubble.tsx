@@ -1,5 +1,5 @@
 import React, {memo} from 'react';
-import {ActivityIndicator, Alert, Image, Linking, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Alert, Image, Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Circle} from 'react-native-svg';
 import {Ionicons} from '@expo/vector-icons';
 import {ASSISTANT, BRAND} from '../config';
@@ -14,7 +14,8 @@ import {
   time,
 } from '../format';
 import type {Conversation, Message, Person} from '../types';
-import {pieces} from '../mentions';
+import {RichText} from './RichText';
+import {SwipeToReply} from './SwipeToReply';
 import {VoicePlayer} from './VoicePlayer';
 import {AgentCard} from './AgentCard';
 import {TravelCard} from './TravelCard';
@@ -43,6 +44,10 @@ type Props = {
   canVote?: boolean;
   // Tapping a sticker: add it to (or remove it from) my favourites.
   onSticker?: (m: Message) => void;
+  // Tapping the reactions under a message: who reacted with what.
+  onReactions?: (m: Message) => void;
+  // Swiping the message right replies to it (not given in a chat I've left).
+  onReply?: (m: Message) => void;
 };
 
 // A photo or video on its way: the picture from this phone, a ring that fills with the
@@ -123,52 +128,8 @@ function PendingMedia({
   );
 }
 
-// Web addresses in a message open in the browser; everything else stays plain text.
 // How long a hold takes to open a message's menu.
 const HOLD = 300;
-
-function Linked({
-  text,
-  names,
-  meNames,
-  onHold,
-}: {
-  text: string;
-  names: string[];
-  meNames: string[];
-  onHold?: () => void;
-}) {
-  const parts = pieces(text, names);
-  if (parts.length === 1 && parts[0].kind === 'text')
-    return <Text style={styles.text}>{text}</Text>;
-  return (
-    <Text style={styles.text}>
-      {parts.map((part, i) =>
-        part.kind === 'link' ? (
-          <Text
-            key={i}
-            style={styles.link}
-            accessibilityRole="link"
-            onLongPress={onHold}
-            onPress={() => Linking.openURL(part.text).catch(() => {})}>
-            {part.text}
-          </Text>
-        ) : part.kind === 'mention' ? (
-          <Text
-            key={i}
-            style={[
-              styles.mention,
-              meNames.includes(part.text) && styles.mentionMe,
-            ]}>
-            {part.text}
-          </Text>
-        ) : (
-          part.text
-        ),
-      )}
-    </Text>
-  );
-}
 
 function Ticks({state}: {state: ReturnType<typeof ticks>}) {
   if (!state) return null;
@@ -203,6 +164,8 @@ export const Bubble = memo(function Bubble({
   onVote,
   canVote,
   onSticker,
+  onReactions,
+  onReply,
 }: Props) {
   // An approval card from the CEO agent: its own bubble with Approve / Reject.
   if (m.sender === ASSISTANT && m.agent?.requestId && !m.deleted) return <AgentCard m={m} />;
@@ -278,10 +241,17 @@ export const Bubble = memo(function Bubble({
   // Holding anywhere on the message opens its menu: the bubble, its picture, file, quote
   // or link, and the empty space beside it, as in WhatsApp.
   const hold = () => !m.deleted && onMenu(m);
+  // Only a message on the server can be replied to, as in the menu.
+  const swipe = (row: React.ReactElement) =>
+    onReply && !m.deleted && !m.pending && !m.failed ? (
+      <SwipeToReply onReply={() => onReply(m)}>{row}</SwipeToReply>
+    ) : (
+      row
+    );
   // A sticker: the picture on its own, no bubble, the time in a small chip, as in WhatsApp.
   if (m.sticker && f && !m.deleted) {
     const uri = f.url || m.upload?.uri;
-    return (
+    return swipe(
       <Pressable
         onLongPress={hold}
         delayLongPress={HOLD}
@@ -329,17 +299,23 @@ export const Bubble = memo(function Bubble({
           </Text>
         ) : null}
         {m.reactions?.length ? (
-          <View style={[styles.reactions, mine ? {alignSelf: 'flex-end'} : {alignSelf: 'flex-start'}]}>
+          <Pressable
+            accessibilityLabel="Reactions"
+            hitSlop={6}
+            onPress={() => onReactions?.(m)}
+            onLongPress={hold}
+            delayLongPress={HOLD}
+            style={[styles.reactions, mine ? {alignSelf: 'flex-end'} : {alignSelf: 'flex-start'}]}>
             <Text style={{fontSize: 13}}>
               {[...new Set(m.reactions.map(r => r.emoji))].join(' ')}
               {m.reactions.length > 1 ? ` ${m.reactions.length}` : ''}
             </Text>
-          </View>
+          </Pressable>
         ) : null}
       </Pressable>
     );
   }
-  return (
+  return swipe(
     <Pressable
       onLongPress={hold}
       delayLongPress={HOLD}
@@ -507,7 +483,7 @@ export const Bubble = memo(function Bubble({
                 onVote={(msg, options) => onVote?.(msg, options)}
               />
             ) : shown ? (
-              <Linked text={shown} names={mentionNames} meNames={meNames} onHold={hold} />
+              <RichText text={shown} names={mentionNames} meNames={meNames} onHold={hold} />
             ) : null}
             {m.translation ? (
               <Pressable style={styles.tag} onPress={() => onOriginal(m)} onLongPress={hold} delayLongPress={HOLD}>
@@ -535,7 +511,12 @@ export const Bubble = memo(function Bubble({
         ) : null}
       </Pressable>
       {m.reactions?.length ? (
-        <View
+        <Pressable
+          accessibilityLabel="Reactions"
+          hitSlop={6}
+          onPress={() => onReactions?.(m)}
+          onLongPress={hold}
+          delayLongPress={HOLD}
           style={[
             styles.reactions,
             mine ? {alignSelf: 'flex-end'} : {alignSelf: 'flex-start'},
@@ -544,7 +525,7 @@ export const Bubble = memo(function Bubble({
             {[...new Set(m.reactions.map(r => r.emoji))].join(' ')}
             {m.reactions.length > 1 ? ` ${m.reactions.length}` : ''}
           </Text>
-        </View>
+        </Pressable>
       ) : null}
     </Pressable>
   );
@@ -552,10 +533,7 @@ export const Bubble = memo(function Bubble({
 
 const styles = StyleSheet.create({
   grow: {flex: 1},
-  mention: {color: BRAND.accent, fontWeight: '700'},
-  mentionMe: {backgroundColor: 'rgba(245,158,11,0.22)'},
   mentioned: {backgroundColor: '#fff8e8'},
-  link: {color: BRAND.read, textDecorationLine: 'underline'},
   track: {
     height: 3,
     borderRadius: 2,
@@ -583,7 +561,6 @@ const styles = StyleSheet.create({
   theirs: {backgroundColor: BRAND.theirs},
   flash: {borderWidth: 2, borderColor: '#f59e0b'},
   who: {fontSize: 13, fontWeight: '700', marginBottom: 2},
-  text: {fontSize: 15.5, color: BRAND.text, lineHeight: 21},
   deleted: {fontStyle: 'italic', color: BRAND.muted},
   tag: {flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2},
   tagText: {fontSize: 11.5, fontWeight: '600', color: BRAND.accent},

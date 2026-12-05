@@ -38,6 +38,7 @@ import {
   mentionQuery,
   stillMentioned,
 } from '../mentions';
+import {isRtl} from '../richtext';
 import {Avatar} from './Avatar';
 import type {Message, Person} from '../types';
 import {PollComposer} from './Poll';
@@ -106,6 +107,7 @@ async function sizeOf(uri: string) {
 export type ComposerHandle = {
   recording: () => boolean;
   finish: () => Promise<void>;
+  focus: () => void;
 };
 
 const BARS = 32;
@@ -270,6 +272,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   useImperativeHandle(ref, () => ({
     recording: () => !!recordingRef.current,
     finish: () => stopRecording(false),
+    focus: () => input.current?.focus(),
   }));
 
   // Shared to this chat from another app (share/ShareBridge.tsx): photos and videos open in
@@ -558,7 +561,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             <TextInput
               ref={input}
               onFocus={() => setTray(false)}
-              style={styles.input}
+              style={[styles.input, {textAlign: isRtl(text) ? 'right' : 'left'}]}
               value={text}
               selection={forced}
               onSelectionChange={e => {
