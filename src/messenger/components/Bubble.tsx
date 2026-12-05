@@ -23,6 +23,7 @@ import {PollCard} from './Poll';
 import {saveFile} from '../downloads';
 import {useMessengerActions} from '../store';
 import {ChatImage, mediaLength} from './ChatImage';
+import {selectable} from '../selection';
 
 // Which link of a file a picture shows: the photo itself, or a video's poster frame.
 const photoLink = (file: FileInfo) => file.url;
@@ -35,7 +36,11 @@ type Props = {
   people: Map<string, Person>;
   first: boolean;
   highlight?: boolean;
-  onMenu: (m: Message) => void;
+  // Holding a message selects it; while messages are being selected (selecting), tapping
+  // or holding one adds it to the selection or takes it out (ChatScreen decides which).
+  onSelect: (m: Message) => void;
+  selecting?: boolean;
+  selected?: boolean;
   onView: (m: Message) => void;
   onQuote: (id: string) => void;
   onRetry: (m: Message) => void;
@@ -157,14 +162,40 @@ function Ticks({state}: {state: ReturnType<typeof ticks>}) {
   );
 }
 
-export const Bubble = memo(function Bubble({
+// One message in the chat. While messages are being selected, a layer over the whole row
+// takes every tap (photos, links, voice notes and swipes do nothing then) and tints the row
+// when the message is selected, as in WhatsApp. The message itself (BubbleContent) doesn't
+// redraw when only its selection changes.
+export const Bubble = memo(function Bubble({selected, ...props}: Props) {
+  const {m, selecting, onSelect} = props;
+  const can = selectable(m);
+  return (
+    <View>
+      <BubbleContent {...props} />
+      {selecting ? (
+        <Pressable
+          style={[StyleSheet.absoluteFill, can && selected && styles.selectedRow]}
+          onPress={can ? () => onSelect(m) : undefined}
+          onLongPress={can ? () => onSelect(m) : undefined}
+          delayLongPress={HOLD}
+          accessibilityRole={can ? 'checkbox' : undefined}
+          accessibilityState={can ? {checked: !!selected} : undefined}
+          accessibilityLabel={can ? (selected ? 'Selected message' : 'Select message') : undefined}
+        />
+      ) : null}
+    </View>
+  );
+});
+
+const BubbleContent = memo(function BubbleContent({
   m,
   me,
   conv,
   people,
   first,
   highlight,
-  onMenu,
+  onSelect,
+  selecting,
   onView,
   onQuote,
   onRetry,
@@ -177,7 +208,7 @@ export const Bubble = memo(function Bubble({
   onSticker,
   onReactions,
   onReply,
-}: Props) {
+}: Omit<Props, 'selected'>) {
   // Links expire: a download asks for a working one first.
   const actions = useMessengerActions();
   // An approval card from the CEO agent: its own bubble with Approve / Reject.
@@ -251,13 +282,16 @@ export const Bubble = memo(function Bubble({
     ...(m.mentionAll ? ['@all'] : []),
   ];
   const mentionsMe = !mine && (m.mentionAll || !!m.mentions?.includes(me));
-  // Holding anywhere on the message opens its menu: the bubble, its picture, file, quote
-  // or link, and the empty space beside it, as in WhatsApp.
-  const hold = () => !m.deleted && onMenu(m);
-  // Only a message on the server can be replied to, as in the menu.
+  // Holding anywhere on the message selects it: the bubble, its picture, file, quote or
+  // link, and the empty space beside it, as in WhatsApp.
+  const hold = () => selectable(m) && onSelect(m);
+  // Only a message on the server can be replied to. The swipe is off (not taken away, so
+  // nothing in the row is drawn again) while messages are being selected.
   const swipe = (row: React.ReactElement) =>
     onReply && !m.deleted && !m.pending && !m.failed ? (
-      <SwipeToReply onReply={() => onReply(m)}>{row}</SwipeToReply>
+      <SwipeToReply onReply={() => onReply(m)} enabled={!selecting}>
+        {row}
+      </SwipeToReply>
     ) : (
       row
     );
@@ -611,6 +645,7 @@ const styles = StyleSheet.create({
   mine: {backgroundColor: BRAND.mine},
   theirs: {backgroundColor: BRAND.theirs},
   flash: {borderWidth: 2, borderColor: '#f59e0b'},
+  selectedRow: {backgroundColor: 'rgba(2, 132, 199, 0.2)'},
   who: {fontSize: 13, fontWeight: '700', marginBottom: 2},
   deleted: {fontStyle: 'italic', color: BRAND.muted},
   tag: {flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2},

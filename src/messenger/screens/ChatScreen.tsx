@@ -2,6 +2,8 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   Alert,
+  type AlertButton,
+  BackHandler,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -11,6 +13,8 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  ToastAndroid,
+  Vibration,
   View,
 } from 'react-native';
 import {
@@ -47,6 +51,17 @@ import {useNotesOnScreen} from '../voice';
 import {ReportModal, type ReportTarget} from '../components/ReportModal';
 import {ReactionsSheet} from '../components/ReactionsSheet';
 import {EmojiPicker} from '../components/EmojiPicker';
+import {
+  canDeleteForEveryone,
+  canEdit,
+  chronological,
+  copyText,
+  forwardable,
+  hasText,
+  selectable,
+  selectionKey,
+  unsent,
+} from '../selection';
 
 type Row = {
   key: string;
@@ -71,6 +86,9 @@ function firstUnread(list: Message[], me: string, unread: number, readAt: string
   return theirs[Math.max(0, theirs.length - unread)]?.id || null;
 }
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+// Nothing selected: one empty set and list, so "nothing" never looks like a change.
+const NONE: ReadonlySet<string> = new Set();
+const NO_MESSAGES: Message[] = [];
 
 export function ChatScreen({
   route,
@@ -89,7 +107,16 @@ export function ChatScreen({
   const composer = useRef<ComposerHandle>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
-  const [menuFor, setMenuFor] = useState<Message | null>(null);
+  // Messages selected by holding one (their selectionKey), as in WhatsApp; the bar at the top
+  // acts on them. The reaction strip shows for the message held, until the selection changes.
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(NONE);
+  const [strip, setStrip] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const clearSelection = useCallback(() => {
+    setChosen(NONE);
+    setStrip(false);
+    setMoreOpen(false);
+  }, []);
   // A sticker tapped in the chat: its Add to favourites sheet.
   const [stickerFor, setStickerFor] = useState<Message | null>(null);
   // Who reacted to a message, and the full emoji list for reacting with any emoji.
@@ -102,7 +129,7 @@ export function ChatScreen({
     composer.current?.focus();
   }, []);
   const [viewing, setViewing] = useState<Message | null>(null);
-  const [forwarding, setForwarding] = useState<Message | null>(null);
+  const [forwarding, setForwarding] = useState<Message[] | null>(null);
   const [reporting, setReporting] = useState<ReportTarget | null>(null);
   const [info, setInfo] = useState<{m: Message; members: any[]} | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -285,6 +312,47 @@ export function ChatScreen({
     [rows, progressKey],
   );
 
+  // The selected messages as they are now, oldest first. One deleted or gone (sync, another
+  // device), or hidden by blocking its sender, leaves the selection; with none left,
+  // selecting ends.
+  const selectedMsgs = useMemo(
+    () =>
+      chosen.size
+        ? th.list.filter(
+            m =>
+              chosen.has(selectionKey(m, me)) &&
+              selectable(m) &&
+              (m.sender === me || !messenger.isBlocked(m.sender)),
+          )
+        : NO_MESSAGES,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [th.list, chosen, me, blockedCount],
+  );
+  const selecting = selectedMsgs.length > 0;
+  useEffect(() => {
+    if (selectedMsgs.length !== chosen.size)
+      setChosen(
+        selectedMsgs.length
+          ? new Set(selectedMsgs.map(m => selectionKey(m, me)))
+          : NONE,
+      );
+  }, [selectedMsgs, chosen, me]);
+  // Another chat, or leaving this one: nothing stays selected.
+  useEffect(clearSelection, [id, clearSelection]);
+  useEffect(
+    () => navigation.addListener('blur', clearSelection),
+    [navigation, clearSelection],
+  );
+  // Android's Back ends selecting first, as in WhatsApp.
+  useEffect(() => {
+    if (!selecting) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      clearSelection();
+      return true;
+    });
+    return () => sub.remove();
+  }, [selecting, clearSelection]);
+
   // Rows have different heights, so the list can't know where a row it hasn't drawn yet is.
   // A scroll to one goes near it first (by the average row height), then tries again once
   // the rows there are drawn.
@@ -357,10 +425,11 @@ export function ChatScreen({
   // Bubbles get callbacks that never change: they call the latest handlers through a ref.
   // With the names and the chat fields they show also kept the same, a bubble redraws only
   // when its own message, grouping, highlight or upload progress changes.
-  const handlers = useRef({jumpTo, retry, callBack, translate, vote});
-  handlers.current = {jumpTo, retry, callBack, translate, vote};
+  const handlers = useRef({jumpTo, retry, callBack, translate, vote, select});
+  handlers.current = {jumpTo, retry, callBack, translate, vote, select};
   const bubbleActions = useMemo(
     () => ({
+      onSelect: (m: Message) => handlers.current.select(m),
       onQuote: (messageId: string) => handlers.current.jumpTo(messageId),
       onRetry: (m: Message) => handlers.current.retry(m),
       onCallBack: (video: boolean) => handlers.current.callBack(video),
@@ -405,7 +474,9 @@ export function ChatScreen({
           people={people}
           first={!!item.first}
           highlight={highlight === item.m!.id}
-          onMenu={setMenuFor}
+          onSelect={bubbleActions.onSelect}
+          selecting={selecting}
+          selected={selecting && chosen.has(selectionKey(item.m!, me))}
           onView={setViewing}
           onQuote={bubbleActions.onQuote}
           onRetry={bubbleActions.onRetry}
@@ -420,7 +491,18 @@ export function ChatScreen({
           progress={item.progress}
         />
       ),
-    [me, conv, people, highlight, bubbleActions, travelApprover, canVote, startReply],
+    [
+      me,
+      conv,
+      people,
+      highlight,
+      bubbleActions,
+      travelApprover,
+      canVote,
+      startReply,
+      selecting,
+      chosen,
+    ],
   );
 
   if (!c)
@@ -593,54 +675,107 @@ export function ChatScreen({
     }
   }
 
-  function menuItems(m: Message): SheetItem[] {
+  // ---------- selecting messages ----------
+  // Holding a message selects it (with a short buzz on Android, and its reactions at the
+  // top); then tapping or holding a message adds it or takes it out.
+  function select(m: Message) {
+    if (!selectable(m)) return;
+    const key = selectionKey(m, me);
+    if (!selecting) {
+      if (Platform.OS === 'android') Vibration.vibrate(25);
+      setChosen(new Set([key]));
+      setStrip(true);
+      return;
+    }
+    setStrip(false);
+    setChosen(s => {
+      const next = new Set(s);
+      if (!next.delete(key)) next.add(key);
+      return next.size ? next : NONE;
+    });
+  }
+  const one = selectedMsgs.length === 1 ? selectedMsgs[0] : null;
+  // Reply to one message on the server, in a chat I'm still in.
+  const canReplySelected = !!one && !c.left && !unsent(one);
+  const canCopySelected = selectedMsgs.some(hasText);
+  // Messages still on their way can only be copied or deleted.
+  const canForwardSelected = selecting && selectedMsgs.every(forwardable);
+  function replySelected() {
+    const m = one;
+    clearSelection();
+    if (m) startReply(m);
+  }
+  function copySelected() {
+    const text = copyText(selectedMsgs, messenger.people);
+    const many = selectedMsgs.length > 1;
+    clearSelection();
+    Clipboard.setStringAsync(text);
+    if (Platform.OS === 'android')
+      ToastAndroid.show(many ? 'Messages copied' : 'Message copied', ToastAndroid.SHORT);
+  }
+  function forwardSelected() {
+    const messages = chronological(selectedMsgs);
+    clearSelection();
+    setForwarding(messages);
+  }
+  // One question for all of them. "Delete for everyone" only when it works for every one.
+  function deleteSelected() {
+    const messages = selectedMsgs;
+    const n = messages.length;
+    const everyone = canDeleteForEveryone(
+      messages,
+      me,
+      limits.deleteForAllHours,
+      !!c!.left,
+    );
+    const run = (forAll: boolean) => {
+      clearSelection();
+      removeAll(messages, forAll);
+    };
+    const buttons: AlertButton[] = [
+      ...(everyone
+        ? [
+            {
+              text: 'Delete for everyone',
+              style: 'destructive' as const,
+              onPress: () => run(true),
+            },
+          ]
+        : []),
+      {text: 'Delete for me', style: 'destructive', onPress: () => run(false)},
+      {text: 'Cancel', style: 'cancel'},
+    ];
+    Alert.alert(n === 1 ? 'Delete message?' : `Delete ${n} messages?`, undefined, buttons);
+  }
+  // One after another. A message not sent yet is only on this phone: it is cancelled.
+  async function removeAll(messages: Message[], everyone: boolean) {
+    let failure: Error | null = null;
+    for (const m of messages) {
+      try {
+        if (unsent(m)) messenger.discard(m);
+        else await messenger.remove(m, everyone);
+      } catch (error: any) {
+        failure = failure || error;
+      }
+    }
+    if (failure) Alert.alert('Messenger', failure.message);
+  }
+  // The ⋮ in the selection bar: what applies to one message (as the old hold menu had).
+  function moreItems(): SheetItem[] {
+    const m = one;
+    if (!m) return [];
     const mine = m.sender === me;
     const items: SheetItem[] = [];
-    // Not on the server yet: it can be retried, copied or cancelled, nothing else.
-    if (m.pending || m.failed) {
+    // Not on the server yet: it can be retried (Copy and Delete are in the bar).
+    if (unsent(m)) {
       if (m.failed)
         items.push({
           label: 'Retry',
           icon: 'refresh-outline',
-          onPress: () => messenger.retryMessage(m),
+          onPress: () => retry(m),
         });
-      if (m.body)
-        items.push({
-          label: 'Copy',
-          icon: 'copy-outline',
-          onPress: () => Clipboard.setStringAsync(m.body),
-        });
-      items.push({
-        label: m.file ? 'Cancel sending' : 'Delete',
-        icon: 'trash-outline',
-        danger: true,
-        onPress: () => messenger.discard(m),
-      });
       return items;
     }
-    const canEdit =
-      mine &&
-      m.kind === 'text' &&
-      !m.deleted &&
-      Date.now() - +new Date(m.createdAt) < limits.editMinutes * 60_000;
-    const deletable =
-      mine &&
-      Date.now() - +new Date(m.createdAt) <
-        limits.deleteForAllHours * 3_600_000;
-    if (!c!.left)
-      items.push({
-        label: 'Reply',
-        icon: 'arrow-undo-outline',
-        onPress: () => {
-          setEditing(null);
-          setReplyTo(m);
-        },
-      });
-    items.push({
-      label: 'Forward',
-      icon: 'arrow-redo-outline',
-      onPress: () => setForwarding(m),
-    });
     const star = favouriteItem(m);
     if (star) items.push(star);
     // To a customer who isn't on Messenger; recorded for the monitor.
@@ -654,11 +789,7 @@ export function ChatScreen({
           ),
       });
     // Pins are shared by the whole chat (admins only in an admins-only group).
-    if (
-      m.kind !== 'system' &&
-      !c!.left &&
-      !(c!.onlyAdminsSend && c!.role !== 'admin')
-    ) {
+    if (!c!.left && !(c!.onlyAdminsSend && c!.role !== 'admin')) {
       const pinned = pinned5.some(p => p.id === m.id);
       items.push({
         label: pinned ? 'Unpin message' : 'Pin message',
@@ -689,13 +820,7 @@ export function ChatScreen({
           onPress: () => translate(m, 'en'),
         });
     }
-    if (m.body)
-      items.push({
-        label: 'Copy',
-        icon: 'copy-outline',
-        onPress: () => Clipboard.setStringAsync(m.body),
-      });
-    if (!c!.left && canEdit)
+    if (!c!.left && canEdit(m, me, limits.editMinutes))
       items.push({
         label: 'Edit',
         icon: 'create-outline',
@@ -711,7 +836,7 @@ export function ChatScreen({
         onPress: () => showInfo(m),
       });
     // Someone else's message: report it to HR (App Store guideline 1.2).
-    if (!mine && m.kind !== 'system' && !m.deleted && m.sender !== ASSISTANT)
+    if (!mine && m.sender !== ASSISTANT)
       items.push({
         label: 'Report',
         icon: 'flag-outline',
@@ -724,42 +849,19 @@ export function ChatScreen({
             message: m,
           }),
       });
-    items.push({
-      label: 'Delete for me',
-      icon: 'trash-outline',
-      danger: true,
-      onPress: () => confirmDelete(m, false),
-    });
-    if (!c!.left && deletable)
-      items.push({
-        label: 'Delete for everyone',
-        icon: 'trash',
-        danger: true,
-        onPress: () => confirmDelete(m, true),
-      });
-    return items;
+    // Each ends selecting, as in WhatsApp.
+    return items.map(item => ({
+      ...item,
+      onPress: () => {
+        clearSelection();
+        item.onPress();
+      },
+    }));
   }
   function translate(m: Message, lang: 'ar' | 'en' | null) {
     messenger
       .translate(m, lang)
       .catch(error => Alert.alert('Translate', error.message));
-  }
-  function confirmDelete(m: Message, everyone: boolean) {
-    Alert.alert(
-      everyone ? 'Delete for everyone?' : 'Delete for me?',
-      undefined,
-      [
-        {text: 'Cancel', style: 'cancel'},
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () =>
-            messenger
-              .remove(m, everyone)
-              .catch(error => Alert.alert('Messenger', error.message)),
-        },
-      ],
-    );
   }
   async function showInfo(m: Message) {
     try {
@@ -770,13 +872,70 @@ export function ChatScreen({
     }
   }
 
-  const reaction = menuFor?.reactions.find(r => r.user === me)?.emoji;
+  // The reactions above the chat for the one message held (not one still on its way).
+  const stripFor = strip && one && !c.left && !unsent(one) ? one : null;
+  const reaction = stripFor?.reactions.find(r => r.user === me)?.emoji;
+  const more = selecting ? moreItems() : [];
   const forwardModal = (
-    <ForwardModal message={forwarding} onClose={() => setForwarding(null)} />
+    <ForwardModal messages={forwarding} onClose={() => setForwarding(null)} />
   );
   return (
     <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
-      {searching ? (
+      {selecting ? (
+        // Messages selected: the header becomes their actions, as in WhatsApp.
+        <View style={styles.header}>
+          <Pressable
+            onPress={clearSelection}
+            style={styles.hBtn}
+            accessibilityLabel="Cancel selection">
+            <Ionicons name="close" size={24} color="#fff" />
+          </Pressable>
+          <Text
+            style={[styles.title, styles.count]}
+            numberOfLines={1}
+            accessibilityLabel={`${selectedMsgs.length} selected`}>
+            {selectedMsgs.length}
+          </Text>
+          {canReplySelected ? (
+            <Pressable
+              onPress={replySelected}
+              style={styles.hBtn}
+              accessibilityLabel="Reply">
+              <Ionicons name="arrow-undo" size={21} color="#fff" />
+            </Pressable>
+          ) : null}
+          {canCopySelected ? (
+            <Pressable
+              onPress={copySelected}
+              style={styles.hBtn}
+              accessibilityLabel="Copy">
+              <Ionicons name="copy-outline" size={21} color="#fff" />
+            </Pressable>
+          ) : null}
+          {canForwardSelected ? (
+            <Pressable
+              onPress={forwardSelected}
+              style={styles.hBtn}
+              accessibilityLabel="Forward">
+              <Ionicons name="arrow-redo" size={21} color="#fff" />
+            </Pressable>
+          ) : null}
+          <Pressable
+            onPress={deleteSelected}
+            style={styles.hBtn}
+            accessibilityLabel="Delete">
+            <Ionicons name="trash-outline" size={21} color="#fff" />
+          </Pressable>
+          {more.length ? (
+            <Pressable
+              onPress={() => setMoreOpen(true)}
+              style={styles.hBtn}
+              accessibilityLabel="More options">
+              <Ionicons name="ellipsis-vertical" size={21} color="#fff" />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : searching ? (
         <View style={styles.header}>
           <Pressable
             onPress={() => {
@@ -963,6 +1122,45 @@ export function ChatScreen({
             }
             renderItem={renderItem}
           />
+          {stripFor ? (
+            // The message held: react to it from here (the + opens every emoji).
+            <View style={styles.stripWrap} pointerEvents="box-none">
+              <View style={styles.strip}>
+                {[
+                  ...QUICK,
+                  // My reaction from the full list shows here too, so it can be taken off.
+                  ...(reaction && !QUICK.includes(reaction) ? [reaction] : []),
+                ].map(e => (
+                  <Pressable
+                    key={e}
+                    accessibilityLabel={`React ${e}`}
+                    style={[
+                      styles.quickBtn,
+                      reaction === e && {backgroundColor: BRAND.accentSoft},
+                    ]}
+                    onPress={() => {
+                      const m = stripFor;
+                      clearSelection();
+                      messenger
+                        .react(m, e)
+                        .catch(error => Alert.alert('Messenger', error.message));
+                    }}>
+                    <Text style={styles.quickEmoji}>{e}</Text>
+                  </Pressable>
+                ))}
+                <Pressable
+                  style={styles.quickMore}
+                  accessibilityLabel="More reactions"
+                  onPress={() => {
+                    const m = stripFor;
+                    clearSelection();
+                    setEmojiFor(m);
+                  }}>
+                  <Ionicons name="add" size={22} color={BRAND.sub} />
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
           {!atBottom || th.newer ? (
             <Pressable
               style={styles.down}
@@ -1019,47 +1217,7 @@ export function ChatScreen({
           ) : null
         }
       />
-      <Sheet
-        visible={!!menuFor}
-        onClose={() => setMenuFor(null)}
-        items={menuFor ? menuItems(menuFor) : []}
-        header={
-          menuFor && !c.left ? (
-            <View style={styles.quick}>
-              {[
-                ...QUICK,
-                // My reaction from the full list shows here too, so it can be taken off.
-                ...(reaction && !QUICK.includes(reaction) ? [reaction] : []),
-              ].map(e => (
-                <Pressable
-                  key={e}
-                  style={[
-                    styles.quickBtn,
-                    reaction === e && {backgroundColor: BRAND.accentSoft},
-                  ]}
-                  onPress={() => {
-                    const m = menuFor;
-                    setMenuFor(null);
-                    messenger
-                      .react(m, e)
-                      .catch(error => Alert.alert('Messenger', error.message));
-                  }}>
-                  <Text style={styles.quickEmoji}>{e}</Text>
-                </Pressable>
-              ))}
-              <Pressable
-                style={styles.quickMore}
-                accessibilityLabel="More reactions"
-                onPress={() => {
-                  setEmojiFor(menuFor);
-                  setMenuFor(null);
-                }}>
-                <Ionicons name="add" size={22} color={BRAND.sub} />
-              </Pressable>
-            </View>
-          ) : null
-        }
-      />
+      <Sheet visible={moreOpen && !!more.length} onClose={() => setMoreOpen(false)} items={more} />
       <EmojiPicker
         visible={!!emojiFor}
         me={me}
@@ -1105,7 +1263,7 @@ export function ChatScreen({
                 setReplyTo(m);
               }
         }
-        onForward={setForwarding}
+        onForward={m => setForwarding([m])}
         onGoTo={m => {
           setViewing(null);
           jumpTo(m.id);
@@ -1217,15 +1375,22 @@ export function ChatScreen({
 
 export function ForwardModal({
   message,
+  messages,
   onClose,
 }: {
-  message: Message | null;
+  message?: Message | null;
+  // Several messages (selected in a chat): sent oldest first.
+  messages?: Message[] | null;
   onClose: () => void;
 }) {
   const {messenger} = useMessenger();
   const [selected, setSelected] = useState<Target[]>([]);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setSelected([]), [message]);
+  const items = useMemo(
+    () => (messages?.length ? messages : message ? [message] : null),
+    [message, messages],
+  );
+  useEffect(() => setSelected([]), [items]);
   const chats = useMemo(
     () =>
       [...messenger.convs.values()]
@@ -1236,15 +1401,21 @@ export function ForwardModal({
             +new Date(a.last?.at || a.createdAt),
         ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [messenger.convs, message],
+    [messenger.convs, items],
   );
   async function send() {
-    if (!message || !selected.length) return;
+    if (!items || !selected.length) return;
     setBusy(true);
     try {
-      const n = await messenger.forward(message, selected);
+      // One message after another, so each chat gets them in the order they were written.
+      let n = 0;
+      for (const m of items) n = await messenger.forward(m, selected);
       onClose();
-      Alert.alert('Forwarded', `Sent to ${n} chat${n === 1 ? '' : 's'}.`);
+      const chats = `${n} chat${n === 1 ? '' : 's'}`;
+      Alert.alert(
+        'Forwarded',
+        items.length > 1 ? `${items.length} messages sent to ${chats}.` : `Sent to ${chats}.`,
+      );
     } catch (error: any) {
       Alert.alert('Forward', error.message);
     } finally {
@@ -1252,7 +1423,7 @@ export function ForwardModal({
     }
   }
   return (
-    <Modal visible={!!message} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={!!items} animationType="slide" onRequestClose={onClose}>
       <SafeAreaProvider>
       <SafeAreaView style={{flex: 1, backgroundColor: '#fff'}}>
         <View style={styles.header}>
@@ -1408,14 +1579,27 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     overflow: 'hidden',
   },
-  quick: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
+  count: {flex: 1, marginLeft: 6},
+  stripWrap: {
+    position: 'absolute',
+    top: 10,
+    left: 0,
+    right: 0,
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: BRAND.line,
+  },
+  strip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 28,
+    backgroundColor: '#fff',
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: {width: 0, height: 2},
   },
   quickBtn: {padding: 5, borderRadius: 22},
   quickEmoji: {fontSize: 25},

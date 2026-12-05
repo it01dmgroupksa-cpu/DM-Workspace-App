@@ -25,9 +25,12 @@ const EDGE = 24;
 // the menu and tapping photos and links work as before. Runs on the UI thread.
 export function SwipeToReply({
   onReply,
+  enabled = true,
   children,
 }: {
   onReply: () => void;
+  // Off while messages are being selected: the row stays, the swipe does nothing.
+  enabled?: boolean;
   children: React.ReactNode;
 }) {
   const x = useSharedValue(0);
@@ -44,6 +47,7 @@ export function SwipeToReply({
   const pan = useMemo(
     () =>
       Gesture.Pan()
+        .enabled(enabled)
         .activeOffsetX(12)
         .failOffsetX(-10)
         .failOffsetY([-10, 10])
@@ -63,7 +67,7 @@ export function SwipeToReply({
           armed.value = false;
           x.value = withSpring(0, {damping: 18, stiffness: 220});
         }),
-    [x, armed, reply, buzz],
+    [x, armed, reply, buzz, enabled],
   );
 
   const moving = useAnimatedStyle(() => ({transform: [{translateX: x.value}]}));
