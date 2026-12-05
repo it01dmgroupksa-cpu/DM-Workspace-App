@@ -538,6 +538,9 @@ export function ChatScreen({
   }
 
   const reaction = menuFor?.reactions.find(r => r.user === me)?.emoji;
+  const forwardModal = (
+    <ForwardModal message={forwarding} onClose={() => setForwarding(null)} />
+  );
   return (
     <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
       {searching ? (
@@ -893,18 +896,30 @@ export function ChatScreen({
             .catch(error => Alert.alert('Messenger', error.message))
         }
       />
+      {/* A photo or video opens in a gallery of the chat's photos and videos. Forward opens its
+          picker inside the viewer's window; Reply and Go to message close the viewer first. */}
       <MediaViewer
-        message={viewing}
-        from={
-          viewing
-            ? viewing.sender === me
-              ? 'You'
-              : personOf(messenger.people, viewing.sender).name
-            : ''
-        }
+        start={viewing}
+        items={viewing ? th.list : undefined}
+        latest={!th.newer}
         onClose={() => setViewing(null)}
+        onReply={
+          c.left
+            ? undefined
+            : m => {
+                setViewing(null);
+                setEditing(null);
+                setReplyTo(m);
+              }
+        }
+        onForward={setForwarding}
+        onGoTo={m => {
+          setViewing(null);
+          jumpTo(m.id);
+        }}
+        overlay={viewing ? forwardModal : null}
       />
-      <ForwardModal message={forwarding} onClose={() => setForwarding(null)} />
+      {viewing ? null : forwardModal}
       <ReportModal
         target={reporting}
         blocked={!!reporting && messenger.isBlocked(reporting.user)}

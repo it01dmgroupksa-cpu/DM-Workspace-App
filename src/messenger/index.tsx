@@ -13,6 +13,7 @@ import {StandaloneContext, type MessengerStack} from './navigation';
 import {ChatsScreen} from './screens/ChatsScreen';
 import {ChatScreen} from './screens/ChatScreen';
 import {InfoScreen} from './screens/InfoScreen';
+import {MediaScreen} from './screens/MediaScreen';
 import {NewChatScreen} from './screens/NewChatScreen';
 import {SignInScreen} from './screens/SignInScreen';
 import {DiagnosticsScreen} from './screens/DiagnosticsScreen';
@@ -86,6 +87,7 @@ function Chats({standalone}: {standalone?: boolean}) {
         <Stack.Screen name="Chats" component={ChatsScreen} />
         <Stack.Screen name="Chat" component={ChatScreen} />
         <Stack.Screen name="Info" component={InfoScreen} />
+        <Stack.Screen name="Media" component={MediaScreen} />
         <Stack.Screen name="NewChat" component={NewChatScreen} />
         <Stack.Screen name="Diagnostics" component={DiagnosticsScreen} />
       </Stack.Navigator>
