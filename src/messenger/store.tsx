@@ -12,7 +12,7 @@ import {AppState} from 'react-native';
 import EventSource from 'react-native-sse';
 import NetInfo from '@react-native-community/netinfo';
 import {cancelRemoteUpload, relay, removeBackground, uploadFile, withStatus} from './api';
-import {uid} from './format';
+import {convTitle, personOf, uid} from './format';
 import {
   backoff,
   dropFile,
@@ -910,6 +910,26 @@ export function createMessenger(me: string, render: () => void) {
   // the messages after the reply in that chat wait too, so they keep their order.
   function localOf(item: OutItem): Message {
     const f = item.file;
+    // A forward waiting in the queue shows the message it copies, marked forwarded.
+    if (item.forward)
+      return {
+        id: 'local-' + item.clientId,
+        clientId: item.clientId,
+        conversationId: item.conversationId,
+        sender: me,
+        kind: item.forward.kind,
+        body: item.body,
+        sticker: !!item.forward.sticker,
+        poll: item.forward.poll ? {...item.forward.poll, votes: []} : null,
+        forwarded: true,
+        createdAt: item.createdAt,
+        reply: null,
+        file: item.forward.file || null,
+        reactions: [],
+        pending: item.state === 'queued',
+        failed: item.state === 'failed',
+        error: item.error,
+      };
     return {
       id: 'local-' + item.clientId,
       clientId: item.clientId,
@@ -963,6 +983,17 @@ export function createMessenger(me: string, render: () => void) {
     bump();
     kick(true);
   }
+  // Called once when a queued item is finally sent (true) or refused (false): how a forward
+  // learns which chats didn't get it. Only in memory.
+  const settleHooks = new Map<string, (ok: boolean) => void>();
+  function settle(clientId: string, ok: boolean) {
+    const hook = settleHooks.get(clientId);
+    settleHooks.delete(clientId);
+    hook?.(ok);
+  }
+  // Files whose copy into the app's own folder (keepFile) is still running: they already hold
+  // their place in the queue (the order picked), and upload once the copy is done.
+  const preparing = new Set<string>();
   const UPLOADS_AT_ONCE = 2;
   const needsUpload = (item: OutItem) => !!item.file && !item.fileId;
   const waiting = (item: OutItem) => (retryAt.get(item.clientId) || 0) > Date.now();
@@ -1033,6 +1064,7 @@ export function createMessenger(me: string, render: () => void) {
         item.state !== 'queued' ||
         !needsUpload(item) ||
         uploading.has(item.clientId) ||
+        preparing.has(item.clientId) ||
         waiting(item)
       )
         continue;
@@ -1061,6 +1093,7 @@ export function createMessenger(me: string, render: () => void) {
     dropFile(item);
     progress.delete(item.clientId);
     onMessage(message);
+    settle(item.clientId, true);
     // A sticker made from a photo: keep the panel's small WebP in the tray from now on.
     if (item.stickerId && message.sticker && message.file?.url)
       stickers.replaceWith(item.stickerId, message.file.url).catch(() => {});
@@ -1086,6 +1119,7 @@ export function createMessenger(me: string, render: () => void) {
     saveQueue();
     upsert(localOf(item));
     bump();
+    settle(item.clientId, false);
   }
   async function upload(item: OutItem) {
     progress.set(item.clientId, 0);
@@ -1117,6 +1151,15 @@ export function createMessenger(me: string, render: () => void) {
   }
   // Sends one item whose file (if any) is uploaded.
   async function deliver(item: OutItem): Promise<Message> {
+    // A forward: the panel copies the message. Same clientId on every try, so never twice.
+    if (item.forward) {
+      const {message} = await relay('messages.send', {
+        conversationId: item.conversationId,
+        clientId: item.clientId,
+        forwardOf: item.forward.id,
+      });
+      return message;
+    }
     // A question for the CEO agent: through durar_ai_relay, same queue, same client id.
     if (!item.poll && routeToAgent(item, state.agent?.conversationId ?? null))
       return askAgent(item.clientId, item.body, languageOf(item.body));
@@ -1242,10 +1285,19 @@ export function createMessenger(me: string, render: () => void) {
       attempts: 0,
     });
   }
-  // The chat is fixed when the file is chosen.
+  // The chat is fixed when the file is chosen. The file takes its place in the queue at once
+  // (before the copy to the app's folder, which takes longer for big files), so files sent
+  // together are posted in the order picked even when a later copy or upload finishes first.
   async function sendFile(
     conversationId: string,
-    file: {uri: string; name: string; mime: string; size: number; original?: boolean},
+    file: {
+      uri: string;
+      name: string;
+      mime: string;
+      size: number;
+      original?: boolean;
+      compressed?: boolean;
+    },
     voice = false,
     replyTo?: Message | null,
     caption = '',
@@ -1257,16 +1309,28 @@ export function createMessenger(me: string, render: () => void) {
         )} MB.`,
       );
     const clientId = uid();
-    enqueue({
+    const item: OutItem = {
       clientId,
       conversationId,
       createdAt: new Date().toISOString(),
       body: caption,
-      file: await keepFile(clientId, {...file, voice}),
+      file: {...file, voice},
       replyTo: replyTo ? quoteOf(replyTo) : null,
       state: 'queued',
       attempts: 0,
-    });
+    };
+    preparing.add(clientId);
+    enqueue(item);
+    try {
+      const kept = await keepFile(clientId, item.file!);
+      if (outbox.includes(item)) {
+        item.file = kept;
+        saveQueue();
+      } else dropFile({...item, file: kept}); // cancelled while copying
+    } finally {
+      preparing.delete(clientId);
+      kick();
+    }
   }
   function retryMessage(m: Message) {
     const item = outbox.find(i => i.clientId === m.clientId);
@@ -1291,6 +1355,7 @@ export function createMessenger(me: string, render: () => void) {
       saveQueue();
       dropFile(item);
       retryAt.delete(item.clientId);
+      settle(item.clientId, true); // cancelled on purpose: not a failure to report
     }
     const th = thread(m.conversationId);
     th.list = th.list.filter(x => x.clientId !== m.clientId || x.sender !== me);
@@ -1532,23 +1597,76 @@ export function createMessenger(me: string, render: () => void) {
     bump();
     return conversation.id as string;
   }
+  // Forwarding goes through the outgoing queue, as a message does: each copy shows at once as
+  // pending in its chat, waits for the connection and is retried with the same clientId. In
+  // each chat the messages go in the order given, then the comment (if any) as a plain text.
+  // failed: the names of the chats where something was refused in the end (or a new direct
+  // chat could not be opened); it settles once every copy is sent or refused.
   async function forward(
-    m: Message,
+    messages: Message[],
     targets: {conversationId?: string; user?: string}[],
-  ) {
-    let sent = 0;
+    comment = '',
+  ): Promise<{chats: number; failed: Promise<string[]>}> {
+    const note = comment.trim() ? comment.replace(/\s+$/, '') : '';
+    if (note.length > state.limits.body)
+      throw withStatus(`Messages can be up to ${state.limits.body} characters.`, 400);
+    const unreachable: string[] = [];
+    const chats: string[] = [];
     for (const target of targets) {
-      const conversationId =
-        target.conversationId || (await openDirect(target.user!));
-      const {message} = await relay('messages.send', {
-        conversationId,
-        clientId: uid(),
-        forwardOf: m.id,
-      });
-      onMessage(message);
-      sent++;
+      if (target.conversationId) chats.push(target.conversationId);
+      else
+        try {
+          // An existing direct chat needs no network; a new one must be opened on the server.
+          chats.push(await openDirect(target.user!));
+        } catch {
+          unreachable.push(personOf(people, target.user!).name);
+        }
     }
-    return sent;
+    const results: Promise<string | null>[] = [];
+    const base = Date.now();
+    let n = 0;
+    for (const conversationId of chats) {
+      const outcomes: Promise<boolean>[] = [];
+      const queue = (item: Omit<OutItem, 'clientId' | 'conversationId' | 'createdAt' | 'state' | 'attempts'>) => {
+        const clientId = uid();
+        outcomes.push(new Promise<boolean>(resolve => settleHooks.set(clientId, resolve)));
+        enqueue({
+          ...item,
+          clientId,
+          conversationId,
+          // A millisecond apart, so they show in this order while they wait.
+          createdAt: new Date(base + n++).toISOString(),
+          state: 'queued',
+          attempts: 0,
+        });
+      };
+      for (const m of messages)
+        queue({
+          body: m.body,
+          forward: {
+            id: m.id,
+            kind: m.kind,
+            file: m.file || null,
+            sticker: m.sticker,
+            poll: m.poll || null,
+          },
+        });
+      if (note) queue({body: note});
+      results.push(
+        Promise.all(outcomes).then(ok => {
+          if (ok.every(Boolean)) return null;
+          const c = convs.get(conversationId);
+          return c ? convTitle(c, people) : 'a chat';
+        }),
+      );
+    }
+    return {
+      chats: chats.length,
+      failed: Promise.all(results).then(names => [
+        ...unreachable,
+        ...(names.filter(Boolean) as string[]),
+      ]),
+    };
   }
   async function createGroup(title: string, users: string[]) {
     const {conversation} = await relay('groups.create', {title, users});

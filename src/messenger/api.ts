@@ -43,7 +43,14 @@ export {withStatus};
 // and `uploadId` / `onSession` carry a half-done upload across an app restart.
 export async function uploadFile(
   conversationId: string,
-  file: {uri: string; name: string; mime: string; size?: number; original?: boolean},
+  file: {
+    uri: string;
+    name: string;
+    mime: string;
+    size?: number;
+    original?: boolean;
+    compressed?: boolean;
+  },
   onProgress?: (fraction: number) => void,
   onTask?: (cancel: () => void) => void,
   resume?: {uploadId?: string; onSession?: (id: string) => void},

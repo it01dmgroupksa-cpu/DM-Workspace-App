@@ -51,6 +51,7 @@ import {useNotesOnScreen} from '../voice';
 import {ReportModal, type ReportTarget} from '../components/ReportModal';
 import {ReactionsSheet} from '../components/ReactionsSheet';
 import {EmojiPicker} from '../components/EmojiPicker';
+import {useToast} from '../components/Toast';
 import {
   canDeleteForEveryone,
   canEdit,
@@ -107,6 +108,8 @@ export function ChatScreen({
   const composer = useRef<ComposerHandle>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
+  // The message whose edit failed to save: sending the same text again retries it.
+  const editRetry = useRef<string | null>(null);
   // Messages selected by holding one (their selectionKey), as in WhatsApp; the bar at the top
   // acts on them. The reaction strip shows for the message held, until the selection changes.
   const [chosen, setChosen] = useState<ReadonlySet<string>>(NONE);
@@ -602,7 +605,17 @@ export function ChatScreen({
       if (editing) {
         const m = editing;
         setEditing(null);
-        if (text !== m.body) await messenger.edit(m, text, mention.users);
+        if (text === m.body && editRetry.current !== m.id) return;
+        try {
+          await messenger.edit(m, text, mention.users);
+          editRetry.current = null;
+        } catch (error) {
+          // Not saved: the new text goes back into the box, still editing, to try again.
+          editRetry.current = m.id;
+          setReplyTo(null);
+          setEditing({...m, body: text, mentions: mention.users});
+          throw error;
+        }
         return;
       }
       const reply = replyTo;
@@ -1385,12 +1398,18 @@ export function ForwardModal({
 }) {
   const {messenger} = useMessenger();
   const [selected, setSelected] = useState<Target[]>([]);
+  // My own message, sent after the forwarded ones in each chat chosen.
+  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [toastView, toast] = useToast();
   const items = useMemo(
     () => (messages?.length ? messages : message ? [message] : null),
     [message, messages],
   );
-  useEffect(() => setSelected([]), [items]);
+  useEffect(() => {
+    setSelected([]);
+    setNote('');
+  }, [items]);
   const chats = useMemo(
     () =>
       [...messenger.convs.values()]
@@ -1407,15 +1426,24 @@ export function ForwardModal({
     if (!items || !selected.length) return;
     setBusy(true);
     try {
-      // One message after another, so each chat gets them in the order they were written.
-      let n = 0;
-      for (const m of items) n = await messenger.forward(m, selected);
+      // Through the outgoing queue: each chat gets them in the order they were written, then
+      // the note. Offline they wait (shown as pending) and go when the connection is back.
+      const {chats: n, failed} = await messenger.forward(items, selected, note);
       onClose();
-      const chats = `${n} chat${n === 1 ? '' : 's'}`;
-      Alert.alert(
-        'Forwarded',
-        items.length > 1 ? `${items.length} messages sent to ${chats}.` : `Sent to ${chats}.`,
-      );
+      if (n) {
+        const what = items.length > 1 ? `${items.length} messages` : 'Message';
+        const chats = `${n} chat${n === 1 ? '' : 's'}`;
+        toast(
+          messenger.state.connection === 'offline'
+            ? `${what} will be forwarded to ${chats} when you're online`
+            : `${what} forwarded to ${chats}`,
+        );
+      }
+      // Only what was refused in the end (or a new chat that couldn't be opened) is reported.
+      failed.then(names => {
+        if (names.length)
+          Alert.alert('Forward', `Couldn't forward to ${names.join(', ')}.`);
+      });
     } catch (error: any) {
       Alert.alert('Forward', error.message);
     } finally {
@@ -1423,6 +1451,8 @@ export function ForwardModal({
     }
   }
   return (
+    <>
+    {toastView}
     <Modal visible={!!items} animationType="slide" onRequestClose={onClose}>
       <SafeAreaProvider>
       <SafeAreaView style={{flex: 1, backgroundColor: '#fff'}}>
@@ -1453,10 +1483,10 @@ export function ForwardModal({
                       ? x.user !== t.user
                       : x.conversationId !== t.conversationId,
                   )
-                : s.length >= 5
+                : s.length >= MAX_FORWARD
                 ? (Alert.alert(
                     'Forward',
-                    'You can forward to up to 5 chats at once.',
+                    `You can forward to up to ${MAX_FORWARD} chats at once.`,
                   ),
                   s)
                 : [...s, t],
@@ -1464,23 +1494,42 @@ export function ForwardModal({
           }
         />
         {selected.length ? (
-          <Pressable
-            style={styles.fab}
-            onPress={send}
-            disabled={busy}
-            accessibilityLabel="Send">
-            {busy ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Ionicons name="send" size={22} color="#fff" />
-            )}
-          </Pressable>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <View style={styles.forwardBar}>
+              <TextInput
+                style={styles.forwardNote}
+                value={note}
+                onChangeText={setNote}
+                placeholder="Add a message"
+                placeholderTextColor={BRAND.sub}
+                multiline
+                maxLength={messenger.state.limits.body}
+                accessibilityLabel="Add a message"
+              />
+              <Pressable
+                style={styles.forwardSend}
+                onPress={send}
+                disabled={busy}
+                accessibilityLabel="Send">
+                {busy ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Ionicons name="send" size={22} color="#fff" />
+                )}
+              </Pressable>
+            </View>
+          </KeyboardAvoidingView>
         ) : null}
       </SafeAreaView>
       </SafeAreaProvider>
     </Modal>
+    </>
   );
 }
+// As many chats as one forward may go to (WhatsApp allows 5 only for often-forwarded
+// messages; the panel has no limit of its own).
+const MAX_FORWARD = 20;
 
 const pinPreview = (m: Message) =>
   m.kind === 'voice'
@@ -1645,16 +1694,34 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
-  fab: {
-    position: 'absolute',
-    right: 20,
-    bottom: 30,
-    width: 58,
-    height: 58,
-    borderRadius: 29,
+  forwardBar: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: BRAND.line,
+    backgroundColor: '#f0f2f5',
+  },
+  forwardNote: {
+    flex: 1,
+    maxHeight: 110,
+    minHeight: 44,
+    backgroundColor: '#fff',
+    borderRadius: 22,
+    paddingHorizontal: 16,
+    paddingTop: 11,
+    paddingBottom: 11,
+    fontSize: 16,
+    color: BRAND.text,
+  },
+  forwardSend: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: BRAND.accent,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 4,
   },
 });

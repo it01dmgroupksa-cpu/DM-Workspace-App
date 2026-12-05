@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNBlobUtil from 'react-native-blob-util';
 import {clearAvatars} from './avatarCache';
-import type {Conversation, Message, Person} from './types';
+import type {Conversation, FileInfo, Message, Person, Poll} from './types';
 
 // What survives on the phone between app starts, per employee:
 // - the outgoing queue: every message sent but not yet accepted by the server
@@ -26,6 +26,7 @@ export type OutItem = {
     size: number;
     voice: boolean;
     original?: boolean; // sent as a document: kept at full quality
+    compressed?: boolean; // a photo the phone already made smaller: the panel doesn't again
   };
   // A poll: sent through the same queue as a message, so it survives going offline.
   poll?: {question: string; options: string[]; multiple: boolean};
@@ -35,6 +36,15 @@ export type OutItem = {
   stickerId?: string;
   // A company sticker: sent by its id (no upload); url is its picture while it waits.
   companySticker?: {id: string; url: string};
+  // A forward: the panel copies that message (text, file, poll) into this chat. What it shows
+  // while it waits comes from here; nothing is uploaded.
+  forward?: {
+    id: string;
+    kind: Message['kind'];
+    file?: FileInfo | null;
+    sticker?: boolean;
+    poll?: Poll | null;
+  };
   fileId?: string; // uploaded already: a retry only sends the message
   uploadId?: string; // a resumable upload in progress: a retry or restart continues it
   state: 'queued' | 'failed';
