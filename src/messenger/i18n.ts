@@ -1,4 +1,5 @@
 import {I18nManager, Platform, Settings, type TextStyle, type ViewStyle} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Messenger's wording in English and Arabic, and its right-to-left layout.
 //
@@ -11,6 +12,8 @@ import {I18nManager, Platform, Settings, type TextStyle, type ViewStyle} from 'r
 // values don't flip, so Messenger uses start/end where the side matters.
 //
 // The language is read once: changing the phone's language restarts the app on both systems.
+// Messenger's own menu can also set it apart from the phone's (Language: Phone, English,
+// العربية), kept on the phone; the app reloads to apply it.
 
 export type Lang = 'en' | 'ar';
 
@@ -42,10 +45,41 @@ export const languageOfLocale = (locale: string): Lang =>
 
 // Tests run in English (they read the English wording); a test can switch with
 // setLanguageForTests.
-let lang: Lang =
-  typeof process !== 'undefined' && process.env.NODE_ENV === 'test'
-    ? 'en'
-    : languageOfLocale(phoneLocale());
+// The person's own choice, or 'phone' to follow the phone. iPhone reads it at once (its
+// settings store is synchronous); Android a moment after start, before Messenger opens.
+export type LanguageChoice = 'phone' | Lang;
+const CHOICE_KEY = 'dm.messenger.language';
+const isChoice = (v: unknown): v is LanguageChoice => v === 'phone' || v === 'en' || v === 'ar';
+let choice: LanguageChoice = 'phone';
+const testing = typeof process !== 'undefined' && process.env.NODE_ENV === 'test';
+if (!testing && Platform.OS === 'ios') {
+  try {
+    const saved = Settings.get(CHOICE_KEY);
+    if (isChoice(saved)) choice = saved;
+  } catch {
+    /* the phone's language */
+  }
+}
+let lang: Lang = testing
+  ? 'en'
+  : choice === 'phone'
+  ? languageOfLocale(phoneLocale())
+  : choice;
+if (!testing && Platform.OS !== 'ios')
+  AsyncStorage.getItem(CHOICE_KEY)
+    .then(saved => {
+      if (!isChoice(saved) || saved === 'phone') return;
+      choice = saved;
+      lang = saved;
+    })
+    .catch(() => {});
+export const languageChoice = () => choice;
+// Saves the choice; the caller reloads the app so every screen takes it.
+export async function setLanguageChoice(next: LanguageChoice) {
+  choice = next;
+  if (Platform.OS === 'ios') Settings.set({[CHOICE_KEY]: next});
+  else await AsyncStorage.setItem(CHOICE_KEY, next).catch(() => {});
+}
 
 export const language = (): Lang => lang;
 export const isRTL = () => lang === 'ar';
@@ -1147,6 +1181,53 @@ const S = {
     'إلى {chat}: لا يوجد اتصال. سيُرسَل عند فتح {app}.',
   ],
   'reply.open.to.send': ['To {chat}. Open {app} to send it.', 'إلى {chat}. افتح {app} لإرساله.'],
+  // ---- calls: permissions, outputs, ended screen ----
+  'call.mic.title': ['Microphone', 'الميكروفون'],
+  'call.open.settings': ['Open Settings', 'فتح الإعدادات'],
+  'call.camera.denied': [
+    "Camera access is off, so this is a voice call. Allow the camera in Settings to be seen.",
+    'الوصول إلى الكاميرا متوقف، لذا هذه مكالمة صوتية. اسمح بالكاميرا من الإعدادات ليراك الآخرون.',
+  ],
+  'call.again': ['Call again', 'اتصل مجدداً'],
+  'call.output.title': ['Audio output', 'إخراج الصوت'],
+  'call.output.speaker': ['Speaker', 'مكبّر الصوت'],
+  'call.output.phone': ['Phone', 'الهاتف'],
+  'call.output.headset': ['Headset', 'سماعة الرأس'],
+  'call.output.bluetooth': ['Bluetooth', 'بلوتوث'],
+  // ---- notifications off ----
+  'notif.off': [
+    "Notifications are off: messages and calls won't reach you while Messenger is closed.",
+    'الإشعارات متوقفة: لن تصلك الرسائل والمكالمات وتطبيق المراسلة مغلق.',
+  ],
+  'notif.turn.on': ['Turn on', 'تشغيل'],
+  // ---- time limits ----
+  'edit.too.old': [
+    'Messages can be edited for {n} minutes after sending. Send a new message instead.',
+    'يمكن تعديل الرسائل خلال {n} دقيقة من إرسالها. أرسل رسالة جديدة بدلاً من ذلك.',
+  ],
+  'delete.everyone.too.old': [
+    'Messages can be deleted for everyone only within {n} hours of sending.',
+    'يمكن حذف الرسائل لدى الجميع خلال {n} ساعة فقط من إرسالها.',
+  ],
+  'new.messages.below': [
+    en('1 new message', '{n} new messages'),
+    ar({
+      one: 'رسالة جديدة',
+      two: 'رسالتان جديدتان',
+      few: '{n} رسائل جديدة',
+      many: '{n} رسالة جديدة',
+      other: '{n} رسالة جديدة',
+    }),
+  ],
+  // ---- language ----
+  'language.title': ['Language', 'اللغة'],
+  'language.phone': ["Phone's language", 'لغة الهاتف'],
+  'language.en': ['English', 'English'],
+  'language.ar': ['العربية', 'العربية'],
+  'language.restart': [
+    'Messenger reopens in the chosen language.',
+    'ستُعاد فتح المراسلة باللغة المختارة.',
+  ],
 } satisfies Record<string, readonly [Text, Text]>;
 
 export type StringKey = keyof typeof S;

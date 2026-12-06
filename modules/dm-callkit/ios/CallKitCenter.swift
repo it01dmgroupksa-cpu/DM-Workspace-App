@@ -1,6 +1,7 @@
 import AVFoundation
 import CallKit
 import Foundation
+import Intents
 import LiveKitWebRTC
 import PushKit
 
@@ -16,6 +17,9 @@ import PushKit
 final class CallKitCenter: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
   static let shared = CallKitCenter()
   static let blockedKey = "DmCallKit.blockedConversations"
+  // The panel's clock minus this phone's (ms), learned from the server's replies, so a
+  // phone whose clock is wrong doesn't take every ring for a late one.
+  static let clockOffsetKey = "DmCallKit.clockOffset"
 
   weak var module: DmCallKitModule? {
     didSet {
@@ -49,6 +53,7 @@ final class CallKitCenter: NSObject, PKPushRegistryDelegate, CXProviderDelegate 
   private var pending: [[String: Any]] = []
   // Changes the app asked for itself: CallKit confirms them, JavaScript already knows.
   private var fromApp = Set<UUID>()
+  private var muteFromApp = Set<UUID>()
   private let controller = CXCallController()
 
   private lazy var provider: CXProvider = {
@@ -57,7 +62,9 @@ final class CallKitCenter: NSObject, PKPushRegistryDelegate, CXProviderDelegate 
     config.maximumCallGroups = 1
     config.maximumCallsPerCallGroup = 1
     config.supportedHandleTypes = [.generic]
-    config.includesCallsInRecents = false
+    // Calls show in the Phone app's Recents; tapping one calls back through the app
+    // (INStartCallIntent, handled by DmCallKitAppDelegate).
+    config.includesCallsInRecents = true
     let provider = CXProvider(configuration: config)
     provider.setDelegate(self, queue: nil)
     return provider
@@ -95,26 +102,31 @@ final class CallKitCenter: NSObject, PKPushRegistryDelegate, CXProviderDelegate 
     let uuid = UUID(uuidString: callId) ?? UUID()
     let caller = data["caller"] as? String ?? "DM Workspace"
     let video = data["video"] as? Bool ?? false
+    let conversationId = data["conversationId"] as? String ?? ""
     let update = CXCallUpdate()
-    update.remoteHandle = CXHandle(type: .generic, value: caller)
+    // The handle is the chat, so a call back from Recents knows where to call.
+    update.remoteHandle = CXHandle(type: .generic, value: conversationId.isEmpty ? caller : conversationId)
     update.localizedCallerName = caller
     update.hasVideo = video
-    update.supportsHolding = false
+    // Hold: another call (a phone call, WhatsApp) can be answered with "Hold & Accept".
+    update.supportsHolding = true
     update.supportsGrouping = false
     update.supportsUngrouping = false
     update.supportsDTMF = false
 
     // A ring that arrived after the caller gave up (sentAt is the panel's clock, in ms):
     // Apple still requires it to be reported, so report it and end it at once.
+    // The panel's clock is corrected by the offset learned from its replies; without one, only
+    // a ring far too old to be real counts as late (a wrong phone clock must not end calls).
     let sentAt = (data["sentAt"] as? NSNumber)?.doubleValue ?? 0
-    let late = sentAt > 0 && Date().timeIntervalSince1970 * 1000 - sentAt > 45_000
+    let offset = UserDefaults.standard.object(forKey: CallKitCenter.clockOffsetKey) as? Double
+    let age = Date().timeIntervalSince1970 * 1000 + (offset ?? 0) - sentAt
+    let late = sentAt > 0 && age > (offset == nil ? 600_000 : 45_000)
     // A call from someone this employee blocked: report it (Apple's rule) and end it at
-    // once, declining it so the caller isn't left ringing.
-    let conversationId = data["conversationId"] as? String ?? ""
+    // once. It isn't declined, so the caller sees "No answer", not that they are blocked.
     let blocked = (UserDefaults.standard.stringArray(forKey: CallKitCenter.blockedKey) ?? [])
       .contains(conversationId)
     if (data["type"] as? String) == "call" && !late && calls[uuid] == nil && blocked && !conversationId.isEmpty {
-      post(data["declineUrl"] as? String)
       provider.reportNewIncomingCall(with: uuid, update: update) { _ in
         self.provider.reportCall(with: uuid, endedAt: Date(), reason: .declinedElsewhere)
         completion()
@@ -199,13 +211,21 @@ final class CallKitCenter: NSObject, PKPushRegistryDelegate, CXProviderDelegate 
     action.fulfill()
   }
 
-  // Mute and hold live in the app's own call screen.
+  // Mute from CallKit's screen, the lock screen, AirPods or a car: the app's call follows.
   func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
-    action.fail()
+    if muteFromApp.remove(action.callUUID) == nil, let info = calls[action.callUUID] {
+      emitState("DmCallKitMute", info, ["muted": action.isMuted])
+    }
+    action.fulfill()
   }
 
+  // Hold: another call was answered with "Hold & Accept" (or taken off hold). The app's
+  // call stops sending its microphone and camera while held.
   func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
-    action.fail()
+    if let info = calls[action.callUUID] {
+      emitState("DmCallKitHold", info, ["held": action.isOnHold])
+    }
+    action.fulfill()
   }
 
   // CallKit owns the audio session during a call; hand it to WebRTC when it is ready.
@@ -235,12 +255,52 @@ final class CallKitCenter: NSObject, PKPushRegistryDelegate, CXProviderDelegate 
     return calls[uuid] != nil
   }
 
-  func startOutgoing(callId: String, name: String, video: Bool) {
+  func startOutgoing(callId: String, conversationId: String = "", name: String, video: Bool) {
     guard let uuid = UUID(uuidString: callId), calls[uuid] == nil else { return }
-    calls[uuid] = Info(callId: callId, conversationId: "", video: video, outgoing: true, answered: true)
-    let action = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: name))
+    calls[uuid] = Info(callId: callId, conversationId: conversationId, video: video, outgoing: true, answered: true)
+    let handle = CXHandle(type: .generic, value: conversationId.isEmpty ? name : conversationId)
+    let action = CXStartCallAction(call: uuid, handle: handle)
     action.isVideo = video
-    controller.request(CXTransaction(action: action)) { _ in }
+    controller.request(CXTransaction(action: action)) { error in
+      guard error == nil else { return }
+      // The name shown on the lock screen and in Recents (the handle is the chat's id).
+      let update = CXCallUpdate()
+      update.remoteHandle = handle
+      update.localizedCallerName = name
+      update.hasVideo = video
+      update.supportsHolding = true
+      update.supportsGrouping = false
+      update.supportsUngrouping = false
+      update.supportsDTMF = false
+      self.provider.reportCall(with: uuid, updated: update)
+    }
+  }
+
+  // Muted or unmuted in the app's own screen: CallKit's screen shows the same.
+  func setMuted(callId: String, muted: Bool) {
+    guard let uuid = UUID(uuidString: callId), calls[uuid] != nil else { return }
+    muteFromApp.insert(uuid)
+    controller.request(CXTransaction(action: CXSetMutedCallAction(call: uuid, muted: muted))) { error in
+      if error != nil { self.muteFromApp.remove(uuid) }
+    }
+  }
+
+  // A call back from the Phone app's Recents (or Siri): the chat to call, kept for
+  // JavaScript that starts later as well as sent live.
+  func callBack(conversationId: String, video: Bool) {
+    guard !conversationId.isEmpty else { return }
+    let stamp = Int(Date().timeIntervalSince1970 * 1000)
+    send("DmCallKitStart", Info(
+      callId: "start:\(conversationId):\(stamp)",
+      conversationId: conversationId,
+      video: video,
+      outgoing: true,
+      answered: false
+    ))
+  }
+
+  func setClockOffset(_ ms: Double) {
+    UserDefaults.standard.set(ms, forKey: CallKitCenter.clockOffsetKey)
   }
 
   func answeredInApp(callId: String) {
@@ -266,6 +326,13 @@ final class CallKitCenter: NSObject, PKPushRegistryDelegate, CXProviderDelegate 
         self.provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
       }
     }
+  }
+
+  // Mute and hold: live only (they mean nothing to an app that starts later).
+  private func emitState(_ event: String, _ info: Info, _ extra: [String: Any]) {
+    var body: [String: Any] = ["callId": info.callId, "conversationId": info.conversationId]
+    extra.forEach { body[$0.key] = $0.value }
+    module?.emit(event, body)
   }
 
   // Delivered live, and also kept for JavaScript that starts later (a cold start from

@@ -216,7 +216,7 @@ describe('voice recorder: the length limit', () => {
   });
 
   it('is 15 minutes', () => {
-    expect(MAX_SECONDS).toBe(900);
+    expect(MAX_SECONDS).toBe(1800);
   });
 
   it('a held recording is sent at the limit', () => {

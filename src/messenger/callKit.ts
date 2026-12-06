@@ -5,7 +5,8 @@ import {requireOptionalNativeModule} from 'expo';
 // woken by a VoIP push from the panel. Missing on Android, and when the iOS app was built
 // without the module: then every call quietly does nothing and the app rings itself.
 export type CallKitAction = {
-  event: 'DmCallKitAnswer' | 'DmCallKitEnd';
+  // DmCallKitStart: a call back from the Phone app's Recents (callId is only a marker).
+  event: 'DmCallKitAnswer' | 'DmCallKitEnd' | 'DmCallKitStart';
   callId: string;
   conversationId: string;
   video: boolean;
@@ -22,10 +23,24 @@ type Module = {
   setBlockedConversations(ids: string[]): void;
   // Video calls' "Touch up"; missing from builds before it.
   setBeauty?(on: boolean): void;
+  // Missing from builds before 2026120601: each is optional.
+  startOutgoingCall?(callId: string, conversationId: string, name: string, video: boolean): void;
+  setMuted?(callId: string, muted: boolean): void;
+  setClockOffset?(ms: number): void;
+  audioRoute?(): AudioRoute;
+  setProximity?(on: boolean): void;
+  seal?(text: string): string | null;
+  open?(text: string): string | null;
+  excludeFromBackup?(): void;
   addListener(
     event: string,
     listener: (body: any) => void,
   ): {remove: () => void};
+};
+// Where the phone's sound goes now; external: AirPods, a headset or a car is connected.
+export type AudioRoute = {
+  output: 'speaker' | 'receiver' | 'bluetooth' | 'headphones' | 'car' | 'airplay' | 'other';
+  external: boolean;
 };
 const native: Module | null =
   Platform.OS === 'ios'
@@ -46,8 +61,29 @@ export const callKit = {
   voipToken: () => safely(m => m.voipToken(), null),
   pendingActions: () => safely(m => m.pendingActions(), [] as CallKitAction[]),
   has: (callId: string) => safely(m => m.has(callId), false),
-  startOutgoing: (callId: string, name: string, video: boolean) =>
-    safely(m => m.startOutgoing(callId, name, video), undefined),
+  startOutgoing: (
+    callId: string,
+    name: string,
+    video: boolean,
+    conversationId?: string,
+  ) =>
+    safely(
+      m =>
+        conversationId && m.startOutgoingCall
+          ? m.startOutgoingCall(callId, conversationId, name, video)
+          : m.startOutgoing(callId, name, video),
+      undefined,
+    ),
+  setMuted: (callId: string, muted: boolean) =>
+    safely(m => m.setMuted?.(callId, muted), undefined),
+  setClockOffset: (ms: number) => safely(m => m.setClockOffset?.(ms), undefined),
+  audioRoute: (): AudioRoute | null => safely(m => m.audioRoute?.() ?? null, null),
+  setProximity: (on: boolean) => safely(m => m.setProximity?.(on), undefined),
+  // The encrypted cache (box.ts): null when this build can't, or the key isn't there.
+  canSeal: typeof native?.seal === 'function',
+  seal: (text: string) => safely(m => m.seal?.(text) ?? null, null),
+  open: (text: string) => safely(m => m.open?.(text) ?? null, null),
+  excludeFromBackup: () => safely(m => m.excludeFromBackup?.(), undefined),
   answered: (callId: string) => safely(m => m.answered(callId), undefined),
   reportConnected: (callId: string) =>
     safely(m => m.reportConnected(callId), undefined),
@@ -64,7 +100,9 @@ export const callKit = {
   onAction: (listener: (action: CallKitAction) => void) => {
     if (!native) return () => {};
     try {
-      const subs = (['DmCallKitAnswer', 'DmCallKitEnd'] as const).map(event =>
+      const subs = (
+        ['DmCallKitAnswer', 'DmCallKitEnd', 'DmCallKitStart'] as const
+      ).map(event =>
         native.addListener(event, body => listener({...body, event})),
       );
       return () => subs.forEach(s => s.remove());
@@ -72,4 +110,23 @@ export const callKit = {
       return () => {};
     }
   },
+  // Mute and hold from CallKit's screen, the lock screen, AirPods or a car.
+  onMute: (listener: (callId: string, muted: boolean) => void) =>
+    listen('DmCallKitMute', b => listener(b.callId, !!b.muted)),
+  onHold: (listener: (callId: string, held: boolean) => void) =>
+    listen('DmCallKitHold', b => listener(b.callId, !!b.held)),
+  onAudioRoute: (listener: (route: AudioRoute) => void) =>
+    listen('DmAudioRoute', b => listener(b)),
+  onProximity: (listener: (near: boolean) => void) =>
+    listen('DmProximity', b => listener(!!b.near)),
 };
+
+function listen(event: string, listener: (body: any) => void) {
+  if (!native) return () => {};
+  try {
+    const sub = native.addListener(event, listener);
+    return () => sub.remove();
+  } catch {
+    return () => {};
+  }
+}

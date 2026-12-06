@@ -56,7 +56,7 @@ describe('the ERP session id from the login response', () => {
 });
 
 describe('the monthly sign-out', () => {
-  it(`ends ${SESSION_DAYS} days after sign-in, and if the clock was turned back`, () => {
+  it(`ends ${SESSION_DAYS} days after sign-in, not when the phone's clock is behind`, () => {
     const now = Date.parse('2026-11-05T10:00:00Z');
     expect(
       expired({sid: 's', user: 'u', signedInAt: now - 29 * DAY}, now),
@@ -65,7 +65,7 @@ describe('the monthly sign-out', () => {
       expired({sid: 's', user: 'u', signedInAt: now - 31 * DAY}, now),
     ).toBe(true);
     expect(expired({sid: 's', user: 'u', signedInAt: now + 2 * DAY}, now)).toBe(
-      true,
+      false,
     );
   });
 });

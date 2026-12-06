@@ -2,7 +2,7 @@ import {afterAll, beforeEach, describe, expect, it, jest} from '@jest/globals';
 
 // Voice notes play in one app-wide player (voice.ts): playback outlives the bubble, a run of
 // notes plays in a row, the first play tells the panel (the sender's blue microphone), an
-// expired link is retried once with a fresh one, and nothing plays during a call.
+// expired link is retried once with a fresh one, and a call pauses what is playing.
 
 const mockPlayers: any[] = [];
 const mockSetMode = jest.fn(async (_mode: any) => {});
@@ -193,7 +193,7 @@ describe('the app-wide voice player', () => {
     mockRelay.mockImplementation(async () => ({ok: true}));
   });
 
-  it('pauses for a call and refuses to start during one', async () => {
+  it("pauses for a call, and plays during one through the call's audio", async () => {
     voice.toggle(list[0]);
     await flush();
     voice.setInCall(true);
@@ -201,9 +201,11 @@ describe('the app-wide voice player', () => {
     mockSetMode.mockClear();
     voice.toggle(list[1]);
     await flush();
-    expect(mockAlert).toHaveBeenCalled();
+    expect(mockAlert).not.toHaveBeenCalled();
+    // The call owns the audio settings: a note during a call leaves them alone.
     expect(mockSetMode).not.toHaveBeenCalled();
-    expect(mockPlayers).toHaveLength(1);
+    expect(mockPlayers).toHaveLength(2);
+    expect(mockPlayers[1].play).toHaveBeenCalled();
   });
 
   it('the earpiece darkens the screen at the ear (Android) and is undone when it stops', async () => {
