@@ -8,6 +8,7 @@ import {markRuns, type MarkedRun} from '../search';
 import {hitStyle} from './Highlight';
 import {Sheet, type SheetItem} from './Sheet';
 import {physicalAlign, t} from '../i18n';
+import {emojify} from './Emoji';
 
 // A message's text as WhatsApp shows it: *bold* and the other marks, links that open in
 // the browser, phone numbers and emails that offer a call or an email, and @mentions.
@@ -58,15 +59,15 @@ export function RichText({
                     ? Linking.openURL(whole).catch(() => {})
                     : setContact({...run, text: whole})
                 }>
-                {run.text}
+                {emojify(run.text, 15.5)}
               </Text>
             );
           return look.length ? (
             <Text key={i} style={look}>
-              {run.text}
+              {emojify(run.text, 15.5)}
             </Text>
           ) : (
-            run.text
+            plainRun(run.text, i)
           );
         })}
       </Text>
@@ -75,6 +76,12 @@ export function RichText({
       ) : null}
     </>
   );
+}
+
+// Plain text stays a string; with emoji shown as pictures it becomes a keyed fragment.
+function plainRun(text: string, key: number) {
+  const shown = emojify(text, 15.5);
+  return typeof shown === 'string' ? shown : <React.Fragment key={key}>{shown}</React.Fragment>;
 }
 
 function runStyle(run: MarkedRun, meNames: string[]) {

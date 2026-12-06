@@ -13,6 +13,7 @@ import {reactionList} from '../emoji';
 import type {Message, Person} from '../types';
 import {Avatar} from './Avatar';
 import {dirStyle, t} from '../i18n';
+import {emojify} from './Emoji';
 
 // Who reacted to a message, as on WhatsApp: everyone with their emoji, me first with
 // "Tap to remove", and a chip per emoji to see only those when there are several.
@@ -59,7 +60,7 @@ export function ReactionsSheet({
                   onPress={() => setOnly(chip.emoji)}
                   style={[styles.chip, filter === chip.emoji && styles.chipOn]}>
                   <Text style={styles.chipText}>
-                    {chip.emoji ? `${chip.emoji} ${chip.count}` : t('reactions.all', {n: chip.count})}
+                    {chip.emoji ? emojify(`${chip.emoji} ${chip.count}`, 14) : t('reactions.all', {n: chip.count})}
                   </Text>
                 </Pressable>
               ))}
@@ -88,7 +89,7 @@ export function ReactionsSheet({
                     </Text>
                     {mine ? <Text style={styles.hint}>{t('reaction.tap.remove')}</Text> : null}
                   </View>
-                  <Text style={styles.emoji}>{r.emoji}</Text>
+                  <Text style={styles.emoji}>{emojify(r.emoji, 24)}</Text>
                 </Pressable>
               );
             })}

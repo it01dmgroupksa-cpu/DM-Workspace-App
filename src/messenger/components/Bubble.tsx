@@ -28,6 +28,7 @@ import {mirror, t} from '../i18n';
 import {ChatImage, mediaLength} from './ChatImage';
 import {selectable} from '../selection';
 import {META_FONT_LIMIT, useBubbleSizes} from './bubbleSizes';
+import {emojify} from './Emoji';
 
 // Which link of a file a picture shows: the photo itself, or a video's poster frame.
 const photoLink = (file: FileInfo) => file.url;
@@ -330,7 +331,7 @@ const BubbleContent = memo(function BubbleContent({
               {m.reply.sender === me ? t('you') : personOf(people, m.reply.sender).name}
             </Text>
             <Text numberOfLines={1} style={styles.quoteText}>
-              {m.reply.deleted ? t('deleted.message') : m.reply.body || m.reply.file || t('attachment')}
+              {m.reply.deleted ? t('deleted.message') : emojify(m.reply.body || m.reply.file || t('attachment'), 13)}
             </Text>
           </Pressable>
         ) : null}
@@ -372,7 +373,7 @@ const BubbleContent = memo(function BubbleContent({
             delayLongPress={HOLD}
             style={[styles.reactions, mine ? {alignSelf: 'flex-end'} : {alignSelf: 'flex-start'}]}>
             <Text style={{fontSize: 13}}>
-              {[...new Set(m.reactions.map(r => r.emoji))].join(' ')}
+              {emojify([...new Set(m.reactions.map(r => r.emoji))].join(' '), 13)}
               {m.reactions.length > 1 ? ` ${m.reactions.length}` : ''}
             </Text>
           </Pressable>
@@ -448,7 +449,7 @@ const BubbleContent = memo(function BubbleContent({
                 <Text numberOfLines={2} style={styles.quoteText}>
                   {m.reply.deleted
                     ? t('deleted.message')
-                    : m.reply.body || m.reply.file || t('attachment')}
+                    : emojify(m.reply.body || m.reply.file || t('attachment'), 13)}
                 </Text>
               </Pressable>
             ) : null}
@@ -628,7 +629,7 @@ const BubbleContent = memo(function BubbleContent({
             mine ? {alignSelf: 'flex-end'} : {alignSelf: 'flex-start'},
           ]}>
           <Text style={{fontSize: 13}}>
-            {[...new Set(m.reactions.map(r => r.emoji))].join(' ')}
+            {emojify([...new Set(m.reactions.map(r => r.emoji))].join(' '), 13)}
             {m.reactions.length > 1 ? ` ${m.reactions.length}` : ''}
           </Text>
         </Pressable>

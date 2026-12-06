@@ -66,6 +66,7 @@ import {
   searchName,
   snippet,
 } from '../search';
+import {emojify} from '../components/Emoji';
 
 type Hit = {
   id: string;
@@ -924,10 +925,10 @@ const ChatRow = memo(function ChatRow({
               ) : d.draft ? (
                 <>
                   <Text style={styles.draft}>{t('draft.prefix')}</Text>
-                  {d.draft}
+                  {emojify(d.draft, 14)}
                 </>
               ) : (
-                d.text
+                emojify(d.text, 14)
               )}
             </Text>
             {d.liveCall ? <Ionicons name="call" size={14} color="#16a34a" /> : null}

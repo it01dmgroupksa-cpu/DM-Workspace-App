@@ -23,6 +23,7 @@ import {
   type Emoji,
 } from '../emoji';
 import {dirStyle, fieldAlign, t, type StringKey} from '../i18n';
+import {emojify} from './Emoji';
 
 type Icon = React.ComponentProps<typeof Ionicons>['name'];
 const CATEGORIES: {key: string; label: StringKey; icon: Icon}[] = [
@@ -212,7 +213,7 @@ export function EmojiPicker({
                         {width: cellWidth},
                         pressed && {backgroundColor: BRAND.bg},
                       ]}>
-                      <Text style={styles.emoji}>{e.char}</Text>
+                      <Text style={styles.emoji}>{emojify(e.char, 28)}</Text>
                     </Pressable>
                   ))}
                 </View>
