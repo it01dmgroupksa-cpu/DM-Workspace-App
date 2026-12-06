@@ -54,7 +54,7 @@ export type Message = {
   byAssistant?: boolean;
   // Posted by the CEO agent: its chat, and the answer's run or the approval card's request.
   agent?: {chatId: string; runId?: string; requestId?: string} | null;
-  // An approval card (an air ticket Travel Request): the snapshot the panel keeps current.
+  // A card from ERP (an air ticket Travel Request, a CEO Signal): the snapshot the panel keeps current.
   approval?: {doctype: string; name: string; state: string; [key: string]: unknown} | null;
   createdAt: string;
   cursor?: string;

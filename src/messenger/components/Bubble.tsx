@@ -20,6 +20,7 @@ import {SwipeToReply} from './SwipeToReply';
 import {VoicePlayer} from './VoicePlayer';
 import {AgentCard} from './AgentCard';
 import {TravelCard} from './TravelCard';
+import {SignalCard} from './SignalCard';
 import {PollCard} from './Poll';
 import {LocationCard} from './LocationCard';
 import {saveFile} from '../downloads';
@@ -226,6 +227,8 @@ const BubbleContent = memo(function BubbleContent({
   if (m.sender === ASSISTANT && m.agent?.requestId && !m.deleted) return <AgentCard m={m} />;
   // An air ticket sent for the CEO's approval.
   if (m.approval?.doctype === 'Travel Request' && !m.deleted) return <TravelCard m={m} isApprover={!!travelApprover} />;
+  // A CEO signal given to someone: only they get Actioned / Send justification.
+  if (m.approval?.doctype === 'CEO Signal' && !m.deleted) return <SignalCard m={m} me={me} />;
   if (m.kind === 'system') {
     const call = callEntry(m);
     const pinned = pinEntry(m);
