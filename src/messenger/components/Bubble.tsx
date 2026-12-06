@@ -21,6 +21,8 @@ import {VoicePlayer} from './VoicePlayer';
 import {AgentCard} from './AgentCard';
 import {TravelCard} from './TravelCard';
 import {SignalCard} from './SignalCard';
+import {DocumentCard} from './DocumentCard';
+import {isDocumentApproval} from '../documents';
 import {PollCard} from './Poll';
 import {LocationCard} from './LocationCard';
 import {saveFile} from '../downloads';
@@ -229,6 +231,8 @@ const BubbleContent = memo(function BubbleContent({
   if (m.approval?.doctype === 'Travel Request' && !m.deleted) return <TravelCard m={m} isApprover={!!travelApprover} />;
   // A CEO signal given to someone: only they get Actioned / Send justification.
   if (m.approval?.doctype === 'CEO Signal' && !m.deleted) return <SignalCard m={m} me={me} />;
+  // A Sales Order, Quotation, Purchase Order or vehicle expense in its approvals group.
+  if (isDocumentApproval(m.approval) && !m.deleted) return <DocumentCard m={m} />;
   if (m.kind === 'system') {
     const call = callEntry(m);
     const pinned = pinEntry(m);
