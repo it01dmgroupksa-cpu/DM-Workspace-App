@@ -15,6 +15,17 @@ import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {REPORT_REASONS, sendReport} from '../blocks';
 import type {Message} from '../types';
+import {dirStyle, fieldAlign, t, type StringKey} from '../i18n';
+
+// The reasons go to HR in English; each shows in the phone's language.
+const REASON: Record<(typeof REPORT_REASONS)[number], StringKey> = {
+  Spam: 'report.reason.spam',
+  'Harassment or bullying': 'report.reason.harassment',
+  'Hate speech': 'report.reason.hate',
+  'Threats or violence': 'report.reason.threats',
+  'Sexual or inappropriate content': 'report.reason.sexual',
+  'Something else': 'report.reason.other',
+};
 
 export type ReportTarget = {
   user: string;
@@ -63,25 +74,25 @@ export function ReportModal({
     } catch (error: any) {
       setBusy(false);
       return Alert.alert(
-        'Report',
-        error?.message || "The report couldn't be sent. Try again.",
+        t('report.title'),
+        error?.message || t('report.failed'),
       );
     }
     const {user, name} = target;
     onClose();
     Alert.alert(
-      'Thanks for reporting',
-      'HR reviews every report within 24 hours and takes action, which can include removing the content and the person’s access.',
+      t('report.thanks'),
+      t('report.thanks.body'),
       blocked
-        ? [{text: 'OK'}]
+        ? [{text: t('ok')}]
         : [
-            {text: 'Done', style: 'cancel'},
+            {text: t('done'), style: 'cancel'},
             {
-              text: `Block ${name}`,
+              text: t('report.block.name', {name}),
               style: 'destructive',
               onPress: () =>
                 onBlock(user).catch(error =>
-                  Alert.alert('Block', error.message),
+                  Alert.alert(t('report.block'), error.message),
                 ),
             },
           ],
@@ -94,15 +105,15 @@ export function ReportModal({
       transparent
       animationType="fade"
       onRequestClose={() => !busy && onClose()}>
-      <KeyboardAvoidingView style={styles.backdrop} behavior="padding">
+      <KeyboardAvoidingView style={[styles.backdrop, dirStyle()]} behavior="padding">
         <View style={styles.card}>
           <Text style={styles.title}>
-            {m ? 'Report message' : `Report ${target.name}`}
+            {m ? t('report.message') : t('report.person', {name: target.name})}
           </Text>
           <Text style={styles.sub}>
             {m
-              ? `The message from ${target.name} is sent to HR with your report. ${target.name} isn't told who reported it.`
-              : `HR reviews your report. ${target.name} isn't told who reported them.`}
+              ? t('report.message.note', {name: target.name})
+              : t('report.person.note', {name: target.name})}
           </Text>
           <ScrollView style={{maxHeight: 300}} keyboardShouldPersistTaps="handled">
             {REPORT_REASONS.map(r => (
@@ -117,14 +128,14 @@ export function ReportModal({
                   size={22}
                   color={reason === r ? BRAND.accent : BRAND.muted}
                 />
-                <Text style={styles.reasonText}>{r}</Text>
+                <Text style={styles.reasonText}>{t(REASON[r])}</Text>
               </Pressable>
             ))}
             <TextInput
-              style={styles.details}
+              style={[styles.details, fieldAlign(details)]}
               value={details}
               onChangeText={setDetails}
-              placeholder="Add details (optional)"
+              placeholder={t('report.details')}
               placeholderTextColor={BRAND.muted}
               multiline
               maxLength={1000}
@@ -135,7 +146,7 @@ export function ReportModal({
               style={styles.button}
               onPress={onClose}
               disabled={busy}>
-              <Text style={styles.cancel}>Cancel</Text>
+              <Text style={styles.cancel}>{t('cancel')}</Text>
             </Pressable>
             <Pressable
               style={[styles.button, styles.send, !reason && {opacity: 0.4}]}
@@ -144,7 +155,7 @@ export function ReportModal({
               {busy ? (
                 <ActivityIndicator color="#fff" />
               ) : (
-                <Text style={styles.sendText}>Report</Text>
+                <Text style={styles.sendText}>{t('report.title')}</Text>
               )}
             </Pressable>
           </View>

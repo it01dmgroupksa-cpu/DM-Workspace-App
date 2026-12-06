@@ -1,5 +1,6 @@
 import type {Conversation, Message, Person} from './types';
 import {ASSISTANT} from './config';
+import {formatDate, formatTime, joinNames, t} from './i18n';
 
 export const clock = (seconds: number) => {
   const s = Math.max(0, Math.floor(seconds || 0));
@@ -9,7 +10,7 @@ export const clock = (seconds: number) => {
   return h ? `${h}:${mm.padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
 };
 export const time = (at: string) =>
-  new Date(at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  formatTime(new Date(at), {hour: 'numeric', minute: '2-digit'});
 export function dayLabel(at: string) {
   const d = new Date(at);
   const today = new Date();
@@ -17,10 +18,10 @@ export function dayLabel(at: string) {
     (+new Date(today.toDateString()) - +new Date(d.toDateString())) /
       86_400_000,
   );
-  if (days === 0) return 'Today';
-  if (days === 1) return 'Yesterday';
-  if (days < 7) return d.toLocaleDateString([], {weekday: 'long'});
-  return d.toLocaleDateString([], {
+  if (days === 0) return t('today');
+  if (days === 1) return t('yesterday');
+  if (days < 7) return formatDate(d, {weekday: 'long'});
+  return formatDate(d, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -49,23 +50,86 @@ export const hue = (s: string) =>
 
 export function personOf(people: Map<string, Person>, user: string): Person {
   if (user === ASSISTANT)
-    return {user, name: 'Durar Assistant', designation: 'CEO assistant'};
-  return people.get(user) || {user, name: user.split('@')[0]};
+    return {user, name: t('assistant.name'), designation: t('assistant.role')};
+  return people.get(user) || {user, name: nameFromUser(user)};
+}
+// Someone the phone knows nothing about yet: a readable name from their login
+// ("omar.khan@dm.sa" -> "Omar Khan") rather than the raw address.
+export function nameFromUser(user: string) {
+  const words = String(user || '')
+    .split('@')[0]
+    .split(/[._\-\s]+/)
+    .filter(Boolean);
+  return (
+    words.map(w => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(' ') ||
+    String(user || '?')
+  );
+}
+// How often each first name, and each first-two-names, occurs among the people the phone
+// knows. Worked out once per people map, and again only when it grows (the directory
+// arriving), so every chat row can ask cheaply.
+const nameCounts = new WeakMap<
+  Map<string, Person>,
+  {size: number; first: Map<string, number>; pair: Map<string, number>}
+>();
+const PARTICLE = /^(bin|ibn|bint|binti|al|el|abu|abd|abdul)$/i;
+function nameWords(name: string) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  // "Mohammed bin Salman": the next name is "bin Salman", not "bin".
+  const next =
+    words.length > 2 && PARTICLE.test(words[1])
+      ? `${words[1]} ${words[2]}`
+      : words[1] || '';
+  return {words, first: words[0] || '', next};
+}
+function countsOf(people: Map<string, Person>) {
+  const known = nameCounts.get(people);
+  if (known && known.size === people.size) return known;
+  const first = new Map<string, number>();
+  const pair = new Map<string, number>();
+  for (const p of people.values()) {
+    const w = nameWords(p.name);
+    if (!w.first) continue;
+    const f = w.first.toLowerCase();
+    first.set(f, (first.get(f) || 0) + 1);
+    if (w.next) {
+      const two = `${f} ${w.next.toLowerCase()}`;
+      pair.set(two, (pair.get(two) || 0) + 1);
+    }
+  }
+  const counts = {size: people.size, first, pair};
+  nameCounts.set(people, counts);
+  return counts;
+}
+// The name a group shows for someone: the first name, unless another person the phone
+// knows has it too (two Mohammeds), then with the next name, or the last when that is
+// shared as well ("Mohammed Ali", "Mohammed Hassan").
+export function shortName(people: Map<string, Person>, user: string) {
+  const name = personOf(people, user).name;
+  const w = nameWords(name);
+  if (w.words.length < 2) return name.trim() || name;
+  const {first, pair} = countsOf(people);
+  if ((first.get(w.first.toLowerCase()) || 0) < 2) return w.first;
+  const two = `${w.first} ${w.next}`;
+  const last = w.words[w.words.length - 1];
+  if ((pair.get(two.toLowerCase()) || 0) < 2 || two.endsWith(` ${last}`))
+    return two;
+  return `${w.first} ${last}`;
 }
 export const convTitle = (c: Conversation, people: Map<string, Person>) =>
   c.kind === 'group'
     ? c.title
     : c.peer
     ? personOf(people, c.peer).name
-    : 'You (notes)';
+    : t('notes.title');
 export const muted = (c: Conversation) =>
   !!c.mutedUntil && new Date(c.mutedUntil) > new Date();
 export const online = (p?: Person) =>
   !!p?.lastSeenAt && Date.now() - new Date(p.lastSeenAt).getTime() < 70_000;
 export function lastSeen(p: Person) {
-  if (online(p)) return 'online';
+  if (online(p)) return t('online');
   if (!p.lastSeenAt) return p.designation || p.department || '';
-  return `last seen ${dayLabel(p.lastSeenAt)} ${time(p.lastSeenAt)}`;
+  return t('last.seen', {when: `${dayLabel(p.lastSeenAt)} ${time(p.lastSeenAt)}`});
 }
 
 export function pinEntry(m: Message) {
@@ -99,30 +163,49 @@ export function systemText(
   } catch {
     /* unknown event */
   }
-  const name = (u: string) => (u === me ? 'You' : personOf(people, u).name);
+  const name = (u: string) => (u === me ? t('you') : personOf(people, u).name);
   const who = name(m.sender);
-  const users = (e.users || []).map(name).join(', ');
+  const mine = m.sender === me;
+  const targets: string[] = Array.isArray(e.users) ? e.users : [];
+  const users = joinNames(targets.map(name));
+  // Arabic says "you did" and "added you" with their own words, not with a name.
+  const onlyMe = !mine && targets.length === 1 && targets[0] === me;
+  const title = String(e.title ?? '');
   switch (e.event) {
     case 'created':
-      return `${who} created the group "${e.title}"`;
+      return mine ? t('sys.created.you', {title}) : t('sys.created', {who, title});
     case 'renamed':
-      return `${who} renamed the group to "${e.title}"`;
+      return mine ? t('sys.renamed.you', {title}) : t('sys.renamed', {who, title});
     case 'added':
-      return `${who} added ${users}`;
+      return mine
+        ? t('sys.added.you', {users})
+        : onlyMe
+        ? t('sys.added.me', {who})
+        : t('sys.added', {who, users});
     case 'removed':
-      return `${who} removed ${users}`;
+      return mine
+        ? t('sys.removed.you', {users})
+        : onlyMe
+        ? t('sys.removed.me', {who})
+        : t('sys.removed', {who, users});
     case 'left':
-      return `${who} left`;
+      return mine ? t('sys.left.you') : t('sys.left', {who});
     case 'pinned':
-      return `${who} pinned a message`;
+      return mine ? t('sys.pinned.you') : t('sys.pinned', {who});
     case 'call': {
-      const kind = e.video ? 'Video call' : 'Voice call';
+      const kind = e.video ? t('call.video') : t('call.voice');
       if (e.reason === 'completed') return `${kind} · ${clock(e.seconds)}`;
       if (m.sender === me)
         return `${kind} · ${
-          e.reason === 'declined' ? 'Declined' : 'No answer'
+          e.reason === 'declined'
+            ? t('call.declined')
+            : e.busy
+            ? t('call.busy')
+            : t('call.no.answer')
         }`;
-      return `Missed ${e.video ? 'video' : 'voice'} call from ${who}`;
+      return e.video
+        ? t('call.missed.video.from', {who})
+        : t('call.missed.voice.from', {who});
     }
     default:
       return '';
@@ -139,26 +222,75 @@ export function preview(
   people: Map<string, Person>,
 ) {
   const l = c.last;
-  if (!l) return c.kind === 'group' ? 'Group created' : '';
+  if (!l) return c.kind === 'group' ? t('group.created') : '';
   if (l.kind === 'system')
     return systemText({body: l.body || '', sender: l.sender}, me, people);
-  if (l.deleted) return 'This message was deleted';
+  if (l.deleted) return t('message.deleted');
+  // A photo, video or file sent with a caption shows the caption, as in WhatsApp.
+  const caption = plain(l.body).trim();
   const label =
-    l.kind === 'image'
-      ? '📷 Photo'
+    l.kind === 'image' && l.sticker
+      ? t('preview.sticker')
+      : l.kind === 'image'
+      ? `📷 ${caption || t('photo')}`
       : l.kind === 'voice'
-      ? '🎤 Voice message'
+      ? t('preview.voice')
+      : l.kind === 'file' && VIDEO.test(l.file || '')
+      ? `🎥 ${caption || t('video')}`
       : l.kind === 'file'
-      ? `📄 ${l.file || 'File'}`
+      ? `📄 ${caption || l.file || t('file')}`
       : l.kind === 'poll'
-      ? `📊 Poll: ${plain(l.body)}`
+      ? t('preview.poll', {q: plain(l.body)})
+      : l.kind === 'location'
+      ? t('preview.location')
+      : // An air ticket card's text is long: its first line says what it is.
+      (l.body || '').startsWith('✈️')
+      ? plain((l.body || '').split('\n')[0])
       : plain(l.body);
   const who =
     c.kind === 'group' && l.sender !== me
-      ? `${personOf(people, l.sender).name.split(' ')[0]}: `
+      ? `${shortName(people, l.sender)}: `
       : '';
   return who + label;
 }
+const VIDEO = /\.(mp4|mov|m4v|3gp|webm|mkv|avi)$/i;
+
+// The chat list.
+export type ChatFilter = 'all' | 'unread' | 'groups';
+export const chatMatches = (c: Conversation, filter: ChatFilter) =>
+  filter === 'unread'
+    ? !!c.unread || !!c.markedUnread
+    : filter === 'groups'
+    ? c.kind === 'group'
+    : true;
+// "typing…" in a direct chat; in a group, who.
+export function typingText(
+  users: string[],
+  people: Map<string, Person>,
+  group: boolean,
+) {
+  if (!users.length) return '';
+  if (!group) return t('typing');
+  const first = (u: string) => shortName(people, u);
+  if (users.length === 1) return t('typing.one', {name: first(users[0])});
+  if (users.length === 2)
+    return t('typing.two', {a: first(users[0]), b: first(users[1])});
+  return t('typing.many', {n: users.length});
+}
+// Ticks beside the preview when the last message is mine, as in WhatsApp.
+export function lastTicks(c: Conversation, me: string) {
+  const l = c.last;
+  if (!l || l.sender !== me || l.kind === 'system' || l.deleted) return null;
+  const at = new Date(l.at);
+  if (c.othersReadAt && new Date(c.othersReadAt) >= at) return 'read';
+  if (c.othersDeliveredAt && new Date(c.othersDeliveredAt) >= at)
+    return 'delivered';
+  return 'sent';
+}
+// A group call rings as the group and who is calling ("Sales Team · Omar Khan").
+export const groupCaller = (group: string, caller: string) =>
+  group.trim() ? `${group.trim()} · ${caller}` : caller;
+
 // One tick sent, two delivered, blue read.
 export function ticks(
   m: Message,

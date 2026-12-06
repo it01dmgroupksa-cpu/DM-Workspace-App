@@ -1,11 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNBlobUtil from 'react-native-blob-util';
-import type {Conversation, Message, Person} from './types';
+import {clearAvatars} from './avatarCache';
+import type {Conversation, FileInfo, Message, Person, Poll} from './types';
 
 // What survives on the phone between app starts, per employee:
 // - the outgoing queue: every message sent but not yet accepted by the server
 // - drafts, one per chat
 // - a cache of the chat list and recent messages, so chats open offline
+// - the company directory (names, jobs, photo links), so names show at once on start
+// - when the Calls tab was last looked at (its missed-calls badge)
 // The server stays the source of truth: the cache is replaced as soon as it answers.
 
 export type OutItem = {
@@ -22,9 +25,28 @@ export type OutItem = {
     mime: string;
     size: number;
     voice: boolean;
+    original?: boolean; // sent as a document: kept at full quality
+    compressed?: boolean; // a photo the phone already made smaller: the panel doesn't again
   };
   // A poll: sent through the same queue as a message, so it survives going offline.
   poll?: {question: string; options: string[]; multiple: boolean};
+  // A sticker: the file is its picture; the panel makes the WebP. stickerId: a sticker made
+  // from a photo on this phone, swapped for the panel's small WebP once sent.
+  sticker?: boolean;
+  stickerId?: string;
+  // A location: sent through the same queue as a message (body is its address or coordinates).
+  location?: {lat: number; lng: number; accuracy?: number; address?: string};
+  // A company sticker: sent by its id (no upload); url is its picture while it waits.
+  companySticker?: {id: string; url: string};
+  // A forward: the panel copies that message (text, file, poll) into this chat. What it shows
+  // while it waits comes from here; nothing is uploaded.
+  forward?: {
+    id: string;
+    kind: Message['kind'];
+    file?: FileInfo | null;
+    sticker?: boolean;
+    poll?: Poll | null;
+  };
   fileId?: string; // uploaded already: a retry only sends the message
   uploadId?: string; // a resumable upload in progress: a retry or restart continues it
   state: 'queued' | 'failed';
@@ -37,6 +59,9 @@ const OUTBOX = 'outbox';
 const DRAFTS = 'drafts';
 const CHATS = 'chats';
 const THREAD = 'thread.';
+const DIRECTORY = 'directory';
+const DIRECTORY_AT = 'directoryAt';
+const CALLS_SEEN = 'callsSeenAt';
 
 // Writes to one key never overlap, so a slow write can't overwrite a newer one.
 const chains = new Map<string, Promise<unknown>>();
@@ -81,50 +106,194 @@ type Cached = {
   people: Person[];
   threads: string[];
 };
-export async function loadCache(user: string) {
-  const chats = await read<Cached | null>(prefix(user) + CHATS, null);
-  if (!chats?.conversations) return null;
-  const threads = new Map<string, Message[]>();
-  for (const id of chats.threads || []) {
-    const list = await read<Message[]>(prefix(user) + THREAD + id, []);
-    if (list.length) threads.set(id, list);
-  }
-  return {
-    conversations: chats.conversations,
-    people: chats.people || [],
-    threads,
-  };
-}
 // The 25 busiest chats keep their latest 40 messages; that's enough to read and reply
 // offline without filling the phone.
-export async function saveCache(
-  user: string,
-  conversations: Conversation[],
-  people: Person[],
-  threads: Map<string, Message[]>,
-) {
-  const recent = [...threads.keys()]
-    .sort(
-      (a, b) =>
-        +new Date(conversations.find(c => c.id === b)?.last?.at || 0) -
-        +new Date(conversations.find(c => c.id === a)?.last?.at || 0),
-    )
-    .slice(0, 25);
-  await write(
-    prefix(user) + CHATS,
-    JSON.stringify({conversations, people, threads: recent}),
-  );
-  for (const id of recent)
-    await write(
-      prefix(user) + THREAD + id,
-      JSON.stringify(
-        threads
-          .get(id)!
-          .filter(m => !m.pending && !m.failed)
-          .slice(-40),
-      ),
-    );
+const SAVED_CHATS = 25;
+const SAVED_MESSAGES = 40;
+// A short fingerprint of what a record holds: the same text is not written again.
+function fingerprint(text: string) {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0;
+  return `${text.length}:${h >>> 0}`;
 }
+// A chat's latest sent messages, oldest first, read from the end of its list.
+function latestSettled(list: Message[]) {
+  const out: Message[] = [];
+  for (let i = list.length - 1; i >= 0 && out.length < SAVED_MESSAGES; i--)
+    if (!list[i].pending && !list[i].failed) out.push(list[i]);
+  return out.reverse();
+}
+const lastAt = (c?: Conversation) => (c?.last?.at ? +new Date(c.last.at) : 0);
+
+// The chats and recent messages saved on the phone (messenger.<user>.chats and
+// messenger.<user>.thread.<id>, as before), written a record at a time: a save writes only
+// the records that changed since the last one. A chat's messages count as changed only when
+// its list was replaced (store.tsx replaces a thread's list on every change, never changes
+// it in place), and even then nothing is written when the saved part reads the same (a
+// message still sending isn't saved).
+export function createChatCache(user: string) {
+  const seen = new Map<string, Message[]>(); // chat -> the list last saved (or loaded)
+  const prints = new Map<string, string>(); // record -> fingerprint of what it holds
+  let saved: string[] = []; // the chats whose messages are on the phone, busiest first
+  const threadKey = prefix(user) + THREAD;
+
+  async function load() {
+    let raw: string | null;
+    let chats: Cached | null;
+    try {
+      raw = await AsyncStorage.getItem(prefix(user) + CHATS);
+      chats = raw ? (JSON.parse(raw) as Cached) : null;
+    } catch {
+      return null; // unreadable (an older app version): start from the server
+    }
+    if (!raw || !chats?.conversations) {
+      dropOthers([]);
+      return null;
+    }
+    prints.set(CHATS, fingerprint(raw));
+    const ids = (Array.isArray(chats.threads) ? chats.threads : []).filter(
+      id => typeof id === 'string',
+    );
+    const threads = new Map<string, Message[]>();
+    let pairs: readonly (readonly [string, string | null])[] = [];
+    try {
+      pairs = await AsyncStorage.multiGet(ids.map(id => threadKey + id));
+    } catch {
+      /* the chat list alone */
+    }
+    for (const [key, text] of pairs) {
+      if (!text) continue;
+      try {
+        const list = JSON.parse(text) as Message[];
+        if (!Array.isArray(list) || !list.length) continue;
+        const id = key.slice(threadKey.length);
+        threads.set(id, list);
+        seen.set(id, list);
+        prints.set(THREAD + id, fingerprint(text));
+      } catch {
+        /* that chat loads from the server */
+      }
+    }
+    saved = ids.filter(id => threads.has(id));
+    dropOthers(ids);
+    return {
+      conversations: chats.conversations,
+      people: chats.people || [],
+      threads,
+    };
+  }
+  // Messages saved for chats no longer listed (older versions left them behind) go.
+  async function dropOthers(keep: string[]) {
+    try {
+      const wanted = new Set(keep.map(id => threadKey + id));
+      const old = (await AsyncStorage.getAllKeys()).filter(
+        k => k.startsWith(threadKey) && !wanted.has(k),
+      );
+      if (old.length) await AsyncStorage.multiRemove(old);
+    } catch {
+      /* best effort */
+    }
+  }
+
+  // threads: the loaded chats; null for one showing older history (not at its live end),
+  // whose saved copy stays as it is. chats: the chat list may have changed since the last
+  // save. people: the names the saved chats need.
+  function save(input: {
+    convs: Map<string, Conversation>;
+    threads: Map<string, Message[] | null>;
+    chats: boolean;
+    people: (users: Set<string>) => Person[];
+  }) {
+    const {convs, threads} = input;
+    const writes: Promise<unknown>[] = [];
+    const put = (record: string, text: string | null) => {
+      const print = text === null ? null : fingerprint(text);
+      if (print !== null && prints.get(record) === print) return;
+      if (print === null) prints.delete(record);
+      else prints.set(record, print);
+      writes.push(write(prefix(user) + record, text));
+    };
+    // The busiest chats: only the loaded ones are sorted, each by a time read once.
+    const onDisk = new Set(saved);
+    const recent = [...threads]
+      .filter(([id, list]) => list || onDisk.has(id))
+      .map(([id]) => [id, lastAt(convs.get(id))] as const)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, SAVED_CHATS)
+      .map(([id]) => id);
+    for (const id of recent) {
+      const list = threads.get(id);
+      if (!list || seen.get(id) === list) continue;
+      seen.set(id, list);
+      put(THREAD + id, JSON.stringify(latestSettled(list)));
+    }
+    // Chats no longer among the busiest: their messages leave the phone.
+    const keep = new Set(recent);
+    for (const id of saved)
+      if (!keep.has(id)) {
+        seen.delete(id);
+        put(THREAD + id, null);
+      }
+    const moved = recent.join(' ') !== saved.join(' ');
+    saved = recent;
+    if (input.chats || moved) {
+      const known = new Set<string>([user]);
+      for (const c of convs.values()) {
+        if (c.peer) known.add(c.peer);
+        if (c.last) known.add(c.last.sender);
+      }
+      for (const id of recent)
+        for (const m of latestSettled(threads.get(id) || seen.get(id) || []))
+          known.add(m.sender);
+      put(
+        CHATS,
+        JSON.stringify({
+          conversations: [...convs.values()],
+          people: input.people(known),
+          threads: recent,
+        }),
+      );
+    }
+    return Promise.all(writes);
+  }
+  return {load, save};
+}
+// The directory as the server last sent it: only what the lists show (no presence), and
+// when it came (ms; 0 when unknown), so it is asked for again only when it is old.
+export const loadDirectoryCache = (user: string) =>
+  Promise.all([
+    read<Person[]>(prefix(user) + DIRECTORY, []),
+    read<number>(prefix(user) + DIRECTORY_AT, 0),
+  ]).then(([list, at]) => ({
+    people: Array.isArray(list) ? list.filter(p => p?.user && p.name) : [],
+    at: typeof at === 'number' ? at : 0,
+  }));
+export const saveDirectoryCache = (user: string, list: Person[], at = Date.now()) =>
+  Promise.all([
+    write(
+      prefix(user) + DIRECTORY,
+      JSON.stringify(
+        list.map(({user: u, employee, name, department, designation, image}) => ({
+          user: u,
+          employee,
+          name,
+          department,
+          designation,
+          image,
+        })),
+      ),
+    ),
+    write(prefix(user) + DIRECTORY_AT, JSON.stringify(at)),
+  ]);
+
+// When the Calls tab was last open (ms); null before the first time.
+export const loadCallsSeen = (user: string) =>
+  read<number | null>(prefix(user) + CALLS_SEEN, null).then(at =>
+    typeof at === 'number' ? at : null,
+  );
+export const saveCallsSeen = (user: string, at: number) =>
+  write(prefix(user) + CALLS_SEEN, JSON.stringify(at));
+
 // Signing out of Messenger on purpose removes the employee's chats from the phone.
 export async function wipe(user: string) {
   try {
@@ -136,6 +305,7 @@ export async function wipe(user: string) {
     /* best effort */
   }
   await RNBlobUtil.fs.unlink(outboxDir()).catch(() => {});
+  await clearAvatars();
 }
 
 // A picked file lives in a cache folder the phone may clear; queued files are copied

@@ -16,6 +16,7 @@ import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {personOf} from '../format';
 import {POLL_LIMITS, type Message, type Person} from '../types';
+import {dirStyle, fieldAlign, mirror, t} from '../i18n';
 
 // Polls, as in WhatsApp: the card inside a chat bubble, and the form that creates one.
 // The panel keeps the poll and its votes (lib/messenger/store.ts); every member's phone
@@ -70,12 +71,12 @@ export function PollCard({
         o =>
           `${o.text} (${o.users.length})\n` +
           o.users
-            .map(u => '  • ' + (u === me ? 'You' : personOf(people, u).name))
+            .map(u => '  • ' + (u === me ? t('you') : personOf(people, u).name))
             .join('\n'),
       );
     Alert.alert(
-      'Poll votes',
-      lines.length ? lines.join('\n\n') : 'No votes yet.',
+      t('poll.votes'),
+      lines.length ? lines.join('\n\n') : t('poll.no.votes.dot'),
     );
   }
   return (
@@ -88,7 +89,7 @@ export function PollCard({
           color={BRAND.muted}
         />
         <Text style={styles.kind}>
-          {poll.multiple ? 'Select one or more' : 'Select one'}
+          {poll.multiple ? t('poll.select.many') : t('poll.select.one')}
         </Text>
       </View>
       {options.map(o => {
@@ -102,9 +103,7 @@ export function PollCard({
             style={styles.option}
             accessibilityRole={poll.multiple ? 'checkbox' : 'radio'}
             accessibilityState={{checked: chosen, disabled: !canVote || sending}}
-            accessibilityLabel={`${o.text}, ${o.users.length} vote${
-              o.users.length === 1 ? '' : 's'
-            }`}>
+            accessibilityLabel={t('poll.option.votes', {text: o.text, n: o.users.length})}>
             <Ionicons
               name={
                 poll.multiple
@@ -142,10 +141,10 @@ export function PollCard({
         accessibilityRole="button">
         <Text style={styles.viewVotesText}>
           {sending
-            ? 'Sending poll…'
+            ? t('poll.sending')
             : voters
-            ? `View votes · ${voters} ${voters === 1 ? 'person' : 'people'}`
-            : 'No votes yet'}
+            ? t('poll.view.votes', {n: voters})
+            : t('poll.no.votes')}
         </Text>
       </Pressable>
     </View>
@@ -156,14 +155,14 @@ export function PollCard({
 export function pollProblem(question: string, options: string[]) {
   const q = question.trim();
   const filled = options.map(o => o.trim()).filter(Boolean);
-  if (!q) return 'Type the poll question.';
-  if (q.length > POLL_LIMITS.question) return 'The poll question is too long.';
+  if (!q) return t('poll.need.question');
+  if (q.length > POLL_LIMITS.question) return t('poll.question.long');
   if (filled.length < POLL_LIMITS.minOptions)
-    return 'A poll needs at least 2 options.';
+    return t('poll.need.options');
   if (filled.some(o => o.length > POLL_LIMITS.option))
-    return 'A poll option is too long.';
+    return t('poll.option.long');
   const seen = new Set(filled.map(o => o.toLowerCase()));
-  if (seen.size !== filled.length) return 'Each poll option must be different.';
+  if (seen.size !== filled.length) return t('poll.options.same');
   return null;
 }
 
@@ -202,7 +201,7 @@ export function PollComposer({
   }
   const problem = pollProblem(question, options);
   function create() {
-    if (problem) return Alert.alert('Poll', problem);
+    if (problem) return Alert.alert(t('poll'), problem);
     onCreate({
       question: question.trim(),
       options: options.map(o => o.trim()).filter(Boolean),
@@ -217,37 +216,38 @@ export function PollComposer({
       onRequestClose={onClose}
       presentationStyle="pageSheet">
       <KeyboardAvoidingView
-        style={styles.screen}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        style={[styles.screen, dirStyle()]}
+        // Android runs edge to edge: the keyboard covers this window instead of shrinking it.
+        behavior="padding">
         <View style={styles.header}>
-          <Pressable onPress={onClose} accessibilityLabel="Close" hitSlop={10}>
+          <Pressable onPress={onClose} accessibilityLabel={t('close')} hitSlop={10}>
             <Ionicons name="close" size={26} color={BRAND.sub} />
           </Pressable>
-          <Text style={styles.title}>Create poll</Text>
+          <Text style={styles.title}>{t('poll.create')}</Text>
           <View style={{width: 26}} />
         </View>
         <ScrollView
           contentContainerStyle={styles.body}
           keyboardShouldPersistTaps="handled">
-          <Text style={styles.label}>Question</Text>
+          <Text style={styles.label}>{t('poll.question')}</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, fieldAlign(question)]}
             value={question}
             onChangeText={setQuestion}
-            placeholder="Ask a question"
+            placeholder={t('poll.ask')}
             placeholderTextColor={BRAND.muted}
             maxLength={POLL_LIMITS.question}
             multiline
             autoFocus
           />
-          <Text style={styles.label}>Options</Text>
+          <Text style={styles.label}>{t('poll.options')}</Text>
           {options.map((o, i) => (
             <View key={i} style={styles.optionInputRow}>
               <TextInput
-                style={[styles.input, styles.grow]}
+                style={[styles.input, styles.grow, fieldAlign(o)]}
                 value={o}
                 onChangeText={v => setOption(i, v)}
-                placeholder={`Option ${i + 1}`}
+                placeholder={t('poll.option.n', {n: i + 1})}
                 placeholderTextColor={BRAND.muted}
                 maxLength={POLL_LIMITS.option}
               />
@@ -255,23 +255,23 @@ export function PollComposer({
                 <Pressable
                   onPress={() => removeOption(i)}
                   hitSlop={8}
-                  accessibilityLabel={`Remove option ${i + 1}`}>
+                  accessibilityLabel={t('poll.remove.option', {n: i + 1})}>
                   <Ionicons name="close-circle" size={22} color={BRAND.muted} />
                 </Pressable>
               ) : null}
             </View>
           ))}
           <View style={styles.switchRow}>
-            <Text style={styles.switchText}>Allow multiple answers</Text>
+            <Text style={styles.switchText}>{t('poll.allow.multiple')}</Text>
             <Switch value={multiple} onValueChange={setMultiple} />
           </View>
         </ScrollView>
         <Pressable
           style={[styles.send, problem ? styles.sendOff : null]}
           onPress={create}
-          accessibilityLabel="Send poll">
-          <Ionicons name="send" size={20} color="#fff" />
-          <Text style={styles.sendText}>Send poll</Text>
+          accessibilityLabel={t('poll.send')}>
+          <Ionicons name="send" size={20} color="#fff" style={mirror()} />
+          <Text style={styles.sendText}>{t('poll.send')}</Text>
         </Pressable>
       </KeyboardAvoidingView>
     </Modal>

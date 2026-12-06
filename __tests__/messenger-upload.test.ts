@@ -174,6 +174,16 @@ beforeEach(() => {
 });
 
 describe('resumable uploads from the phone', () => {
+  it('a file sent as a document asks the panel to keep it exactly (full-quality photo)', async () => {
+    const posts = () =>
+      ((global as any).fetch as jest.Mock).mock.calls
+        .filter(([, init]) => init.method === 'POST')
+        .map(([, init]) => init.headers?.['X-File-Original']);
+    await resumableUpload(ticket, {...file, original: true}, {}, instantly);
+    await resumableUpload(ticket, file, {}, instantly);
+    expect(posts()).toEqual(['1', undefined]);
+  });
+
   it('sends a big file in 4 MB chunks and returns the stored file', async () => {
     const done = await resumableUpload(ticket, file, {}, instantly);
     expect(done).toEqual({id: 'file-1'});

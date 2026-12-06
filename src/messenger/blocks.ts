@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {currentSession, erpCall} from './session';
+import {t} from './i18n';
 import {callKit} from './callKit';
 
 // Blocking and reporting (App Store guideline 1.2: chat apps must let people report
@@ -54,7 +55,7 @@ export async function sendReport(report: {
   details?: string;
 }) {
   const session = currentSession();
-  if (!session) throw new Error('Sign in to Messenger.');
+  if (!session) throw new Error(t('sign.in.to.messenger'));
   await erpCall(
     'dm_app_report',
     {

@@ -13,6 +13,7 @@ import {
 import { EmployeeContext } from '../context/EmployeeContext';
 import { useNavigation } from '@react-navigation/native';
 import { requestAccountDeletion } from '../../api';
+import {appName} from '../appName';
 
 const EmployeeProfile = () => {
   const { employeeDetails} = useContext(EmployeeContext);
@@ -22,7 +23,7 @@ const EmployeeProfile = () => {
   const confirmDeletion = () =>
     Alert.alert(
       'Request account deletion?',
-      'HR will delete your DM Workspace app and Messenger account and the data the app keeps for it, within 30 days. HR may contact you to confirm. Records the company must keep by law (for example payroll and attendance) are kept as the law requires.',
+      `HR will delete your ${appName()} app and Messenger account and the data the app keeps for it, within 30 days. HR may contact you to confirm. Records the company must keep by law (for example payroll and attendance) are kept as the law requires.`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Request deletion', style: 'destructive', onPress: sendDeletion },

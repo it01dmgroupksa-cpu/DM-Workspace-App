@@ -22,6 +22,17 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.dmworkspaceapp</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>dmworkspace</string>
+			</array>
+		</dict>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
@@ -37,10 +48,14 @@
 	<string>Allow DM Workspace App to take attendance selfies and delivery photos, send photos in Messenger and share video in calls.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Allow DM Workspace App to use Face ID to sign you in to DM Workspace and Messenger.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>whatsapp</string>
+	</array>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Allow DM Workspace App to verify your work location for attendance.</string>
+	<string>Allow DM Workspace App to verify your work location for attendance, and to share your location in Messenger when you choose to.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Allow DM Workspace App to verify your work location for attendance.</string>
+	<string>Allow DM Workspace App to verify your work location for attendance, and to share your location in Messenger when you choose to.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Allow DM Workspace App to record voice messages and talk in Messenger calls.</string>
 	<key>NSMotionUsageDescription</key>

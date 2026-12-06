@@ -14,6 +14,7 @@ import {
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Line} from 'react-native-svg';
 import {ChatIcon} from './icons';
+import {appName} from '../appName';
 
 // The app's sidebar (☰) and the round Chat button, which replace the bottom bar.
 // Built from plain React Native views and Animated only, so it ships as a silent
@@ -64,7 +65,8 @@ export function AppShell({
   onSelect: (name: string) => void;
   name?: string;
   subtitle?: string;
-  chat?: {unread: number; onPress: () => void} | null;
+  // signedOut: Messenger isn't signed in (its own sign-in); the button opens it.
+  chat?: {unread: number; signedOut?: boolean; onPress: () => void} | null;
   children: React.ReactNode;
 }) {
   const [visible, setVisible] = useState(false);
@@ -110,9 +112,20 @@ export function AppShell({
             onPress={chat.onPress}
             activeOpacity={0.85}
             accessibilityRole="button"
-            accessibilityLabel={chat.unread ? `Chat, ${chat.unread} unread` : 'Chat'}
+            accessibilityLabel={
+              chat.signedOut
+                ? 'Chat, Messenger is signed out'
+                : chat.unread
+                ? `Chat, ${chat.unread} unread`
+                : 'Chat'
+            }
             style={[styles.fab, {bottom: 22 + insets.bottom}]}>
             <ChatIcon color="#FFFFFF" width={26} height={26} />
+            {chat.signedOut ? (
+              <View style={styles.signedOut}>
+                <Text style={styles.signedOutText}>!</Text>
+              </View>
+            ) : null}
             {chat.unread > 0 && (
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>{chat.unread > 99 ? '99+' : chat.unread}</Text>
@@ -132,7 +145,7 @@ export function AppShell({
               <Text style={styles.avatarText}>{initials || 'DM'}</Text>
             </View>
             <Text style={styles.headName} numberOfLines={1}>
-              {name || 'DM Workspace'}
+              {name || appName()}
             </Text>
             {subtitle ? (
               <Text style={styles.headSub} numberOfLines={1}>
@@ -198,6 +211,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   badgeText: {color: '#FFFFFF', fontSize: 11, fontWeight: '700'},
+  // Messenger signed out: an amber "!" on the other side from the unread count.
+  signedOut: {
+    position: 'absolute',
+    top: -2,
+    left: -2,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#F59E0B',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  signedOutText: {color: '#FFFFFF', fontSize: 12, fontWeight: '800'},
   backdrop: {...StyleSheet.absoluteFill, backgroundColor: 'rgba(8, 16, 40, 0.45)'},
   panel: {
     position: 'absolute',

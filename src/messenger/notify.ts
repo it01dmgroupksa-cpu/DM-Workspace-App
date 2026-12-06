@@ -18,3 +18,31 @@ export async function dismissCallNotifications(
     /* best effort */
   }
 }
+
+// A chat's message notifications leave the tray once it is read: replied to or marked
+// read from a notification, opened here, or read on another device. Only message
+// notifications: a "reply not sent" notice stays until it is dealt with.
+export async function dismissChatNotifications(conversationId: string) {
+  try {
+    for (const n of await Notifications.getPresentedNotificationsAsync()) {
+      const data: any = n.request.content.data || {};
+      if (data.type === 'message' && data.conversationId === conversationId)
+        await Notifications.dismissNotificationAsync(n.request.identifier);
+    }
+  } catch {
+    /* best effort */
+  }
+}
+// After a catch-up: notifications of chats that have nothing unread any more (read on
+// another device while this phone wasn't listening).
+export async function dismissReadChats(unread: (conversationId: string) => number | null) {
+  try {
+    for (const n of await Notifications.getPresentedNotificationsAsync()) {
+      const data: any = n.request.content.data || {};
+      if (data.type === 'message' && unread(data.conversationId) === 0)
+        await Notifications.dismissNotificationAsync(n.request.identifier);
+    }
+  } catch {
+    /* best effort */
+  }
+}

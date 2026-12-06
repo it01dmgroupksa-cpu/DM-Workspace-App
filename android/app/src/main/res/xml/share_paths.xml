@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Files the app hands to WhatsApp ("Forward to WhatsApp"): only its cache "share" folder. -->
+<!-- Files the app hands to other apps: WhatsApp ("Forward to WhatsApp") and Android's installer
+     (the app's own update). Only these two cache folders. -->
 <paths>
     <cache-path name="share" path="share/" />
+    <!-- The app's own update (AppInstaller.kt), handed to Android's installer. -->
+    <cache-path name="updates" path="updates/" />
 </paths>

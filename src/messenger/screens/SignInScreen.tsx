@@ -21,6 +21,7 @@ import {
   useBiometric,
 } from '../../biometric';
 import OtpPrompt from '../../components/OtpPrompt';
+import {fieldAlign, knownText, mirror, t} from '../i18n';
 import {OtpError, TwoFactor, TwoFactorNeeded} from '../../twoFactor';
 
 // Messenger's own sign-in, with the same ERP username and password as the app. It stays
@@ -69,7 +70,7 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
     viaBiometric = false,
   ) {
     if (!user.trim() || !pass)
-      return setError('Enter your username and password.');
+      return setError(t('signin.enter'));
     setBusy(true);
     setError('');
     try {
@@ -86,10 +87,8 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
         // The password was changed since Face ID saved it.
         await forgetCredentials();
         biometric.refresh();
-        setError(
-          `Your password has changed since you turned on ${biometric.label}. Sign in with your new password to turn it on again.`,
-        );
-      } else setError(e.message || 'Sign-in failed. Try again.');
+        setError(t('signin.password.changed', {method: biometric.label || ''}));
+      } else setError(e.message ? knownText(e.message) : t('signin.failed'));
       setBusy(false);
     }
   }
@@ -108,8 +107,8 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
         <Pressable
           onPress={() => navigation.goBack()}
           style={styles.back}
-          accessibilityLabel="Back">
-          <Ionicons name="arrow-back" size={23} color="#fff" />
+          accessibilityLabel={t('back')}>
+          <Ionicons name="arrow-back" size={23} color="#fff" style={mirror()} />
         </Pressable>
       ) : null}
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
@@ -128,21 +127,15 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
             />
           ) : (
           <>
-          <Text style={styles.title}>Messenger</Text>
-          <Text style={styles.sub}>
-            Sign in with your ERP username and password. Messenger stays signed
-            in for {SESSION_DAYS} days, even when you sign out of the other
-            tabs.
-          </Text>
-          <Text style={styles.sub}>
-            For DM Group employees. Accounts are provided by HR.
-          </Text>
-          {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+          <Text style={styles.title}>{t('app.name')}</Text>
+          <Text style={styles.sub}>{t('signin.intro', {n: SESSION_DAYS})}</Text>
+          <Text style={styles.sub}>{t('signin.who')}</Text>
+          {notice ? <Text style={styles.notice}>{knownText(notice)}</Text> : null}
           <TextInput
-            style={styles.input}
+            style={[styles.input, fieldAlign(username)]}
             value={username}
             onChangeText={setUsername}
-            placeholder="Username or email"
+            placeholder={t('signin.username')}
             placeholderTextColor={BRAND.muted}
             autoCapitalize="none"
             autoCorrect={false}
@@ -151,10 +144,10 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
           />
           <View style={styles.passRow}>
             <TextInput
-              style={[styles.input, styles.flex, styles.noMargin]}
+              style={[styles.input, styles.flex, styles.noMargin, fieldAlign(password)]}
               value={password}
               onChangeText={setPassword}
-              placeholder="Password"
+              placeholder={t('signin.password')}
               placeholderTextColor={BRAND.muted}
               secureTextEntry={!show}
               textContentType="password"
@@ -164,7 +157,7 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
             <Pressable
               onPress={() => setShow(!show)}
               style={styles.eye}
-              accessibilityLabel={show ? 'Hide password' : 'Show password'}>
+              accessibilityLabel={show ? t('signin.hide.password') : t('signin.show.password')}>
               <Ionicons
                 name={show ? 'eye-off' : 'eye'}
                 size={22}
@@ -180,7 +173,7 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
             {busy ? (
               <ActivityIndicator color="#fff" />
             ) : (
-              <Text style={styles.buttonText}>Sign in to Messenger</Text>
+              <Text style={styles.buttonText}>{t('signin.button')}</Text>
             )}
           </Pressable>
           {biometric.label && biometric.user ? (
@@ -188,8 +181,8 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
               style={[styles.bioButton, busy && styles.busy]}
               onPress={submitWithBiometric}
               disabled={busy}
-              accessibilityLabel={`Sign in with ${biometric.label}`}>
-              <Text style={styles.bioText}>Sign in with {biometric.label}</Text>
+              accessibilityLabel={t('signin.with', {method: biometric.label})}>
+              <Text style={styles.bioText}>{t('signin.with', {method: biometric.label})}</Text>
             </Pressable>
           ) : null}
           </>

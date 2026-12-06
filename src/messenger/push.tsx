@@ -7,16 +7,33 @@ import {relay} from './api';
 import {EXPO_PROJECT_ID} from './config';
 import {useCalls} from './calls';
 import {openChat} from './navigation';
-import {dismissCallNotifications} from './notify';
+import {
+  dismissCallNotifications,
+  dismissChatNotifications,
+  dismissReadChats,
+} from './notify';
+import {
+  MESSAGE_CATEGORY,
+  REPLY,
+  isMessageAction,
+  messageActions,
+  setLiveMessenger,
+  startNotificationActions,
+} from './notificationActions';
 import {nativeCalls} from './nativeCalls';
 import {callKit, type CallKitAction} from './callKit';
+import {takeCallKitActions, takeCallLinks} from './callEntry';
 import {thisDevice} from './device';
+import {updateInfo} from './appUpdate';
+import {installedApp, versionLabel} from './appInstaller';
 import {onNativeHangUp} from './nativeCalls';
 import {DeviceEventEmitter} from 'react-native';
 import {onBeforeSignOut} from './session';
 import {reportEvent, setReportUser} from './telemetry';
-import {useMessenger, type Messenger} from './store';
+import {totalUnread, useMessenger, type Messenger} from './store';
 import type {Call} from './types';
+import {appName} from '../appName';
+import {t} from './i18n';
 
 const TOKEN_KEY = 'messenger.pushToken';
 const BATTERY_KEY = 'messenger.askedBattery';
@@ -31,6 +48,23 @@ const handled = new Set<string>();
 Notifications.setNotificationHandler({
   handleNotification: async n => {
     const data: any = n.request.content.data || {};
+    // "Reply not sent" always shows, even in the open app.
+    if (data.type === 'reply-notice')
+      return {
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      };
+    // The panel's silent app-icon count (read on another device): nothing to show. The
+    // open app keeps the icon right itself (setBadge below).
+    if (data.type === 'badge')
+      return {
+        shouldShowBanner: false,
+        shouldShowList: false,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+      };
     // Nothing from someone this employee blocked (their direct chat, or a sender the
     // push names).
     const c = messengerRef?.convs.get(data.conversationId);
@@ -42,6 +76,9 @@ Notifications.setNotificationHandler({
       (AppState.currentState === 'active' &&
         (data.type === 'call' ||
           messengerRef?.state.active === data.conversationId));
+    // The app icon's number: while the app is open it comes from the app's own unread count
+    // (setBadge below), never from the push. The push's count was taken before this phone
+    // read the message on screen, so applying it would flick the number up and back down.
     return {
       shouldShowBanner: !looking,
       shouldShowList: !looking,
@@ -51,16 +88,37 @@ Notifications.setNotificationHandler({
   },
 });
 
+// The number on the app icon: the Chats tab's unread count (chats not muted or archived).
+// Set whenever it changes and when the app leaves the screen; while the app is closed the
+// panel's message pushes carry it (iPhone; an Android launcher shows what it supports).
+let badgeShown: number | null = null;
+function setBadge(count: number) {
+  const n = Math.max(0, Math.floor(count) || 0);
+  if (n === badgeShown) return;
+  badgeShown = n;
+  Notifications.setBadgeCountAsync(n).catch(() => {
+    badgeShown = null; // try again next time
+  });
+}
+// The count once the app knows it: not from the phone's saved copy before the server answered
+// (the pushes' number is newer then).
+function knownUnread(messenger: Messenger) {
+  return messenger.state.ready && !messenger.state.cached ? totalUnread(messenger) : null;
+}
+
+// Reply and Mark as read on message notifications, from the app's first moments.
+startNotificationActions();
+
 async function setup() {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('messages', {
-      name: 'Messages',
+      name: t('channel.messages'),
       importance: Notifications.AndroidImportance.HIGH,
       sound: 'default',
       vibrationPattern: [0, 250],
     });
     await Notifications.setNotificationChannelAsync('calls', {
-      name: 'Calls',
+      name: t('channel.calls'),
       importance: Notifications.AndroidImportance.MAX,
       // A 30 second ring (android/app/src/main/res/raw/ring.wav) played as a ringtone,
       // so a call rings on a locked or closed phone instead of a single beep.
@@ -78,19 +136,23 @@ async function setup() {
   await Notifications.setNotificationCategoryAsync('call', [
     {
       identifier: 'answer',
-      buttonTitle: 'Answer',
+      buttonTitle: t('call.answer'),
       options: {opensAppToForeground: true},
     },
     {
       identifier: 'decline',
-      buttonTitle: 'Decline',
+      buttonTitle: t('call.decline'),
       options: {opensAppToForeground: true, isDestructive: true},
     },
   ]);
+  await Notifications.setNotificationCategoryAsync(
+    MESSAGE_CATEGORY,
+    messageActions(),
+  );
   await Notifications.setNotificationCategoryAsync('missed', [
     {
       identifier: 'call-back',
-      buttonTitle: 'Call back',
+      buttonTitle: t('call.back'),
       options: {opensAppToForeground: true},
     },
   ]);
@@ -104,11 +166,11 @@ async function askBatteryOnce() {
   if (await nativeCalls.batteryExempt()) return;
   await AsyncStorage.setItem(BATTERY_KEY, '1').catch(() => {});
   Alert.alert(
-    'Ring reliably',
-    'So calls ring even when DM Workspace is closed, allow it to run in the background.',
+    t('battery.title'),
+    t('battery.body', {app: appName()}),
     [
-      {text: 'Not now', style: 'cancel'},
-      {text: 'Allow', onPress: () => nativeCalls.requestBatteryExemption()},
+      {text: t('not.now'), style: 'cancel'},
+      {text: t('diag.allow'), onPress: () => nativeCalls.requestBatteryExemption()},
     ],
   );
 }
@@ -152,12 +214,17 @@ async function registerFcm(given?: string) {
   thisDevice.set('fcm', token);
 }
 // Which phone the tokens belong to: one installation id (Android), and the model, so the
-// panel rings each phone once and its call trail names the phone.
+// panel rings each phone once and its call trail names the phone. Also the app update it runs.
 async function deviceInfo() {
   const deviceId = await nativeCalls.deviceId();
+  // The installed APK's version, from builds with the in-app updater (the App updates page).
+  const app = await installedApp();
   return {
     ...(deviceId ? {deviceId} : {}),
+    ...(app?.updater ? {appVersion: versionLabel(app)} : {}),
     ...(Device.modelName ? {model: Device.modelName.slice(0, 80)} : {}),
+    // Which app update this phone runs (the panel's App updates page).
+    ...updateInfo(),
   };
 }
 async function registerVoip(token: string) {
@@ -189,6 +256,7 @@ export async function unregisterPush() {
   if (Device.isDevice)
     await Notifications.unregisterForNotificationsAsync().catch(() => {});
   await Notifications.dismissAllNotificationsAsync().catch(() => {});
+  setBadge(0);
 }
 
 onBeforeSignOut(unregisterPush);
@@ -291,14 +359,28 @@ function parseCallLink(url: string | null) {
   };
 }
 
-// Opening the chat; a call still ringing shows its screen from the live calls.
+// Opening the chat; a call still ringing shows its screen from the live calls. While the
+// app is still starting, the chat opens as soon as the navigation is ready.
 function openCallChat(messenger: Messenger, data: any) {
-  const tryOpen = (left: number) => {
-    if (!openChat(data.conversationId) && left > 0)
-      setTimeout(() => tryOpen(left - 1), 300);
-  };
-  tryOpen(20); // the splash screen shows for 3 seconds
+  openChat(data.conversationId);
   if (data.type === 'call') messenger.resync();
+}
+
+// The call alert itself was tapped (not Answer or Decline): if the call is still ringing
+// for me, its screen comes up at once with Answer and Decline, instead of only the chat
+// opening while the ring stays in the notification.
+async function showRingingCall(me: string, present: (call: Call) => void, data: any) {
+  if (data.type !== 'call' || !data.callId) return;
+  const live = () => relay<{calls: Call[]}>('calls.live').then(r => r.calls);
+  let calls: Call[] | null = await live().catch(() => null);
+  if (!calls)
+    calls = await new Promise<Call[] | null>(resolve =>
+      setTimeout(() => live().then(resolve, () => resolve(null)), 1000),
+    );
+  const call = calls?.find(x => x.id === data.callId);
+  const mine = call?.members.find(m => m.user === me)?.state;
+  reportEvent(`call_alert_tapped ${data.callId}: ${call ? `mine ${mine}` : calls ? 'over' : 'unreachable'}`);
+  if (call && !call.endedAt && mine === 'ringing') present(call);
 }
 
 export function PushBridge() {
@@ -308,6 +390,7 @@ export function PushBridge() {
   callsRef.current = calls;
   useEffect(() => {
     messengerRef = messenger;
+    setLiveMessenger(messenger);
     setReportUser(messenger.me);
     // This phone's tokens from last time, until register() confirms them.
     AsyncStorage.multiGet([TOKEN_KEY, VOIP_KEY, FCM_KEY])
@@ -321,14 +404,28 @@ export function PushBridge() {
       .then(register)
       .then(askBatteryOnce)
       .catch(() => console.warn('Push notifications are not available.'));
-    // Back in the app: clear call notifications for calls that are over.
-    const clean = () =>
+    // Back in the app: clear call notifications for calls that are over, and message
+    // notifications of the chat on screen and of chats read meanwhile (on another
+    // device), once the catch-up has the real unread counts.
+    const clean = () => {
       dismissCallNotifications(
         undefined,
         new Set([...messenger.liveCalls.values()].map(c => c.id)),
       );
+      if (messenger.state.active) dismissChatNotifications(messenger.state.active);
+      if (messenger.state.connection === 'online' && !messenger.state.cached)
+        dismissReadChats(id => {
+          const c = messenger.convs.get(id);
+          return c ? c.unread || (c.markedUnread ? 1 : 0) : null;
+        });
+    };
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') setTimeout(clean, 3000); // after the catch-up
+      // Leaving the app: the icon shows what is unread right now.
+      if (state === 'background') {
+        const n = knownUnread(messenger);
+        if (n !== null) setBadge(n);
+      }
     });
     setTimeout(clean, 5000);
     // Firebase rotates an Android phone's token now and then: register the new one at
@@ -339,10 +436,36 @@ export function PushBridge() {
     });
     return () => {
       messengerRef = null;
+      setLiveMessenger(null);
       sub.remove();
       rotated.remove();
     };
   }, [messenger]);
+
+  // The app icon follows the unread count: a message arriving, a chat read here or on
+  // another device, muted, archived or marked unread.
+  const unread = knownUnread(messenger);
+  useEffect(() => {
+    if (unread !== null) setBadge(unread);
+  }, [unread]);
+
+  // A chat read here or on another device while the app runs: its notifications leave
+  // the tray. Opening a chat counts as reading it.
+  const unreadBefore = useRef(new Map<string, number>());
+  const shownBefore = useRef<string | null>(null);
+  useEffect(() => {
+    const before = unreadBefore.current;
+    const now = new Map<string, number>();
+    for (const c of messenger.convs.values()) {
+      const n = c.unread || 0;
+      now.set(c.id, n);
+      if (!n && (before.get(c.id) || 0) > 0) dismissChatNotifications(c.id);
+    }
+    unreadBefore.current = now;
+    const shown = AppState.currentState === 'active' ? messenger.state.active : null;
+    if (shown && shown !== shownBefore.current) dismissChatNotifications(shown);
+    shownBefore.current = shown;
+  });
 
   useEffect(() => {
     async function handle(response: Notifications.NotificationResponse | null) {
@@ -352,6 +475,13 @@ export function PushBridge() {
       handled.add(once);
       const data: any = response.notification.request.content.data || {};
       if (!data.conversationId) return;
+      // Reply and Mark as read are notificationActions.ts's. Android's Reply opens the
+      // app: into that chat.
+      if (isMessageAction(response)) {
+        if (response.actionIdentifier === REPLY && Platform.OS === 'android')
+          openChat(data.conversationId);
+        return;
+      }
       // "Missed call from X" → Call back.
       if (response.actionIdentifier === 'call-back') {
         dismissCallNotifications(data.callId);
@@ -370,6 +500,8 @@ export function PushBridge() {
         );
         if (settled) return;
       }
+      if (data.type === 'call')
+        void showRingingCall(messenger.me, c => callsRef.current.present(c), data);
       openCallChat(messenger, data);
     }
     Notifications.getLastNotificationResponseAsync().then(handle);
@@ -410,9 +542,10 @@ export function PushBridge() {
         devices: thisDevice.tokens(),
       }).catch(() => {});
     }
-    callKit.pendingActions().forEach(a => void onAction(a));
+    // Kept by callEntry.ts while Messenger wasn't open, and CallKit's own leftovers.
+    takeCallKitActions().forEach(a => void onAction(a));
     const stop = callKit.onAction(a => void onAction(a));
-    const token = callKit.onToken(t => void registerVoip(t).catch(() => {}));
+    const token = callKit.onToken(voip => void registerVoip(voip).catch(() => {}));
     return () => {
       stop();
       token?.remove();
@@ -447,9 +580,12 @@ export function PushBridge() {
         );
         if (settled) return;
       }
+      void showRingingCall(messenger.me, c => callsRef.current.present(c), link.data);
       openCallChat(messenger, link.data);
     }
     Linking.getInitialURL().then(onLink, () => {});
+    // Links that came while Messenger wasn't open (callEntry.ts).
+    takeCallLinks().forEach(url => void onLink(url));
     const sub = Linking.addEventListener('url', ({url}) => void onLink(url));
     return () => sub.remove();
   }, [messenger]);

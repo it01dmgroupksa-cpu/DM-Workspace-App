@@ -1,5 +1,4 @@
-import React, { useContext, useState, useEffect, useMemo } from 'react';
-import { Linking } from 'react-native';
+import React, { useContext, useEffect, useState, useMemo } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
@@ -16,7 +15,8 @@ import {
   AnnouncementIcon,
   UserIcon,
   TripIcon,
-  WebviewIcon
+  WebviewIcon,
+  DashboardIcon
 } from './src/components/icons';
 import AttendanceManagement from './src/components/AttendanceManagement';
 import LeaveManagement from './src/components/LeaveManagement';
@@ -33,9 +33,21 @@ import EmployeeProfile from './src/components/EmployeeProfile';
 import MaterialsServiceRequestForm from './src/components/MaterialsServiceRequestForm';
 import DeliveryTrip from './src/components/DeliveryTrip';
 import DMWebView from './src/components/DMWebViewScreen';
+import CEOCommandCentre from './src/components/CEOCommandCentreScreen';
+import { canSeeCEO } from './src/ceo/ceoCommandCentre';
 import { EmployeeProvider, EmployeeContext } from './src/context/EmployeeContext';
-import SplashScreen from './src/components/SplashScreen'; // Import SplashScreen
-import { MessengerRoot, MessengerScreen, navigationRef, useUnread } from './src/messenger';
+import {
+  MessengerRoot,
+  MessengerScreen,
+  messengerStart,
+  navigationReady,
+  navigationRef,
+  startPlace,
+  useChatSession,
+  useUnread,
+  watchPlace,
+  type Place,
+} from './src/messenger';
 import { AppShell, BRAND_BLUE, MenuButton, type MenuItem } from './src/components/AppShell';
 
 const Tab = createBottomTabNavigator();
@@ -46,6 +58,7 @@ interface Flags {
   showPurchaseRFQ: boolean;
   showChat: boolean;
   showDelivery: boolean;
+  showCEO: boolean;
 }
 
 type Page = MenuItem & { component: React.ComponentType<any> };
@@ -54,7 +67,8 @@ const menuButton = () => <MenuButton />;
 const noTabBar = () => null;
 
 // Every page of the app, in sidebar order. Delivery, Sales and Purchase RFQ only for
-// the staff ERP allows them (the Employee record's custom_* flags).
+// the staff ERP allows them (the Employee record's custom_* flags); the CEO Command Centre
+// only for the two CEO accounts.
 function pagesFor(flags: Flags): Page[] {
   const pages: (Page | false)[] = [
     { name: 'Attendance', label: 'Attendance', Icon: AttendanceIcon, component: AttendanceManagement },
@@ -69,6 +83,7 @@ function pagesFor(flags: Flags): Page[] {
     { name: 'MaterialsServiceRequestForm', label: 'Request Form', Icon: RequestFormIcon, component: MaterialsServiceRequestForm, section: 'My work' },
     { name: 'DMOfficialMemo', label: 'Official Memo', Icon: AnnouncementIcon, component: DMOfficialMemo, section: 'Company' },
     { name: 'EmployeeProfile', label: 'Profile', Icon: UserIcon, component: EmployeeProfile, section: 'Company' },
+    flags.showCEO && { name: 'CEOCommandCentre', label: 'CEO Command Centre', Icon: DashboardIcon, component: CEOCommandCentre, section: 'Company' },
     { name: 'DMWebView', label: 'Web View', Icon: WebviewIcon, component: DMWebView, section: 'Company' },
   ];
   return pages.filter(Boolean) as Page[];
@@ -80,6 +95,7 @@ function pagesFor(flags: Flags): Page[] {
 const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { employeeDetails } = useContext(EmployeeContext);
   const unread = useUnread();
+  const chatSession = useChatSession();
   const [active, setActive] = useState('Attendance');
 
   const flags: Flags = {
@@ -87,11 +103,12 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
     showPurchaseRFQ: employeeDetails?.custom_allow_purchase_rfq || false,
     showChat: employeeDetails?.custom_allow_chat_module || false,
     showDelivery: employeeDetails?.custom_delivery_trip || false,
+    showCEO: canSeeCEO(employeeDetails?.user_id),
   };
   const pages = useMemo(
     () => pagesFor(flags),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [flags.showSales, flags.showPurchaseRFQ, flags.showDelivery],
+    [flags.showSales, flags.showPurchaseRFQ, flags.showDelivery, flags.showCEO],
   );
 
   return (
@@ -101,7 +118,15 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
       onSelect={name => navigation.navigate('Home', { screen: name })}
       name={employeeDetails?.employee_name}
       subtitle={employeeDetails?.designation || employeeDetails?.department}
-      chat={flags.showChat ? { unread: unread || 0, onPress: () => navigation.navigate('Messenger') } : null}>
+      chat={
+        flags.showChat
+          ? {
+              unread: unread || 0,
+              signedOut: chatSession.status === 'signedOut',
+              onPress: () => navigation.navigate('Messenger'),
+            }
+          : null
+      }>
       <Tab.Navigator
         tabBar={noTabBar}
         screenListeners={({ route }) => ({ focus: () => setActive(route.name) })}
@@ -123,28 +148,30 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
 
 const AppContent: React.FC = () => {
   const { employeeDetails } = useContext(EmployeeContext);
-  const [isSplashLoading, setIsSplashLoading] = useState(true);
-
+  // Where the app opens (src/messenger/entry.ts): the ERP sign-in, or straight into
+  // Messenger when opened from a message notification or when the employee left the app
+  // there a short while ago. Deciding takes a few milliseconds; showing nothing until
+  // then means the sign-in page never flashes first.
+  const [start, setStart] = useState<Place | null | undefined>(undefined);
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsSplashLoading(false);
-    }, 3000); // Splash screen delay of 3 seconds
-    // Opened from a call (Answer, Decline or the call alert): skip the splash, every
-    // second counts while the caller waits.
-    Linking.getInitialURL()
-      .then(url => {
-        if (url?.startsWith('dmworkspace://call')) setIsSplashLoading(false);
-      })
-      .catch(() => {});
-    return () => clearTimeout(timer);
+    let live = true;
+    startPlace().then(place => live && setStart(place), () => live && setStart(null));
+    const stop = watchPlace();
+    return () => {
+      live = false;
+      stop();
+    };
   }, []);
-
+  if (start === undefined) return null;
+  // No opening animation: the app goes straight in (the phone's own launch screen covers
+  // the start). It used to hold every start for 3 seconds, calls included.
   return (
-    <NavigationContainer ref={navigationRef}>
+    <NavigationContainer
+      ref={navigationRef}
+      initialState={start && !employeeDetails ? messengerStart(start) : undefined}
+      onReady={navigationReady}>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
-        {isSplashLoading ? (
-          <Stack.Screen name="Splash" component={SplashScreen} />
-        ) : !employeeDetails ? (
+        {!employeeDetails ? (
           <>
             <Stack.Screen name="Login" component={LoginScreen} />
             {/* Messenger keeps its own 30-day sign-in, so it opens from here too. */}

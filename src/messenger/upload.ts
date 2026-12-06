@@ -1,5 +1,6 @@
 import RNBlobUtil from 'react-native-blob-util';
 import {withStatus} from './errors';
+import {t} from './i18n';
 import {backoff, transient} from './outbox';
 
 // Resumable uploads. A big file goes in 4 MB chunks, each starting where the server
@@ -11,7 +12,21 @@ export const SINGLE_REQUEST_BYTES = 2 * 1024 * 1024;
 const MAX_CHUNK_TRIES = 5;
 const MAX_FINISH_POLLS = 120;
 
-export type UploadFile = {uri: string; name: string; mime: string};
+export type UploadFile = {
+  uri: string;
+  name: string;
+  mime: string;
+  original?: boolean;
+  compressed?: boolean;
+};
+// Sent as a document: the panel keeps a photo exactly as it is. A photo the phone already
+// made smaller: the panel doesn't encode it again when it is within its size (lossy once).
+const keep = (file: UploadFile): Record<string, string> =>
+  file.original
+    ? {'X-File-Original': '1'}
+    : file.compressed
+    ? {'X-Photo-Compressed': '1'}
+    : {};
 export type UploadHooks = {
   uploadId?: string; // resuming an upload begun earlier
   onSession?: (id: string) => void; // keep the id, so a restart resumes
@@ -35,7 +50,7 @@ async function json(response: Response) {
 }
 function failure(body: any, status: number) {
   return withStatus(
-    body?.error || 'Upload failed.',
+    body?.error || t('upload.failed'),
     status,
     typeof body?.offset === 'number' ? {offset: body.offset} : {},
   );
@@ -53,6 +68,7 @@ export async function singleUpload(
       {
         'Content-Type': file.mime || 'application/octet-stream',
         'X-File-Name': encodeURIComponent(file.name || 'file'),
+        ...keep(file),
       },
       RNBlobUtil.wrap(plain(file.uri)),
     );
@@ -75,8 +91,8 @@ export async function singleUpload(
   } catch (error: any) {
     if (error?.status) throw error;
     if (/cancel/i.test(String(error?.message)))
-      throw withStatus('Upload cancelled.', -1);
-    throw withStatus('Upload failed. Check your network.', 0);
+      throw withStatus(t('upload.cancelled'), -1);
+    throw withStatus(t('upload.network'), 0);
   }
 }
 
@@ -88,7 +104,7 @@ export async function resumableUpload(
 ) {
   const path = plain(file.uri);
   const size = Number((await RNBlobUtil.fs.stat(path)).size) || 0;
-  if (!size) throw withStatus('The file is empty.', 400);
+  if (!size) throw withStatus(t('upload.empty'), 400);
   let ticket = await getTicketUrl();
   let cancelled = false;
   let current: {cancel: () => void} | null = null;
@@ -122,7 +138,7 @@ export async function resumableUpload(
         signal: controller.signal,
       });
     } catch {
-      throw withStatus('Upload failed. Check your network.', 0);
+      throw withStatus(t('upload.network'), 0);
     } finally {
       clearTimeout(timer);
     }
@@ -140,6 +156,7 @@ export async function resumableUpload(
         'X-File-Name': encodeURIComponent(file.name || 'file'),
         'Content-Type': file.mime || 'application/octet-stream',
         'X-Upload-Sha256': sha256,
+        ...keep(file),
       }),
     ) as Promise<{id: string}>;
   }
@@ -152,7 +169,7 @@ export async function resumableUpload(
     try {
       await RNBlobUtil.fs.slice(path, part, offset, end);
       const made = Number((await RNBlobUtil.fs.stat(part)).size);
-      if (made !== length) throw withStatus('The file could not be read.', 400);
+      if (made !== length) throw withStatus(t('upload.unreadable'), 400);
       const sha = await RNBlobUtil.fs.hash(part, 'sha256');
       return await withTicket(async () => {
         try {
@@ -191,8 +208,8 @@ export async function resumableUpload(
         } catch (error: any) {
           if (error?.status !== undefined) throw error;
           if (cancelled || /cancel/i.test(String(error?.message)))
-            throw withStatus('Upload cancelled.', -1);
-          throw withStatus('Upload failed. Check your network.', 0);
+            throw withStatus(t('upload.cancelled'), -1);
+          throw withStatus(t('upload.network'), 0);
         } finally {
           current = null;
         }
@@ -226,12 +243,12 @@ export async function resumableUpload(
   let polls = 0;
   let restarts = 0;
   for (;;) {
-    if (cancelled) throw withStatus('Upload cancelled.', -1);
+    if (cancelled) throw withStatus(t('upload.cancelled'), -1);
     if (state!.file) return state!.file;
     if (state!.offset >= size) {
       // Every byte is there; the server is checking and storing the file.
       if (++polls > MAX_FINISH_POLLS)
-        throw withStatus('The server is slow to finish. Trying again.', 503);
+        throw withStatus(t('upload.slow'), 503);
       await wait(1000);
       state = await status(id!);
       continue;

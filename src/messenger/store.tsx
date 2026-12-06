@@ -7,19 +7,21 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import type {AppOffer} from './appInstaller';
 import {AppState} from 'react-native';
 import EventSource from 'react-native-sse';
 import NetInfo from '@react-native-community/netinfo';
-import {cancelRemoteUpload, relay, uploadFile, withStatus} from './api';
-import {uid} from './format';
+import {cancelRemoteUpload, relay, removeBackground, uploadFile, withStatus} from './api';
+import {convTitle, personOf, uid} from './format';
 import {
   backoff,
+  createChatCache,
   dropFile,
   keepFile,
-  loadCache,
+  loadDirectoryCache,
   loadDrafts,
   loadOutbox,
-  saveCache,
+  saveDirectoryCache,
   saveDrafts,
   saveOutbox,
   transient,
@@ -27,6 +29,8 @@ import {
   type OutItem,
 } from './outbox';
 import {onBeforeSignOut} from './session';
+import {loadAvatars} from './avatarCache';
+import {ASSISTANT} from './config';
 import {
   agentAvailable,
   askAgent,
@@ -35,22 +39,61 @@ import {
   routeToAgent,
 } from './agent';
 import {loadBlocked, saveBlocked, sendReport, syncBlockedCalls} from './blocks';
-import type {Call, Conversation, Limits, Message, Person} from './types';
+import {createStickerLibrary, type CompanySticker, type Sticker} from './stickers/library';
+import type {Call, Conversation, FileInfo, Limits, Message, MessageLocation, Person} from './types';
+import {coordsText} from './location';
+import {t} from './i18n';
+import {linkExpiring} from './links';
 
 type Thread = {
+  // Replaced, never changed in place: a new list means something in it changed, which is
+  // how ChatScreen knows to rebuild its rows (and leaves them alone for typing, progress…).
   list: Message[];
   more: boolean;
   newer: boolean;
   loading: boolean;
   loaded: boolean;
   stale?: boolean;
+  // Counts each time the whole list was replaced (latest page, a window of history), so a
+  // refresh that started before can tell its pages no longer fit.
+  gen?: number;
+  // When the loaded pages above the latest one were last fetched again (refreshThread).
+  checkedAt?: number;
 };
-type Mode = 'latest' | 'older' | 'newer' | {around: string};
+// {around}: a window around one message (search, quotes). {after}: the page that starts
+// right after a moment (the first unread message, from the chat's read position).
+type Mode = 'latest' | 'older' | 'newer' | {around: string} | {after: string};
+// The largest message id: a cursor at a moment with this id skips messages at that very time.
+const LAST_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+const byTime = (a: Message, b: Message) =>
+  +new Date(a.createdAt) - +new Date(b.createdAt);
 type CallListener = (call: Call) => void;
+// The live stream counts as healthy after staying up this long (then a drop retries fast again).
+const HEALTHY_AFTER = 30_000;
+// How long a dropped stream may take to come back before "Connecting…" shows.
+const QUIET_RECONNECT = 4_000;
+// The panel writes a heartbeat (": ping") on the stream every 25 seconds. A stream silent
+// for longer than this is dead even if the phone doesn't know yet (Wi-Fi to mobile data
+// leaves the old connection hanging): it is replaced.
+const STALE_AFTER = 45_000;
+const WATCH_EVERY = 10_000;
+// Without a way to see the heartbeat: a catch-up this often while the app is open.
+const CHECK_EVERY = 30_000;
+// The directory is asked for again when the copy on the phone is older than this, or when
+// someone not in it shows up (at most every 5 minutes).
+const DIRECTORY_FRESH = 12 * 3_600_000;
+const DIRECTORY_UNKNOWN = 5 * 60_000;
+// Waits between reconnects after a dropped stream (the first one quick, for a short blip),
+// and between catch-ups while the live stream keeps failing: each 50–100% of this, so phones
+// coming back together don't all retry at the same moment.
+const RECONNECT_STEPS = [1_000, 5_000, 10_000, 20_000, 40_000, 60_000];
+const POLL_STEPS = [5_000, 10_000, 20_000, 40_000, 60_000];
+export const stepDelay = (steps: number[], n: number) =>
+  steps[Math.max(0, Math.min(n, steps.length - 1))] * (0.5 + Math.random() * 0.5);
 
 const DEFAULT_LIMITS: Limits = {
-  body: 4000,
-  fileBytes: 100 * 1048576,
+  body: 10000, // the panel's LIMITS.body; bootstrap sends the one in force
+  fileBytes: 200 * 1048576,
   editMinutes: 15,
   deleteForAllHours: 48,
   translation: false,
@@ -63,6 +106,14 @@ export type Connection = 'offline' | 'connecting' | 'online';
 
 export function createMessenger(me: string, render: () => void) {
   const people = new Map<string, Person>();
+  // Counts every person added or replaced, so a chat redraws its bubbles' names only when one
+  // could have changed (ChatScreen). Last seen is changed in place and doesn't count.
+  let peopleVersion = 0;
+  const setPerson = people.set.bind(people);
+  people.set = (user: string, person: Person) => {
+    peopleVersion += 1;
+    return setPerson(user, person);
+  };
   const convs = new Map<string, Conversation>();
   const threads = new Map<string, Thread>();
   const typing = new Map<string, Map<string, ReturnType<typeof setTimeout>>>();
@@ -72,6 +123,32 @@ export function createMessenger(me: string, render: () => void) {
   const blocked = new Set<string>();
   const callListeners = new Set<CallListener>();
   const callEvents = new Map<string, number>(); // call id -> when its last live event came
+  // The company sticker set (bootstrap). Its picture links last a day: once they are 12 hours
+  // old, the next look at the tray asks the panel for fresh ones.
+  let companyStickers: CompanySticker[] = [];
+  let companyAt = 0;
+  function setCompanyStickers(list: unknown) {
+    companyStickers = Array.isArray(list)
+      ? list.filter((x: any) => x && typeof x.id === 'string' && typeof x.url === 'string')
+      : [];
+    companyAt = Date.now();
+  }
+  function currentCompanyStickers() {
+    if (companyAt && Date.now() - companyAt > 12 * 3_600_000) {
+      companyAt = Date.now();
+      relay('bootstrap')
+        .then(b => {
+          setCompanyStickers(b.companyStickers);
+          render();
+        })
+        .catch(() => {
+          companyAt = 1; // try again next time
+        });
+    }
+    return companyStickers;
+  }
+  // This employee's stickers on this phone (company, recent, favourites, my stickers, the pack).
+  const stickers = createStickerLibrary(me, () => render(), currentCompanyStickers);
   const state = {
     ready: false,
     error: '',
@@ -86,38 +163,55 @@ export function createMessenger(me: string, render: () => void) {
     syncing: false,
     // Showing the phone's saved copy; the server hasn't answered yet.
     cached: false,
+    // The newest Android app (APK) the panel offers (AppUpdatePrompt, appInstaller.ts).
+    androidApp: null as AppOffer | null,
     // The live connection dropped; the next catch-up shows "Syncing messages".
     recovering: false,
   };
-  // Every change re-renders and, a moment later, saves the chats to the phone.
+  // Every change to chats or messages re-renders and, a moment later, saves what changed to
+  // the phone (createChatCache writes only the records that changed). Typing, last seen and
+  // upload progress only re-render (render()): nothing to save.
+  const chatCache = createChatCache(me);
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let chatsChanged = false;
   function bump() {
     render();
+    chatsChanged = true;
     if (!saveTimer && state.ready)
       saveTimer = setTimeout(() => {
         saveTimer = null;
-        if (closed) return;
-        const lists = new Map<string, Message[]>();
-        for (const [id, th] of threads)
-          if (th.loaded && !th.newer) lists.set(id, th.list);
-        const known = new Set<string>([me]);
-        for (const c of convs.values()) {
-          if (c.peer) known.add(c.peer);
-          if (c.last) known.add(c.last.sender);
-        }
-        for (const list of lists.values())
-          for (const m of list) known.add(m.sender);
-        saveCache(
-          me,
-          [...convs.values()],
-          [...known].map(u => people.get(u)).filter(Boolean) as Person[],
-          lists,
-        );
+        saveChats();
       }, 2500);
+  }
+  function saveChats() {
+    if (closed || !state.ready) return;
+    const lists = new Map<string, Message[] | null>();
+    for (const [id, th] of threads)
+      if (th.loaded) lists.set(id, th.newer ? null : th.list);
+    const chats = chatsChanged;
+    chatsChanged = false;
+    chatCache.save({
+      convs,
+      threads: lists,
+      chats,
+      people: users =>
+        [...users].map(u => people.get(u)).filter(Boolean) as Person[],
+    });
+  }
+  // Leaving the app: what waits to be saved is saved now (the phone may stop the app).
+  function flushSave() {
+    if (!saveTimer) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    saveChats();
   }
   // ---------- outgoing queue ----------
   let outbox: OutItem[] = [];
-  let sendingNow = false;
+  let sendingNow = false; // the message lane is sending
+  const uploading = new Set<string>(); // clientIds whose file is uploading now
+  // After a network failure, when an item may be tried again (clientId -> time). Only in
+  // memory: after a restart, or when the connection comes back, everything goes at once.
+  const retryAt = new Map<string, number>();
   let outboxTimer: ReturnType<typeof setTimeout> | null = null;
   const progress = new Map<string, number>(); // clientId -> 0..1 while uploading
   const cancels = new Map<string, () => void>();
@@ -138,8 +232,15 @@ export function createMessenger(me: string, render: () => void) {
   }
   let stream: EventSource<any> | null = null;
   let failures = 0;
-  let poll: ReturnType<typeof setInterval> | null = null;
+  let healthy: ReturnType<typeof setTimeout> | null = null;
+  let grace: ReturnType<typeof setTimeout> | null = null;
+  let poll: ReturnType<typeof setTimeout> | null = null;
+  let polls = 0; // catch-ups since the live stream started failing (their waits grow)
   let retry: ReturnType<typeof setTimeout> | null = null;
+  // When the current stream last received anything (a heartbeat included), and the timer
+  // that checks it is still alive.
+  let heardAt = 0;
+  let watchdog: ReturnType<typeof setInterval> | null = null;
   let closed = false;
 
   const thread = (id: string) => {
@@ -155,14 +256,15 @@ export function createMessenger(me: string, render: () => void) {
   };
   function upsert(m: Message) {
     const th = thread(m.conversationId);
-    const i = th.list.findIndex(
+    const list = th.list.slice();
+    const i = list.findIndex(
       x =>
         x.id === m.id ||
         (!!m.clientId && x.clientId === m.clientId && x.sender === m.sender),
     );
     if (i >= 0) {
       const next: Message = {
-        ...th.list[i],
+        ...list[i],
         ...m,
         pending: m.pending || false,
         failed: m.failed || false,
@@ -170,14 +272,18 @@ export function createMessenger(me: string, render: () => void) {
       if (
         !('translation' in m) &&
         m.editedAt &&
-        m.editedAt !== th.list[i].editedAt
+        m.editedAt !== list[i].editedAt
       )
         delete next.translation;
-      th.list[i] = next;
+      list[i] = next;
+      // My message now carries the server's time. A photo that finished uploading after a
+      // text written later goes after that text, as it did for everyone else.
+      if (next.createdAt !== th.list[i].createdAt) list.sort(byTime);
     } else {
-      th.list.push(m);
-      th.list.sort((a, b) => +new Date(a.createdAt) - +new Date(b.createdAt));
+      list.push(m);
+      list.sort(byTime);
     }
+    th.list = list;
   }
   function mergeConv(c: Conversation) {
     convs.set(c.id, {...convs.get(c.id), ...c});
@@ -189,10 +295,11 @@ export function createMessenger(me: string, render: () => void) {
   }
 
   // ---------- incoming ----------
-  function onMessage(m: Message, fromSelf = false) {
+  function onMessage(m: Message) {
     const c = convs.get(m.conversationId);
     if (!c) return refreshConv(m.conversationId);
     if (hidden.has(m.id)) return;
+    notePerson(m.sender);
     const th = thread(m.conversationId);
     const known = th.list.some(x => x.id === m.id);
     const fresh =
@@ -214,6 +321,7 @@ export function createMessenger(me: string, render: () => void) {
         body: m.body,
         file: m.file?.name,
         deleted: m.deleted,
+        sticker: m.sticker,
         at: m.createdAt,
       };
     if (
@@ -235,9 +343,9 @@ export function createMessenger(me: string, render: () => void) {
         if (m.mentionAll || m.mentions?.includes(me)) c.mentioned = true;
         delivered();
       }
-      c.archived = false;
     }
-    if (fromSelf && m.sender === me) c.archived = false;
+    // An archived chat stays archived when a message comes or I send one (WhatsApp's "Keep
+    // chats archived"); its unread messages count on the Archived row, not the app badge.
     bump();
   }
   function onTyping({
@@ -254,16 +362,18 @@ export function createMessenger(me: string, render: () => void) {
       user,
       setTimeout(() => {
         map.delete(user);
-        bump();
+        render();
       }, 5000),
     );
     typing.set(conversationId, map);
-    bump();
+    render(); // nothing to save
   }
   function onRead({conversationId, user, readAt, deliveredAt}: any) {
     const c = convs.get(conversationId);
     if (!c) return;
     if (user === me) {
+      if (readAt && (!c.readAt || new Date(readAt) > new Date(c.readAt)))
+        c.readAt = readAt;
       if (new Date(readAt) >= new Date(c.last?.at || 0)) {
         c.unread = 0;
         c.mentioned = false;
@@ -280,17 +390,21 @@ export function createMessenger(me: string, render: () => void) {
     callListeners.forEach(fn => fn(call));
     bump();
   }
-  async function refreshConv(id: string) {
+  // Also opens a chat the phone doesn't have yet (a notification, a link): "gone" when it
+  // doesn't exist or this person was never in it, "offline" when the server can't be reached.
+  async function refreshConv(id: string): Promise<'ok' | 'gone' | 'offline'> {
     try {
       const {conversation} = await relay('conversations.get', {
         conversationId: id,
       });
       mergeConv(conversation);
+      notePerson(conversation.peer);
       members.delete(id); // membership may have changed
       if (id === state.active) loadPins(id);
       bump();
-    } catch {
-      /* the next refresh catches up */
+      return 'ok';
+    } catch (error) {
+      return transient(error) ? 'offline' : 'gone'; // the next refresh catches up
     }
   }
   let deliveredTimer: ReturnType<typeof setTimeout> | null = null;
@@ -301,32 +415,123 @@ export function createMessenger(me: string, render: () => void) {
       relay('messages.delivered').catch(() => {});
     }, 1500);
   }
-  let readTimer: ReturnType<typeof setTimeout> | null = null;
+  // One short wait per chat before telling the server: reading chats quickly one after
+  // another must send every one of them, not only the last.
+  const readTimers = new Map<string, ReturnType<typeof setTimeout>>();
   function markRead(id: string) {
     const c = convs.get(id);
     if (!c || !state.foreground || thread(id).newer) return;
     c.unread = 0;
     c.mentioned = false;
-    if (readTimer) clearTimeout(readTimer);
-    readTimer = setTimeout(
-      () => relay('messages.read', {conversationId: id}).catch(() => {}),
-      400,
+    c.markedUnread = false;
+    // Read up to the newest message (the server's time): the next "unread" starts after it.
+    if (c.last?.at && (!c.readAt || new Date(c.last.at) > new Date(c.readAt)))
+      c.readAt = c.last.at;
+    clearTimeout(readTimers.get(id));
+    readTimers.set(
+      id,
+      setTimeout(() => {
+        readTimers.delete(id);
+        relay('messages.read', {conversationId: id}).catch(() => {});
+      }, 400),
     );
     bump();
   }
 
+  // "Mark as read" from the chat list: everything in it is read now (the chat isn't open).
+  function markChatRead(id: string) {
+    const c = convs.get(id);
+    if (!c) return;
+    c.unread = 0;
+    c.mentioned = false;
+    c.markedUnread = false;
+    if (c.last?.at) c.readAt = c.last.at;
+    bump();
+    relay('messages.read', {conversationId: id}).catch(() => refreshConv(id));
+  }
+
   // ---------- live stream ----------
+  // Ends the current stream on purpose. Its listeners go first: react-native-sse's close()
+  // fires 'close' synchronously, and the stream's own drop handler would take that for a
+  // lost connection and queue a reconnect, which replaced the next, healthy stream the
+  // same way: a new stream every 1-2 s, forever.
+  function endStream(why = 'replaced') {
+    const s = stream;
+    if (s) lastEnd = why;
+    stream = null;
+    if (healthy) clearTimeout(healthy);
+    healthy = null;
+    stopWatching();
+    if (!s) return;
+    s.removeAllEventListeners();
+    s.close();
+  }
+  // Whether the stream still works. react-native-sse passes everything the panel writes to
+  // its _handleEvent, the heartbeat comments included (it dispatches no event for a comment),
+  // so that is where the stream is heard; nothing heard for STALE_AFTER: it is replaced.
+  // Should a later react-native-sse not have _handleEvent, a catch-up every CHECK_EVERY
+  // while the app is open stands in (and a failed one replaces the stream).
+  function watch(source: EventSource<any>) {
+    stopWatching();
+    heardAt = Date.now();
+    const s = source as any;
+    const hears = typeof s._handleEvent === 'function';
+    if (hears) {
+      const handle = s._handleEvent;
+      s._handleEvent = function (this: unknown, response: string) {
+        if (stream === source) heardAt = Date.now();
+        return handle.call(this, response);
+      };
+    }
+    let checkedAt = Date.now();
+    watchdog = setInterval(() => {
+      if (stream !== source || !state.foreground || closed) return;
+      const silent = Date.now() - heardAt > STALE_AFTER;
+      if (hears ? silent : !streamUp && silent) return stale('silent');
+      if (!hears && streamUp && Date.now() - checkedAt >= CHECK_EVERY) {
+        checkedAt = Date.now();
+        resync().then(ok => {
+          if (!ok && stream === source) stale('check-failed');
+        });
+      }
+    }, WATCH_EVERY);
+  }
+  function stopWatching() {
+    if (watchdog) clearInterval(watchdog);
+    watchdog = null;
+  }
+  // The stream looks open but nothing arrives: "Connecting…" at once, a catch-up for what
+  // may have been missed, and a new stream (as after a drop, so a stream that keeps going
+  // silent backs off too).
+  function stale(why: string) {
+    endStream(why);
+    streamUp = false;
+    state.recovering = true;
+    if (grace) clearTimeout(grace);
+    grace = null;
+    setConnection();
+    reconnectLater();
+    resync();
+  }
+  let attempt = 0;
+  let lastEnd = 'start';
   async function connect() {
     if (closed || !state.foreground) return;
-    stream?.close();
-    stream = null;
+    // Only the latest connect opens a stream; a reconnect still waiting is not needed.
+    const mine = ++attempt;
+    if (retry) clearTimeout(retry);
+    retry = null;
+    endStream();
     let url: string;
     try {
       url = (await relay<{url: string}>('stream.ticket')).url;
+      // Why the last stream ended, for the proxy log (the panel ignores it).
+      url += `${url.includes('?') ? '&' : '?'}why=${encodeURIComponent(lastEnd)}`;
     } catch {
-      return reconnectLater();
+      if (mine === attempt) reconnectLater();
+      return;
     }
-    if (closed || !state.foreground) return;
+    if (closed || !state.foreground || mine !== attempt) return;
     const source = new EventSource<
       | 'ready'
       | 'message'
@@ -340,6 +545,7 @@ export function createMessenger(me: string, render: () => void) {
       timeoutBeforeConnection: 0,
     });
     stream = source;
+    watch(source);
     const data = (e: any) => {
       try {
         return JSON.parse(e.data || '{}');
@@ -348,10 +554,20 @@ export function createMessenger(me: string, render: () => void) {
       }
     };
     source.addEventListener('ready', () => {
-      failures = 0;
+      // Healthy only once it has stayed up a while: a stream that drops right after
+      // "ready" must back off (up to 30 s), not retry every second or two forever.
+      if (healthy) clearTimeout(healthy);
+      healthy = setTimeout(() => {
+        healthy = null;
+        if (stream === source) failures = 0;
+      }, HEALTHY_AFTER);
+      if (grace) clearTimeout(grace);
+      grace = null;
+      heardAt = Date.now();
       streamUp = true;
       setConnection();
       stopPolling();
+      polls = 0;
       resync();
       kick(true); // the server is reachable: send what's waiting
     });
@@ -370,14 +586,23 @@ export function createMessenger(me: string, render: () => void) {
       callEvents.set(call.id, Date.now());
       onCall(call);
     });
-    const drop = () => {
+    const drop = (e?: {type?: string; xhrStatus?: number}) => {
       if (stream !== source) return;
+      lastEnd = `${e?.type || 'drop'}${e?.xhrStatus != null ? `-${e.xhrStatus}` : ''}`;
       source.removeAllEventListeners();
       source.close();
       stream = null;
+      stopWatching();
       streamUp = false;
       state.recovering = true;
-      setConnection();
+      if (healthy) clearTimeout(healthy);
+      healthy = null;
+      // A short blip reconnects quietly; "Connecting…" shows only if it lasts.
+      if (!grace)
+        grace = setTimeout(() => {
+          grace = null;
+          setConnection();
+        }, QUIET_RECONNECT);
       reconnectLater();
     };
     source.addEventListener('reconnect', drop);
@@ -388,21 +613,34 @@ export function createMessenger(me: string, render: () => void) {
     failures += 1;
     if (failures >= 3) startPolling();
     if (retry) clearTimeout(retry);
-    // With jitter, so many phones coming back at once don't reconnect in lockstep.
-    retry = setTimeout(
-      connect,
-      Math.min(30_000, 1000 * 2 ** Math.min(failures, 5)) *
-        (0.5 + Math.random() * 0.5),
-    );
+    // 1 s, then 5, 10, 20, 40 and 60 s at most (RECONNECT_STEPS), with jitter.
+    retry = setTimeout(connect, stepDelay(RECONNECT_STEPS, failures - 1));
   }
+  // While the live stream keeps failing, catch-ups bring new messages: 5 s apart, then 10,
+  // 20, 40 and 60 s at most (POLL_STEPS), only while the app is open. The network coming
+  // back or changing, or the app reopening, starts again at 5 s.
   function startPolling() {
-    if (!poll) poll = setInterval(resync, 5000);
+    if (poll || closed || !state.foreground) return;
+    poll = setTimeout(() => {
+      poll = null;
+      if (closed || !state.foreground || streamUp) return;
+      polls += 1;
+      resync();
+      startPolling();
+    }, stepDelay(POLL_STEPS, polls));
   }
   function stopPolling() {
-    if (poll) clearInterval(poll);
+    if (poll) clearTimeout(poll);
     poll = null;
   }
-  let resyncing: Promise<void> | null = null;
+  // Starts over: the network came back or changed, or the app reopened.
+  function resetBackoff() {
+    failures = 0;
+    polls = 0;
+    stopPolling();
+  }
+  // Whether the catch-up reached the server.
+  let resyncing: Promise<boolean> | null = null;
   function resync() {
     // One catch-up at a time; a second request joins the one running.
     if (!resyncing)
@@ -418,7 +656,6 @@ export function createMessenger(me: string, render: () => void) {
     state.syncing = true;
     render();
     try {
-      const before = state.active ? convs.get(state.active)?.last?.id : null;
       const {conversations} = await relay<{conversations: Conversation[]}>(
         'conversations.list',
       );
@@ -429,8 +666,8 @@ export function createMessenger(me: string, render: () => void) {
       }
       for (const id of [...convs.keys()]) if (!seen.has(id)) convs.delete(id);
       for (const [id, th] of threads) if (id !== state.active) th.stale = true;
-      if (state.active && convs.get(state.active)?.last?.id !== before)
-        await loadMessages(state.active);
+      // The open chat: edits, reactions and deletions made while the connection was down.
+      if (state.active) await refreshThread(state.active);
       if (state.active) loadPins(state.active);
       if (state.limits.callsEnabled) {
         const asked = Date.now();
@@ -444,8 +681,9 @@ export function createMessenger(me: string, render: () => void) {
         calls.filter(c => !newer(c.id)).forEach(onCall);
       }
       bump();
+      return true;
     } catch {
-      /* next tick */
+      return false; // next tick
     }
   }
   // In the background the stream closes, so the panel sends push notifications instead.
@@ -454,31 +692,49 @@ export function createMessenger(me: string, render: () => void) {
     if (foreground === state.foreground) return;
     state.foreground = foreground;
     if (foreground) {
-      failures = 0;
+      resetBackoff();
       connect();
+      if (state.ready && !state.cached) loadDirectory(); // only when the saved copy is old
       if (!state.agent) loadAgent();
       delivered();
       if (state.active) markRead(state.active);
+      // Back after hours away: the open chat's photos and files get working links.
+      if (state.active) refreshLinks(state.active);
     } else {
-      stream?.close();
-      stream = null;
+      flushSave();
+      endStream('background');
+      if (grace) clearTimeout(grace);
+      grace = null;
       streamUp = false;
       setConnection();
       stopPolling();
       if (retry) clearTimeout(retry);
     }
   });
-  // The phone's network went away or came back (Wi-Fi to mobile data, airplane mode).
+  // The phone's network went away, came back or changed (Wi-Fi to mobile data, airplane
+  // mode). A change leaves the old stream hanging on the network that went away, looking
+  // open while nothing arrives: a new stream and a catch-up at once, "Connecting…" meanwhile.
+  let networkType: string | null = null; // null until NetInfo first answers
   const netinfo = NetInfo.addEventListener(info => {
     const up = info.isConnected !== false && info.isInternetReachable !== false;
-    if (up === network) return;
+    const type = String(info.type ?? 'unknown');
+    const switched = up && network && networkType !== null && type !== networkType;
+    if (up) networkType = type;
+    if (up === network && !switched) return;
     network = up;
     setConnection();
     if (up && state.foreground) {
-      failures = 0;
+      resetBackoff();
       if (!state.ready || state.cached) start();
       else {
-        if (!stream) connect();
+        endStream('network');
+        streamUp = false;
+        state.recovering = true;
+        if (grace) clearTimeout(grace);
+        grace = null;
+        setConnection();
+        connect();
+        resync();
         if (!state.agent) loadAgent();
       }
       kick(true);
@@ -498,10 +754,11 @@ export function createMessenger(me: string, render: () => void) {
     if (restored) return;
     restored = true;
     const [cache, saved, queued, blockedList] = await Promise.all([
-      loadCache(me),
+      chatCache.load(),
       loadDrafts(me),
       loadOutbox(me),
       loadBlocked(me),
+      restoreLists(),
     ]);
     if (closed) return;
     for (const user of blockedList) blocked.add(user);
@@ -538,6 +795,7 @@ export function createMessenger(me: string, render: () => void) {
     }
   }
   async function boot() {
+    stickers.load();
     await restore();
     if (closed) return;
     try {
@@ -551,6 +809,8 @@ export function createMessenger(me: string, render: () => void) {
         travelApprover: !!boot.travelApprover,
         canCreateGroups: !!boot.canCreateGroups,
       };
+      state.androidApp = boot.androidApp ?? null;
+      setCompanyStickers(boot.companyStickers);
       people.set(me, {...boot.me});
       const seen = new Set<string>();
       for (const c of boot.conversations) {
@@ -595,14 +855,41 @@ export function createMessenger(me: string, render: () => void) {
       /* the chat stays a normal Messenger chat until the next start */
     }
   }
-  async function loadDirectory() {
-    try {
-      const {people: list} = await relay<{people: Person[]}>('directory');
-      for (const p of list) people.set(p.user, p);
-      bump();
-    } catch {
-      /* the list still works with the people already known */
-    }
+  // The whole staff directory: asked for only when the phone's copy is older than 12 hours,
+  // or always with force (pull to refresh, someone unknown). The saved copy shows meanwhile.
+  // The panel's directory operation has no "changed since": it is the full list each time.
+  let directoryAt = 0; // when the phone's copy came from the server (ms)
+  let directoryLoading: Promise<void> | null = null;
+  function loadDirectory(force = false): Promise<void> {
+    if (directoryLoading) return directoryLoading;
+    if (!force && Date.now() - directoryAt < DIRECTORY_FRESH) return Promise.resolve();
+    directoryLoading = (async () => {
+      try {
+        const {people: list} = await relay<{people: Person[]}>('directory');
+        if (closed) return;
+        for (const p of list) people.set(p.user, p);
+        directoryAt = Date.now();
+        saveDirectoryCache(me, list, directoryAt);
+        bump();
+      } catch {
+        /* the list still works with the people already known */
+      } finally {
+        directoryLoading = null;
+      }
+    })();
+    return directoryLoading;
+  }
+  // Someone not in the phone's directory (a new colleague): the directory is asked for again,
+  // at most every 5 minutes and once for each such person.
+  const unknownAsked = new Set<string>();
+  let unknownAt = 0;
+  function notePerson(user?: string | null) {
+    if (!user || user === me || user === ASSISTANT || people.has(user) || unknownAsked.has(user))
+      return;
+    if (!state.ready || state.cached || Date.now() - unknownAt < DIRECTORY_UNKNOWN) return;
+    unknownAsked.add(user);
+    unknownAt = Date.now();
+    loadDirectory(true);
   }
   async function loadMessages(id: string, mode: Mode = 'latest') {
     const th = thread(id);
@@ -625,7 +912,10 @@ export function createMessenger(me: string, render: () => void) {
         conversationId: id,
         ...(mode === 'older' && cursor ? {before: cursor} : {}),
         ...(mode === 'newer' && cursor ? {after: cursor} : {}),
-        ...(typeof mode === 'object' ? {around: mode.around} : {}),
+        ...(typeof mode === 'object' && 'around' in mode ? {around: mode.around} : {}),
+        ...(typeof mode === 'object' && 'after' in mode
+          ? {after: {at: mode.after, id: LAST_ID}}
+          : {}),
       });
       mergePeople(result.people);
       if (result.conversation) mergeConv(result.conversation);
@@ -634,10 +924,9 @@ export function createMessenger(me: string, render: () => void) {
         if (mode === 'older') th.more = result.more;
         else th.newer = result.newer;
       } else {
-        const pending =
-          mode === 'latest' ? th.list.filter(m => m.pending || m.failed) : [];
         th.list = result.messages;
-        pending.forEach(upsert);
+        th.gen = (th.gen || 0) + 1;
+        if (mode === 'latest') showQueued(id);
         th.more = result.more;
         th.newer = !!result.newer;
       }
@@ -652,18 +941,147 @@ export function createMessenger(me: string, render: () => void) {
       bump();
     }
   }
+  // At the live end, messages still in the outgoing queue show after the rest (also when a
+  // window of older history had left them out).
+  function showQueued(id: string) {
+    for (const item of outbox)
+      if (
+        item.conversationId === id &&
+        !thread(id).list.some(m => m.clientId === item.clientId && m.sender === me)
+      )
+        upsert(localOf(item));
+  }
+  // Opens a chat at its first unread message when the latest page doesn't reach it: the
+  // page that starts right after the read position, then one page before it to read into.
+  async function loadUnread(id: string, readAt: string) {
+    if (await loadMessages(id, {after: readAt})) await loadMessages(id, 'older');
+  }
+  // Puts a page fresh from the server into the loaded thread by id: changed messages are
+  // replaced, new ones added, and loaded ones strictly inside the page's time range that the
+  // server no longer returns (deleted or cleared for me) taken out. Unsent messages and the
+  // pages outside the range stay as they are, so the scroll position doesn't move.
+  function mergePage(id: string, messages: Message[], from: number, to: number) {
+    const th = thread(id);
+    const fresh = new Set(messages.map(m => m.id));
+    th.list = th.list.filter(m => {
+      const at = +new Date(m.createdAt);
+      return m.pending || m.failed || fresh.has(m.id) || at <= from || at >= to;
+    });
+    messages.filter(m => !hidden.has(m.id)).forEach(upsert);
+  }
+  const cursorOf = (m: Message) => ({
+    at: m.cursor || new Date(m.createdAt).toISOString(),
+    id: m.id,
+  });
+  // After the live connection was down, the open chat catches up with what changed meanwhile
+  // (edits, reactions, deletions, polls), not only with new messages. The latest page is
+  // fetched again and merged by id. Pages loaded further up, or a window of older history,
+  // are fetched again too, at most once a minute and a few pages at most (polling runs every
+  // 5 seconds while the live connection is failing).
+  async function refreshThread(id: string) {
+    const th = thread(id);
+    if (th.loading) return;
+    const settled = () => th.list.filter(m => !m.pending && !m.failed);
+    if (!th.loaded || th.stale || !settled().length) return void (await loadMessages(id));
+    const gen = th.gen;
+    const moved = () => threads.get(id) !== th || th.gen !== gen || th.loading;
+    try {
+      let stop = Infinity; // where the latest page starts
+      if (!th.newer) {
+        const page = await relay('messages.list', {conversationId: id});
+        if (moved() || th.newer) return;
+        mergePeople(page.people);
+        if (page.conversation) mergeConv(page.conversation);
+        const known = settled();
+        const first: Message | undefined = page.messages[0];
+        stop = page.more && first ? +new Date(first.createdAt) : -Infinity;
+        if (first && known.length && stop > +new Date(known[known.length - 1].createdAt)) {
+          // More than a page came meanwhile. Reading further up: they wait behind "jump to
+          // latest", as new messages do there. At the bottom: the latest page replaces the list.
+          if (state.active === id && !state.nearBottom) th.newer = true;
+          else {
+            th.list = [];
+            th.gen = (th.gen || 0) + 1;
+            th.more = true;
+            mergePage(id, page.messages, -Infinity, Infinity);
+            showQueued(id);
+          }
+          bump();
+          return;
+        }
+        mergePage(id, page.messages, stop, Infinity);
+        bump();
+      }
+      if (Date.now() - (th.checkedAt || 0) < 60_000) return;
+      th.checkedAt = Date.now();
+      const known = settled().filter(m => th.newer || +new Date(m.createdAt) < stop);
+      if (!known.length) return;
+      const end = th.newer ? +new Date(known[known.length - 1].createdAt) : stop;
+      let after = {at: cursorOf(known[0]).at, id: '00000000-0000-0000-0000-000000000000'};
+      let from = +new Date(known[0].createdAt) - 1;
+      for (let n = 0; n < 4 && from < end; n++) {
+        const page = await relay('messages.list', {conversationId: id, after});
+        if (moved()) return;
+        mergePeople(page.people);
+        const last: Message | undefined = page.messages[page.messages.length - 1];
+        mergePage(id, page.messages, from, page.newer && last ? +new Date(last.createdAt) : Infinity);
+        bump();
+        if (!page.newer || !last) {
+          if (th.newer) showQueued(id); // reached the live end
+          th.newer = false;
+          return;
+        }
+        after = cursorOf(last);
+        from = +new Date(last.createdAt);
+      }
+    } catch {
+      /* the next catch-up tries again */
+    }
+  }
   // Sending: the message shows at once and is saved in the outgoing queue before any
-  // network attempt. The queue sends in order, one at a time, with the same clientId on
-  // every attempt; the server answers a repeat with the original message, so a lost
-  // reply never makes a duplicate. Only a refusal from the server marks it failed.
+  // network attempt. Every attempt uses the same clientId; the server answers a repeat with
+  // the original message, so a lost reply never makes a duplicate. Only a refusal from the
+  // server marks it failed.
+  //
+  // Two lanes, so a slow upload never holds back a text:
+  // - the message lane sends texts, polls, company stickers, and files whose upload is
+  //   done, one at a time, as soon as they're ready;
+  // - the upload lane uploads files, two at a time, then hands them to the message lane.
+  // Order, as in WhatsApp: in a chat, messages without a file go in the order written, and
+  // so do files among themselves; a text written after a photo can arrive before the photo
+  // while it uploads (everyone, me included, then sees the photo after that text: it takes
+  // the server's time once sent). A reply to a message still in the queue waits for it, and
+  // the messages after the reply in that chat wait too, so they keep their order.
   function localOf(item: OutItem): Message {
     const f = item.file;
+    // A forward waiting in the queue shows the message it copies, marked forwarded.
+    if (item.forward)
+      return {
+        id: 'local-' + item.clientId,
+        clientId: item.clientId,
+        conversationId: item.conversationId,
+        sender: me,
+        kind: item.forward.kind,
+        body: item.body,
+        sticker: !!item.forward.sticker,
+        poll: item.forward.poll ? {...item.forward.poll, votes: []} : null,
+        forwarded: true,
+        createdAt: item.createdAt,
+        reply: null,
+        file: item.forward.file || null,
+        reactions: [],
+        pending: item.state === 'queued',
+        failed: item.state === 'failed',
+        error: item.error,
+      };
     return {
       id: 'local-' + item.clientId,
       clientId: item.clientId,
       conversationId: item.conversationId,
       sender: me,
-      kind: f
+      kind: item.companySticker
+        ? 'image'
+        : f
         ? f.voice
           ? 'voice'
           : /^image\//.test(f.mime)
@@ -671,8 +1089,11 @@ export function createMessenger(me: string, render: () => void) {
           : 'file'
         : item.poll
         ? 'poll'
+        : item.location
+        ? 'location'
         : 'text',
       body: item.body,
+      sticker: !!item.sticker,
       poll: item.poll
         ? {
             multiple: item.poll.multiple,
@@ -680,16 +1101,25 @@ export function createMessenger(me: string, render: () => void) {
             votes: [],
           }
         : null,
+      location: item.location || null,
       mentions: item.mentions,
       mentionAll: item.mentionAll,
       createdAt: item.createdAt,
       reply: item.replyTo || null,
-      file: f ? {name: f.name, size: f.size, mime: f.mime} : null,
+      file: f
+        ? {name: f.name, size: f.size, mime: f.mime}
+        : item.companySticker
+        ? {name: 'Sticker', size: 0, mime: 'image/webp'}
+        : null,
       reactions: [],
       pending: item.state === 'queued',
       failed: item.state === 'failed',
       error: item.error,
-      upload: f ? {...f} : undefined,
+      upload: f
+        ? {...f}
+        : item.companySticker
+        ? {uri: item.companySticker.url, name: 'Sticker', mime: 'image/webp', size: 0, voice: false}
+        : undefined,
     };
   }
   const saveQueue = () => saveOutbox(me, outbox);
@@ -700,88 +1130,185 @@ export function createMessenger(me: string, render: () => void) {
     bump();
     kick(true);
   }
-  function kick(now = false) {
-    if (now && outboxTimer) {
-      clearTimeout(outboxTimer);
-      outboxTimer = null;
-    }
-    if (!outboxTimer && !sendingNow) processQueue();
+  // Called once when a queued item is finally sent (true) or refused (false): how a forward
+  // learns which chats didn't get it. Only in memory.
+  const settleHooks = new Map<string, (ok: boolean) => void>();
+  function settle(clientId: string, ok: boolean) {
+    const hook = settleHooks.get(clientId);
+    settleHooks.delete(clientId);
+    hook?.(ok);
   }
-  async function processQueue() {
+  // Files whose copy into the app's own folder (keepFile) is still running: they already hold
+  // their place in the queue (the order picked), and upload once the copy is done.
+  const preparing = new Set<string>();
+  const UPLOADS_AT_ONCE = 2;
+  const needsUpload = (item: OutItem) => !!item.file && !item.fileId;
+  const waiting = (item: OutItem) => (retryAt.get(item.clientId) || 0) > Date.now();
+  // Whether the message lane may send this item now (see the order rules above).
+  function ready(item: OutItem, index: number) {
+    if (item.state !== 'queued' || needsUpload(item) || waiting(item)) return false;
+    const quoted = item.replyTo?.id.startsWith('local-')
+      ? item.replyTo.id.slice('local-'.length)
+      : null;
+    if (quoted && outbox.some(i => i.clientId === quoted && i.state === 'queued'))
+      return false;
+    for (let i = 0; i < index; i++) {
+      const before = outbox[i];
+      if (
+        before.state === 'queued' &&
+        before.conversationId === item.conversationId &&
+        !!before.file === !!item.file
+      )
+        return false;
+    }
+    return true;
+  }
+  // Runs both lanes. now: the connection is back (or the app reopened), so items waiting
+  // after a network failure go at once.
+  function kick(now = false) {
+    if (closed) return;
+    if (now) retryAt.clear();
+    sendLane();
+    uploadLane();
+  }
+  // Wakes the lanes when the next item that failed on the network may be tried again.
+  function scheduleRetry() {
+    if (outboxTimer) clearTimeout(outboxTimer);
+    outboxTimer = null;
+    if (closed) return;
+    let next = Infinity;
+    for (const item of outbox)
+      if (item.state === 'queued' && waiting(item))
+        next = Math.min(next, retryAt.get(item.clientId)!);
+    if (next < Infinity)
+      outboxTimer = setTimeout(() => {
+        outboxTimer = null;
+        kick();
+      }, next - Date.now());
+  }
+  async function sendLane() {
     if (sendingNow || closed) return;
     sendingNow = true;
     try {
       for (;;) {
-        const item = outbox.find(i => i.state === 'queued');
+        const item = outbox.find(ready);
         if (!item || closed) return;
         try {
-          const message = await deliver(item);
-          outbox = outbox.filter(i => i.clientId !== item.clientId);
-          saveQueue();
-          dropFile(item);
-          progress.delete(item.clientId);
-          onMessage(message, true);
+          sent(item, await deliver(item));
         } catch (error: any) {
-          progress.delete(item.clientId);
-          if (!outbox.includes(item)) continue; // cancelled meanwhile
-          if (transient(error)) {
-            item.attempts += 1;
-            saveQueue();
-            bump();
-            // Wait, then try again; reconnecting or reopening the app retries sooner.
-            outboxTimer = setTimeout(() => {
-              outboxTimer = null;
-              kick();
-            }, backoff(item.attempts));
-            return;
-          }
-          // A refused upload can't continue: free its space on the server.
-          if (item.uploadId && !item.fileId) {
-            cancelRemoteUpload(item.conversationId, item.uploadId);
-            item.uploadId = undefined;
-          }
-          item.state = 'failed';
-          item.error = error.message;
-          saveQueue();
-          upsert(localOf(item));
-          bump();
+          failed(item, error);
         }
       }
     } finally {
       sendingNow = false;
+      scheduleRetry();
     }
   }
-  async function deliver(item: OutItem): Promise<Message> {
-    if (item.file && !item.fileId) {
-      progress.set(item.clientId, 0);
-      bump();
-      let last = 0;
-      const uploaded = await uploadFile(
-        item.conversationId,
-        item.file,
-        fraction => {
-          progress.set(item.clientId, fraction);
-          if (fraction - last >= 0.05 || fraction === 1) {
-            last = fraction;
-            render();
-          }
-        },
-        cancel => cancels.set(item.clientId, cancel),
-        {
-          uploadId: item.uploadId,
-          // Kept with the queue, so even an app restart continues this upload.
-          onSession: id => {
-            item.uploadId = id;
-            saveQueue();
-          },
-        },
-      ).finally(() => cancels.delete(item.clientId));
-      item.fileId = uploaded.id; // a later retry only sends the message
-      item.uploadId = undefined;
+  function uploadLane() {
+    for (const item of outbox) {
+      if (closed || uploading.size >= UPLOADS_AT_ONCE) return;
+      if (
+        item.state !== 'queued' ||
+        !needsUpload(item) ||
+        uploading.has(item.clientId) ||
+        preparing.has(item.clientId) ||
+        waiting(item)
+      )
+        continue;
+      uploading.add(item.clientId);
+      upload(item)
+        .then(
+          () => sendLane(), // its turn to be sent
+          error => failed(item, error),
+        )
+        .finally(() => {
+          uploading.delete(item.clientId);
+          uploadLane();
+          scheduleRetry();
+        });
+    }
+  }
+  function sent(item: OutItem, message: Message) {
+    outbox = outbox.filter(i => i.clientId !== item.clientId);
+    retryAt.delete(item.clientId);
+    // Replies written to this message while it was still sending now quote it by its real
+    // id (they waited for it).
+    for (const later of outbox)
+      if (later.replyTo?.id === 'local-' + item.clientId)
+        later.replyTo = {...later.replyTo, id: message.id};
+    saveQueue();
+    dropFile(item);
+    progress.delete(item.clientId);
+    onMessage(message);
+    settle(item.clientId, true);
+    // A sticker made from a photo: keep the panel's small WebP in the tray from now on.
+    if (item.stickerId && message.sticker && message.file?.url)
+      stickers.replaceWith(item.stickerId, message.file.url).catch(() => {});
+  }
+  function failed(item: OutItem, error: any) {
+    progress.delete(item.clientId);
+    if (!outbox.includes(item)) return; // cancelled meanwhile
+    if (transient(error)) {
+      // Wait, then try again; reconnecting or reopening the app retries sooner.
+      item.attempts += 1;
+      retryAt.set(item.clientId, Date.now() + backoff(item.attempts));
       saveQueue();
+      bump();
+      return;
+    }
+    // A refused upload can't continue: free its space on the server.
+    if (item.uploadId && !item.fileId) {
+      cancelRemoteUpload(item.conversationId, item.uploadId);
+      item.uploadId = undefined;
+    }
+    item.state = 'failed';
+    item.error = error?.message;
+    saveQueue();
+    upsert(localOf(item));
+    bump();
+    settle(item.clientId, false);
+  }
+  async function upload(item: OutItem) {
+    progress.set(item.clientId, 0);
+    bump();
+    let last = 0;
+    const uploaded = await uploadFile(
+      item.conversationId,
+      item.file!,
+      fraction => {
+        progress.set(item.clientId, fraction);
+        if (fraction - last >= 0.05 || fraction === 1) {
+          last = fraction;
+          render();
+        }
+      },
+      cancel => cancels.set(item.clientId, cancel),
+      {
+        uploadId: item.uploadId,
+        // Kept with the queue, so even an app restart continues this upload.
+        onSession: id => {
+          item.uploadId = id;
+          saveQueue();
+        },
+      },
+    ).finally(() => cancels.delete(item.clientId));
+    item.fileId = uploaded.id; // a later retry only sends the message
+    item.uploadId = undefined;
+    saveQueue();
+  }
+  // Sends one item whose file (if any) is uploaded.
+  async function deliver(item: OutItem): Promise<Message> {
+    // A forward: the panel copies the message. Same clientId on every try, so never twice.
+    if (item.forward) {
+      const {message} = await relay('messages.send', {
+        conversationId: item.conversationId,
+        clientId: item.clientId,
+        forwardOf: item.forward.id,
+      });
+      return message;
     }
     // A question for the CEO agent: through durar_ai_relay, same queue, same client id.
-    if (!item.poll && routeToAgent(item, state.agent?.conversationId ?? null))
+    if (!item.poll && !item.location && routeToAgent(item, state.agent?.conversationId ?? null))
       return askAgent(item.clientId, item.body, languageOf(item.body));
     const {message} = await relay('messages.send', {
       conversationId: item.conversationId,
@@ -789,13 +1316,53 @@ export function createMessenger(me: string, render: () => void) {
       body: item.body,
       ...(item.mentions?.length ? {mentions: item.mentions} : {}),
       ...(item.mentionAll ? {mentionAll: true} : {}),
-      ...(item.replyTo ? {replyTo: item.replyTo.id} : {}),
+      // A quoted message that never reached the server can't be quoted there.
+      ...(item.replyTo && !item.replyTo.id.startsWith('local-')
+        ? {replyTo: item.replyTo.id}
+        : {}),
       ...(item.fileId ? {fileId: item.fileId, voice: !!item.file?.voice} : {}),
       ...(item.poll ? {poll: item.poll} : {}),
+      ...(item.location ? {location: item.location} : {}),
+      ...(item.sticker ? {sticker: true} : {}),
+      ...(item.companySticker ? {companySticker: item.companySticker.id} : {}),
     });
     return message;
   }
   // A poll: shows at once and goes through the queue like a message.
+  // A sticker: its picture goes through the queue like a photo, and the panel makes the
+  // WebP everyone sees. Sent stickers go to the top of Recent.
+  async function sendSticker(conversationId: string, sticker: Sticker, replyTo?: Message | null) {
+    // A company sticker goes by its id: nothing to upload.
+    if (sticker.source === 'company') {
+      stickers.used(sticker.id);
+      return enqueue({
+        clientId: uid(),
+        conversationId,
+        createdAt: new Date().toISOString(),
+        body: '',
+        sticker: true,
+        companySticker: {id: sticker.id.slice('company:'.length), url: sticker.uri || ''},
+        replyTo: replyTo ? quoteOf(replyTo) : null,
+        state: 'queued',
+        attempts: 0,
+      });
+    }
+    const file = await stickers.fileFor(sticker);
+    stickers.used(sticker.id);
+    const clientId = uid();
+    enqueue({
+      clientId,
+      conversationId,
+      createdAt: new Date().toISOString(),
+      body: '',
+      file: await keepFile(clientId, {...file, voice: false}),
+      sticker: true,
+      stickerId: sticker.source === 'mine' ? sticker.id : undefined,
+      replyTo: replyTo ? quoteOf(replyTo) : null,
+      state: 'queued',
+      attempts: 0,
+    });
+  }
   function sendPoll(
     conversationId: string,
     input: {question: string; options: string[]; multiple: boolean},
@@ -808,6 +1375,19 @@ export function createMessenger(me: string, render: () => void) {
       createdAt: new Date().toISOString(),
       body: question,
       poll: {question, options, multiple: input.multiple},
+      state: 'queued',
+      attempts: 0,
+    });
+  }
+  // My current location (location.ts): shows at once and goes through the queue like a message.
+  function sendLocation(conversationId: string, location: MessageLocation, replyTo?: Message | null) {
+    enqueue({
+      clientId: uid(),
+      conversationId,
+      createdAt: new Date().toISOString(),
+      body: location.address || coordsText(location),
+      location,
+      replyTo: replyTo ? quoteOf(replyTo) : null,
       state: 'queued',
       attempts: 0,
     });
@@ -836,6 +1416,13 @@ export function createMessenger(me: string, render: () => void) {
       throw error;
     }
   }
+  // What a reply shows of the message it answers, until the server's copy arrives.
+  const quoteOf = (m: Message) => ({
+    id: m.id,
+    sender: m.sender,
+    body: m.body,
+    file: m.sticker ? 'Sticker' : m.file?.name,
+  });
   async function send(
     conversationId: string,
     body: string,
@@ -843,10 +1430,7 @@ export function createMessenger(me: string, render: () => void) {
     mention?: {users: string[]; all: boolean},
   ) {
     if (body.length > state.limits.body)
-      throw withStatus(
-        `Messages can be up to ${state.limits.body} characters.`,
-        400,
-      );
+      throw withStatus(t('message.too.long', {max: state.limits.body}), 400);
     enqueue({
       clientId: uid(),
       conversationId,
@@ -854,23 +1438,27 @@ export function createMessenger(me: string, render: () => void) {
       body,
       mentions: mention?.users,
       mentionAll: mention?.all,
-      replyTo: replyTo
-        ? {
-            id: replyTo.id,
-            sender: replyTo.sender,
-            body: replyTo.body,
-            file: replyTo.file?.name,
-          }
-        : null,
+      replyTo: replyTo ? quoteOf(replyTo) : null,
       state: 'queued',
       attempts: 0,
     });
   }
-  // The chat is fixed when the file is chosen.
+  // The chat is fixed when the file is chosen. The file takes its place in the queue at once
+  // (before the copy to the app's folder, which takes longer for big files), so files sent
+  // together are posted in the order picked even when a later copy or upload finishes first.
   async function sendFile(
     conversationId: string,
-    file: {uri: string; name: string; mime: string; size: number},
+    file: {
+      uri: string;
+      name: string;
+      mime: string;
+      size: number;
+      original?: boolean;
+      compressed?: boolean;
+    },
     voice = false,
+    replyTo?: Message | null,
+    caption = '',
   ) {
     if (file.size > state.limits.fileBytes)
       throw new Error(
@@ -879,15 +1467,28 @@ export function createMessenger(me: string, render: () => void) {
         )} MB.`,
       );
     const clientId = uid();
-    enqueue({
+    const item: OutItem = {
       clientId,
       conversationId,
       createdAt: new Date().toISOString(),
-      body: '',
-      file: await keepFile(clientId, {...file, voice}),
+      body: caption,
+      file: {...file, voice},
+      replyTo: replyTo ? quoteOf(replyTo) : null,
       state: 'queued',
       attempts: 0,
-    });
+    };
+    preparing.add(clientId);
+    enqueue(item);
+    try {
+      const kept = await keepFile(clientId, item.file!);
+      if (outbox.includes(item)) {
+        item.file = kept;
+        saveQueue();
+      } else dropFile({...item, file: kept}); // cancelled while copying
+    } finally {
+      preparing.delete(clientId);
+      kick();
+    }
   }
   function retryMessage(m: Message) {
     const item = outbox.find(i => i.clientId === m.clientId);
@@ -911,6 +1512,8 @@ export function createMessenger(me: string, render: () => void) {
         cancelRemoteUpload(item.conversationId, item.uploadId);
       saveQueue();
       dropFile(item);
+      retryAt.delete(item.clientId);
+      settle(item.clientId, true); // cancelled on purpose: not a failure to report
     }
     const th = thread(m.conversationId);
     th.list = th.list.filter(x => x.clientId !== m.clientId || x.sender !== me);
@@ -1029,6 +1632,107 @@ export function createMessenger(me: string, render: () => void) {
         : list.map(p => (p.id === m.id ? {...p, ...m} : p)),
     );
   }
+  // ---------- file links ----------
+  // The panel's file links expire (links.ts). The open chat asks for fresh ones before they do:
+  // when it opens, when the app comes back to the screen, and every 10 minutes while it stays
+  // open. A photo or file that fails to load asks for its own (freshFile). New links are merged
+  // into the messages by id, so the list, its order, its scroll and pending messages stay.
+  const linkRefresh = new Map<string, Promise<void>>(); // chat -> a refresh under way
+  const forcedAt = new Map<string, number>(); // message -> when its link was last forced
+  let linkOperation = true; // false: the ERP relay is older than files.link
+  function applyFiles(conversationId: string, files: Record<string, FileInfo>) {
+    // A new list with the changed messages, or null when none changed. The thread's list is
+    // replaced, never changed in place (see Thread), so the chat redraws those bubbles.
+    const merge = (list: Message[]) => {
+      let copy: Message[] | null = null;
+      for (let i = 0; i < list.length; i++) {
+        const file = files[list[i].id];
+        if (!file || !list[i].file) continue;
+        copy ||= list.slice();
+        copy[i] = {...list[i], file: {...list[i].file!, ...file}};
+      }
+      return copy;
+    };
+    const th = threads.get(conversationId);
+    const list = th && merge(th.list);
+    if (th && list) th.list = list;
+    const pinned = pins.get(conversationId);
+    const pinnedList = pinned && merge(pinned);
+    if (pinnedList) pins.set(conversationId, pinnedList);
+    if (list || pinnedList) bump();
+  }
+  // Fresh links for these messages, put into the chat. An older ERP relay without files.link:
+  // the chat's latest page brings fresh links for the messages it has.
+  async function loadLinks(conversationId: string, ids: string[]) {
+    const files: Record<string, FileInfo> = {};
+    try {
+      if (!linkOperation) throw withStatus('This messenger operation is not available', 403);
+      for (let i = 0; i < ids.length; i += 200) {
+        const result = await relay<{files: Record<string, FileInfo>}>('files.link', {
+          conversationId,
+          messageIds: ids.slice(i, i + 200),
+        });
+        Object.assign(files, result.files);
+      }
+    } catch (error: any) {
+      if (!/operation is not available/i.test(error?.message || '')) throw error;
+      linkOperation = false;
+      const {messages} = await relay<{messages: Message[]}>('messages.list', {conversationId});
+      for (const m of messages) if (m.file && ids.includes(m.id)) files[m.id] = m.file;
+    }
+    applyFiles(conversationId, files);
+    return files;
+  }
+  const hasLink = (m: Message) =>
+    !!m.file?.url && !m.pending && !m.failed && !m.id.startsWith('local-');
+  function refreshLinks(conversationId: string) {
+    const running = linkRefresh.get(conversationId);
+    if (running) return running;
+    const now = Date.now();
+    const ids = [
+      ...new Set(
+        [...thread(conversationId).list, ...(pins.get(conversationId) || [])]
+          .filter(m => hasLink(m) && linkExpiring(m.file, now))
+          .map(m => m.id),
+      ),
+    ];
+    if (!ids.length) return Promise.resolve();
+    const job = loadLinks(conversationId, ids)
+      .then(() => undefined)
+      .catch(() => {
+        /* offline: the next open, return to the app or timer tries again */
+      })
+      .finally(() => linkRefresh.delete(conversationId));
+    linkRefresh.set(conversationId, job);
+    return job;
+  }
+  const linkTimer = setInterval(() => {
+    if (state.foreground && state.active) refreshLinks(state.active);
+  }, 10 * 60_000);
+  const latestOf = (m: Message) =>
+    threads.get(m.conversationId)?.list.find(x => x.id === m.id) ||
+    pins.get(m.conversationId)?.find(x => x.id === m.id) ||
+    m;
+  // This message's file with a link that works now: the copy on hand while its link has time
+  // left, otherwise a fresh one from the panel. force: the link just failed to load, so ask
+  // even if it looks valid (at most once in 30 seconds per message). Never throws for a lost
+  // connection: the file on hand comes back and the caller's retry tries again.
+  async function freshFile(m: Message, options: {force?: boolean} = {}): Promise<FileInfo> {
+    const current = latestOf(m);
+    const file = current.file || m.file;
+    if (!file) throw new Error(t('message.no.file'));
+    if (!hasLink(current)) return file;
+    const now = Date.now();
+    const recently = now - (forcedAt.get(m.id) || 0) < 30_000;
+    if (recently || (!options.force && !linkExpiring(file, now, 5 * 60_000))) return file;
+    if (options.force) forcedAt.set(m.id, now);
+    try {
+      const files = await loadLinks(m.conversationId, [m.id]);
+      return files[m.id] ? {...file, ...files[m.id]} : latestOf(m).file || file;
+    } catch {
+      return file;
+    }
+  }
   async function membersOf(id: string) {
     const known = members.get(id);
     if (known) return known;
@@ -1051,23 +1755,76 @@ export function createMessenger(me: string, render: () => void) {
     bump();
     return conversation.id as string;
   }
+  // Forwarding goes through the outgoing queue, as a message does: each copy shows at once as
+  // pending in its chat, waits for the connection and is retried with the same clientId. In
+  // each chat the messages go in the order given, then the comment (if any) as a plain text.
+  // failed: the names of the chats where something was refused in the end (or a new direct
+  // chat could not be opened); it settles once every copy is sent or refused.
   async function forward(
-    m: Message,
+    messages: Message[],
     targets: {conversationId?: string; user?: string}[],
-  ) {
-    let sent = 0;
+    comment = '',
+  ): Promise<{chats: number; failed: Promise<string[]>}> {
+    const note = comment.trim() ? comment.replace(/\s+$/, '') : '';
+    if (note.length > state.limits.body)
+      throw withStatus(t('message.too.long', {max: state.limits.body}), 400);
+    const unreachable: string[] = [];
+    const chats: string[] = [];
     for (const target of targets) {
-      const conversationId =
-        target.conversationId || (await openDirect(target.user!));
-      const {message} = await relay('messages.send', {
-        conversationId,
-        clientId: uid(),
-        forwardOf: m.id,
-      });
-      onMessage(message, true);
-      sent++;
+      if (target.conversationId) chats.push(target.conversationId);
+      else
+        try {
+          // An existing direct chat needs no network; a new one must be opened on the server.
+          chats.push(await openDirect(target.user!));
+        } catch {
+          unreachable.push(personOf(people, target.user!).name);
+        }
     }
-    return sent;
+    const results: Promise<string | null>[] = [];
+    const base = Date.now();
+    let n = 0;
+    for (const conversationId of chats) {
+      const outcomes: Promise<boolean>[] = [];
+      const queue = (item: Omit<OutItem, 'clientId' | 'conversationId' | 'createdAt' | 'state' | 'attempts'>) => {
+        const clientId = uid();
+        outcomes.push(new Promise<boolean>(resolve => settleHooks.set(clientId, resolve)));
+        enqueue({
+          ...item,
+          clientId,
+          conversationId,
+          // A millisecond apart, so they show in this order while they wait.
+          createdAt: new Date(base + n++).toISOString(),
+          state: 'queued',
+          attempts: 0,
+        });
+      };
+      for (const m of messages)
+        queue({
+          body: m.body,
+          forward: {
+            id: m.id,
+            kind: m.kind,
+            file: m.file || null,
+            sticker: m.sticker,
+            poll: m.poll || null,
+          },
+        });
+      if (note) queue({body: note});
+      results.push(
+        Promise.all(outcomes).then(ok => {
+          if (ok.every(Boolean)) return null;
+          const c = convs.get(conversationId);
+          return c ? convTitle(c, people) : 'a chat';
+        }),
+      );
+    }
+    return {
+      chats: chats.length,
+      failed: Promise.all(results).then(names => [
+        ...unreachable,
+        ...(names.filter(Boolean) as string[]),
+      ]),
+    };
   }
   async function createGroup(title: string, users: string[]) {
     const {conversation} = await relay('groups.create', {title, users});
@@ -1130,10 +1887,12 @@ export function createMessenger(me: string, render: () => void) {
     bump();
   }
 
-  let lastTyping = 0;
+  // At most one "typing" signal every 3 seconds, per chat: typing in another chat right
+  // after still shows there.
+  const lastTyping = new Map<string, number>();
   function sendTyping(id: string) {
-    if (Date.now() - lastTyping < 3000) return;
-    lastTyping = Date.now();
+    if (Date.now() - (lastTyping.get(id) || 0) < 3000) return;
+    lastTyping.set(id, Date.now());
     relay('typing', {conversationId: id}).catch(() => {});
   }
   async function refreshPresence(users: string[]) {
@@ -1141,10 +1900,38 @@ export function createMessenger(me: string, render: () => void) {
       const {lastSeen} = await relay('presence', {users});
       for (const [user, at] of Object.entries(lastSeen))
         if (people.has(user)) people.get(user)!.lastSeenAt = at as string;
-      bump();
+      render(); // last seen isn't saved by itself
     } catch {
       /* best effort */
     }
+  }
+  // ---------- the chat list ----------
+  // The directory from the last start and the saved pictures' index (avatarCache.ts), so
+  // names and photos show at once instead of logins and initials. The server's directory
+  // replaces it as soon as it answers (loadDirectory).
+  async function restoreLists() {
+    const [saved] = await Promise.all([loadDirectoryCache(me), loadAvatars()]);
+    if (closed) return;
+    for (const p of saved.people) if (!people.has(p.user)) people.set(p.user, p);
+    // An empty saved copy counts as old: the server is asked.
+    if (saved.people.length && saved.at <= Date.now()) directoryAt = saved.at;
+  }
+  // The green dots in the chat list: everyone with a direct chat, in one call per 500 (the
+  // panel's limit). The list asks every minute while it shows; a quick look back from a
+  // chat doesn't ask again within 20 seconds.
+  let listPresenceAt = 0;
+  async function refreshListPresence() {
+    if (Date.now() - listPresenceAt < 20_000) return;
+    listPresenceAt = Date.now();
+    const users = [
+      ...new Set(
+        [...convs.values()]
+          .filter(c => c.kind === 'direct' && c.peer && c.peer !== me && c.peer !== ASSISTANT)
+          .map(c => c.peer!),
+      ),
+    ];
+    for (let i = 0; i < users.length; i += 500)
+      await refreshPresence(users.slice(i, i + 500));
   }
   // Signing out on purpose wipes the employee's chats, drafts and queue from the
   // phone; an automatic sign-out (30 days, password changed) keeps them for next time.
@@ -1155,6 +1942,7 @@ export function createMessenger(me: string, render: () => void) {
     closed = true;
     netinfo();
     clearInterval(reconcile);
+    clearInterval(linkTimer);
     offSignOut();
     if (bootTimer) clearTimeout(bootTimer);
     if (outboxTimer) clearTimeout(outboxTimer);
@@ -1163,7 +1951,8 @@ export function createMessenger(me: string, render: () => void) {
       clearTimeout(draftTimer);
       saveDrafts(me, drafts);
     }
-    stream?.close();
+    endStream('stop');
+    if (grace) clearTimeout(grace);
     stopPolling();
     if (retry) clearTimeout(retry);
     appState.remove();
@@ -1188,9 +1977,21 @@ export function createMessenger(me: string, render: () => void) {
     resync,
     loadDirectory,
     loadMessages,
+    loadUnread,
+    // Whether the open chat could need a fresh look at names (see people above).
+    peopleVersion: () => peopleVersion,
+    blockedCount: () => blocked.size,
+    // The chat the phone doesn't have yet: "ok", "gone" (not there or not mine) or "offline".
+    fetchConversation: refreshConv,
     send,
     sendFile,
     sendPoll,
+    sendLocation,
+    sendSticker,
+    // Making a sticker: the picture with its background removed by the panel.
+    removeBackground: (conversationId: string, file: {uri: string; mime: string}) =>
+      removeBackground(conversationId, file),
+    stickers,
     vote,
     retryMessage,
     discard,
@@ -1208,17 +2009,27 @@ export function createMessenger(me: string, render: () => void) {
     groupAction,
     settings,
     markRead,
+    markChatRead,
     sendTyping,
     refreshPresence,
+    refreshListPresence,
     isBlocked,
     block,
     unblock,
     setActive(id: string | null) {
       state.active = id;
+      // Each chat opens at its newest messages: another chat's scroll doesn't carry over.
+      state.nearBottom = true;
       if (id) {
         markRead(id);
         loadPins(id);
+        refreshLinks(id);
       }
+    },
+    // Closing a chat. Only while it is still the open one: a chat opened on top of it (and
+    // closed again) must not leave the chat underneath without its auto-read.
+    leave(id: string) {
+      if (state.active === id) state.active = null;
     },
     setNearBottom(value: boolean) {
       state.nearBottom = value;
@@ -1232,6 +2043,9 @@ export function createMessenger(me: string, render: () => void) {
     onCall,
     // A message arriving from the live stream (also how tests deliver one).
     receive: onMessage,
+    // A message's file with a working link (photos, videos, voice notes, PDFs, downloads).
+    freshFile,
+    refreshLinks,
     me,
   };
 }
@@ -1242,6 +2056,12 @@ const Context = createContext<{
   version: number;
 } | null>(null);
 
+// The Messenger itself, without re-rendering on every change as useMessenger does: for a
+// part that only acts on it, such as a photo asking for a fresh link. Null while signed out.
+const Actions = createContext<Messenger | null>(null);
+export function useMessengerActions() {
+  return useContext(Actions);
+}
 // One Messenger per signed-in employee; none while Messenger is signed out.
 export function MessengerProvider({
   user,
@@ -1271,7 +2091,11 @@ export function MessengerProvider({
     return () => messenger.stop();
   }, [messenger]);
   const value = useMemo(() => ({messenger, version}), [messenger, version]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return (
+    <Actions.Provider value={messenger}>
+      <Context.Provider value={value}>{children}</Context.Provider>
+    </Actions.Provider>
+  );
 }
 // For screens shown only while signed in.
 export function useMessenger() {
@@ -1291,7 +2115,7 @@ export function totalUnread(m: Messenger) {
       !c.archived &&
       !(c.kind === 'direct' && m.isBlocked(c.peer))
     )
-      n += c.unread || 0;
+      n += c.unread || (c.markedUnread ? 1 : 0);
   return n;
 }
 // The Chat tab's badge; 0 while Messenger is signed out.

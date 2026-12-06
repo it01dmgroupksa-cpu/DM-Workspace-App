@@ -1,4 +1,5 @@
 import {currentSession, erpCall} from './session';
+import {t as say} from './i18n';
 import {withStatus} from './errors';
 import type {Lang} from '../twoFactor';
 
@@ -140,7 +141,7 @@ export const travelText = (lang: Lang = 'en') => T[lang];
 
 async function call<T = any>(method: string, body: Record<string, unknown>) {
   const sid = currentSession()?.sid;
-  if (!sid) throw new Error('Sign in to Messenger.');
+  if (!sid) throw new Error(say('sign.in.to.messenger'));
   try {
     return (await erpCall<T>(method, body, sid)).message;
   } catch (error: any) {
@@ -154,13 +155,36 @@ export async function decideTravel(name: string, action: 'Approve' | 'Reject', r
     await call('frappe.client.set_value', {doctype: 'Travel Request', name, fieldname: 'custom_rejection_reason', value: why});
   // The current document, so ERP's "changed since you opened it" check passes.
   const doc = await call('frappe.client.get', {doctype: 'Travel Request', name});
-  return call('frappe.model.workflow.apply_workflow', {doc: JSON.stringify(doc), action});
+  const target = action === 'Approve' ? 'Approved' : 'Rejected';
+  return orAlreadyDone(name, call('frappe.model.workflow.apply_workflow', {doc: JSON.stringify(doc), action}), d => d.workflow_state === target);
 }
 
 // The approver picks one option of a shortlist: ERP's durar_air_ticket_decide approves the
 // request with that option (1-based), as the approver's own ERP session.
 export function decideTravelOption(name: string, index: number) {
-  return call('durar_air_ticket_decide', {name, option: index + 1});
+  return orAlreadyDone(
+    name,
+    call('durar_air_ticket_decide', {name, option: index + 1}),
+    d => d.workflow_state === 'Approved' && Number(d.custom_chosen_option) === index + 1,
+  );
+}
+
+// On a weak connection ERP can save the decision and the answer still get lost (or a second
+// tap is refused because the first one went through). Before saying "Not done", ask ERP
+// what the request says now: if it already shows this decision, it was done.
+async function orAlreadyDone(name: string, work: Promise<any>, done: (doc: any) => boolean) {
+  try {
+    return await work;
+  } catch (error) {
+    let doc: any;
+    try {
+      doc = await call('frappe.client.get', {doctype: 'Travel Request', name});
+    } catch {
+      throw error;
+    }
+    if (doc && done(doc)) return {name, state: doc.workflow_state, option: doc.custom_chosen_option};
+    throw error;
+  }
 }
 
 export function travelActions(approval: Pick<TravelApproval, 'state'>, isApprover: boolean): ('Approve' | 'Reject')[] {

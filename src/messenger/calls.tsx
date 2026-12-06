@@ -20,7 +20,7 @@ import {
   Vibration,
   View,
 } from 'react-native';
-import {SafeAreaView} from 'react-native-safe-area-context';
+import {SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
 import {activateKeepAwakeAsync, deactivateKeepAwake} from 'expo-keep-awake';
 import {
@@ -30,6 +30,16 @@ import {
   type AudioPlayer,
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
+import {beforeCallAudio, busyTone, ringBack, shouldRingBack, TONE_OPTIONS} from './ringback';
+import {
+  OUTCOME_MS,
+  outgoingEnd,
+  stillRinging,
+  waitingAfter,
+  type Outcome,
+  type Waiting,
+} from './callWaiting';
+import {setInCall as setVoiceInCall} from './voice';
 import {
   AudioSession,
   LiveKitRoom,
@@ -52,7 +62,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {relay} from './api';
 import {BRAND, RING_SECONDS} from './config';
-import {clock, convTitle, personOf} from './format';
+import {clock, convTitle, groupCaller, personOf} from './format';
 import {useMaybeMessenger} from './store';
 import {dismissCallNotifications} from './notify';
 import {nativeCalls, onNativeHangUp, usePictureInPicture} from './nativeCalls';
@@ -61,6 +71,7 @@ import {thisDevice} from './device';
 import {reportEvent} from './telemetry';
 import type {Call} from './types';
 import {Avatar} from './components/Avatar';
+import {dirStyle, t, type StringKey} from './i18n';
 
 type Mode = 'outgoing' | 'incoming' | 'connecting' | 'active';
 type Session = {
@@ -77,11 +88,17 @@ type Session = {
   incoming?: boolean;
   // Who is calling, from the call alert: shown until Messenger has the conversation.
   title?: string;
+  // An outgoing call that never connected: "No answer", "Declined" or "Busy" shows for a
+  // moment, then the screen closes by itself. The call is already over by then.
+  outcome?: Outcome;
 };
 type CallsApi = {
   start: (conversationId: string, video: boolean) => void;
   // answer: pressed Answer on a ringing call (refused if answered on another device).
   join: (call: Call, video: boolean, answer?: boolean, title?: string) => void;
+  // A call known to be ringing for me (the call alert was tapped): show it now, as if the
+  // live stream had just brought it, without waiting for Messenger to catch up.
+  present: (call: Call) => void;
   current: Session | null;
 };
 const Context = createContext<CallsApi | null>(null);
@@ -139,13 +156,14 @@ function ring(on: boolean, callId?: string) {
     }
     if (ringer) return;
     setAudioModeAsync({playsInSilentMode: false}).catch(() => {});
-    ringer = createAudioPlayer(require('./sounds/ring.wav'));
+    ringer = createAudioPlayer(require('./sounds/ring.wav'), TONE_OPTIONS);
     ringer.loop = true;
     ringer.play();
   } catch {
     ringer = null; // vibration still rings
   }
 }
+
 
 // The id this phone rings a call under: its own, or, rung again in a group call, the id
 // that ring went out under (Android rings each id once).
@@ -167,9 +185,15 @@ function stopRings(call: Call | null | undefined, me: string | undefined) {
 // "Ringing…", like WhatsApp. A panel that doesn't report ringingAt yet: "Ringing…".
 function outgoingStatus(call: Call | null) {
   const others = call?.members.filter(m => m.user !== call.startedBy) ?? [];
-  if (!others.some(m => 'ringingAt' in m)) return 'Ringing…';
-  return others.some(m => m.ringingAt) ? 'Ringing…' : 'Calling…';
+  if (!others.some(m => 'ringingAt' in m)) return t('call.ringing');
+  return others.some(m => m.ringingAt) ? t('call.ringing') : t('call.calling');
 }
+// What an outgoing call that never connected shows.
+const OUTCOME: Record<Outcome, StringKey> = {
+  'No answer': 'call.no.answer',
+  Declined: 'call.declined',
+  Busy: 'call.busy',
+};
 
 // Which camera is in use. restartTrack re-opens the capture on the other camera, which
 // works on every phone (the old private _switchCamera did nothing through LiveKit).
@@ -190,15 +214,22 @@ function useFacing() {
   );
 }
 
+// The calls live in my chats, from the panel (the truth, not this phone's last news).
+const liveCalls = () =>
+  relay<{calls: Call[]}>('calls.live').then(r => r.calls);
+
 async function permissions(video: boolean) {
   const mic = await requestRecordingPermissionsAsync();
-  if (!mic.granted) throw new Error('Allow microphone access to make calls.');
+  if (!mic.granted) throw new Error(t('call.allow.mic'));
   if (video) await ImagePicker.requestCameraPermissionsAsync(); // without it the call is voice only
 }
 
 // One call at a time, shown over the whole app; minimize it to keep chatting.
+// The minimized call's bar: below the status bar, notch or Dynamic Island, this tall.
+const BAR = 36;
 export function CallProvider({children}: {children: React.ReactNode}) {
   const messenger = useMaybeMessenger();
+  const insets = useSafeAreaInsets();
   const me = messenger?.me;
   const meRef = useRef(me);
   meRef.current = me;
@@ -220,19 +251,44 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     [set],
   );
 
-  const finish = useCallback(
+  // Call waiting: the "X is calling" prompt over the call in progress (callWaiting.ts).
+  const [waiting, setWaitingState] = useState<Waiting | null>(null);
+  const waitingRef = useRef<Waiting | null>(null);
+  const waitingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setWaiting = useCallback((next: Waiting | null) => {
+    const before = waitingRef.current;
+    waitingRef.current = next;
+    setWaitingState(next);
+    if (waitingTimer.current) clearTimeout(waitingTimer.current);
+    waitingTimer.current = null;
+    if (!next) return;
+    // "Call ended" shows for a moment; a ring nobody answers is gone after the ring time
+    // even if its end never reaches this phone.
+    const id = next.call.id;
+    const phase = next.phase;
+    waitingTimer.current = setTimeout(
+      () => {
+        const w = waitingRef.current;
+        if (w?.call.id === id && w.phase === phase) setWaiting(null);
+      },
+      phase === 'ended' ? OUTCOME_MS : (RING_SECONDS + 10) * 1000,
+    );
+    if (before?.call.id !== id && phase === 'ringing')
+      Vibration.vibrate([0, 300, 200, 300]);
+  }, []);
+
+  // Everything a call leaves behind on this phone: timers, ringing, its notifications and
+  // the phone's own call record; the server is told when `operation` says so.
+  const release = useCallback(
     (
-      note?: string,
+      current: Session,
       operation?: 'calls.leave' | 'calls.decline',
       dropped = false,
     ) => {
-      const current = ref.current;
-      if (!current) return;
       if (ringTimer.current) clearTimeout(ringTimer.current);
       Vibration.cancel();
       ring(false, current.call?.id);
       stopRings(current.call, meRef.current);
-      set(null);
       if (current.call) {
         dismissCallNotifications(current.call.id);
         nativeCalls.ended(current.call.id);
@@ -244,21 +300,75 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           ...(dropped ? {dropped: true} : {}),
           devices: thisDevice.tokens(),
         }).catch(() => {});
-      if (note) Alert.alert('Call', note);
     },
-    [set],
+    [],
+  );
+  // My call is over while someone else still rings (call waiting): their call now rings
+  // as an ordinary incoming call, once the panel confirms it still rings.
+  const promoteWaiting = useCallback(() => {
+    const w = waitingRef.current;
+    if (!w || w.phase !== 'ringing') return;
+    setWaiting(null);
+    void stillRinging(w.call.id, meRef.current, liveCalls).then(check => {
+      if (check.state === 'ringing' && !ref.current) onEvent.current(check.call);
+    });
+  }, [setWaiting]);
+  const finish = useCallback(
+    (
+      note?: string,
+      operation?: 'calls.leave' | 'calls.decline',
+      dropped = false,
+    ) => {
+      const current = ref.current;
+      if (!current) return;
+      release(current, operation, dropped);
+      set(null);
+      promoteWaiting();
+      if (note) Alert.alert(t('call.fallback'), note);
+    },
+    [set, release, promoteWaiting],
+  );
+  // An outgoing call that never connected: the screen says why for a moment (no pop-up to
+  // dismiss), then closes by itself. The call's media is let go at once.
+  const conclude = useCallback(
+    (outcome: Outcome, operation?: 'calls.leave') => {
+      const current = ref.current;
+      if (!current || current.outcome) return;
+      release(current, operation);
+      set({...current, outcome, url: undefined, token: undefined});
+      if (outcome === 'Busy') busyTone();
+      setTimeout(() => {
+        if (ref.current?.key === current.key && ref.current.outcome) {
+          set(null);
+          promoteWaiting();
+        }
+      }, OUTCOME_MS);
+    },
+    [set, release, promoteWaiting],
   );
 
   const start = useCallback(
     async (conversationId: string, video: boolean) => {
-      if (ref.current) return Alert.alert('Call', "You're already in a call.");
+      // A call that just ended ("No answer" still showing) is no call.
+      if (ref.current?.outcome) set(null);
+      if (ref.current) return Alert.alert(t('call.fallback'), t('call.already'));
+      busyTone(false);
       const key = ++keys;
       set({key, call: null, conversationId, mode: 'outgoing', video});
       try {
         await permissions(video);
         const result = await relay('calls.start', {conversationId, video});
         if (now()?.key !== key)
-          return relay('calls.leave', {callId: result.call.id}).catch(() => {});
+          return result.busy
+            ? undefined
+            : relay('calls.leave', {callId: result.call.id}).catch(() => {});
+        // They are on another call: the panel recorded it as missed for them, and nothing
+        // rings. "Busy" and the busy tone, then the screen closes.
+        if (result.busy) {
+          earlyEvents.current.clear();
+          patch(key, {call: result.call});
+          return conclude('Busy');
+        }
         // Joining a group call already under way connects straight away.
         patch(key, {
           call: result.call,
@@ -275,19 +385,20 @@ export function CallProvider({children}: {children: React.ReactNode}) {
             () =>
               now()?.key === key &&
               now()?.mode === 'outgoing' &&
-              finish('No answer', 'calls.leave'),
+              conclude('No answer', 'calls.leave'),
             RING_SECONDS * 1000,
           );
       } catch (error: any) {
         if (now()?.key === key)
-          finish(error.message || "The call couldn't start.");
+          finish(error.message || t('call.start.failed'));
       }
     },
-    [set, patch, finish, now],
+    [set, patch, finish, conclude, now],
   );
 
   const join = useCallback(
     async (given: Call, video: boolean, answer = false, title?: string) => {
+      if (ref.current?.outcome) set(null);
       // The call already on screen: the same id, or (Answer on a ring that went out under
       // its Ring again id) the call ringing in that chat.
       const current =
@@ -298,7 +409,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           ? ref.current
           : null;
       if (ref.current && !current)
-        return Alert.alert('Call', "You're already in a call.");
+        return Alert.alert(t('call.fallback'), t('call.already'));
       // Already showing this call (it arrived on the live stream): keep what we know of it
       // rather than the call alert's sketch.
       const call = current?.call ?? given;
@@ -341,9 +452,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           result = await request().catch((again: any) => {
             throw again?.status
               ? again
-              : new Error(
-                  "Couldn't reach the server to answer. Check your connection.",
-                );
+              : new Error(t('call.answer.unreachable'));
           });
         }
         if (now()?.key !== key)
@@ -358,7 +467,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       } catch (error: any) {
         reportEvent(`call_join_refused ${call.id}: ${error?.message ?? 'error'}`);
         if (now()?.key === key)
-          finish(error.message || "Couldn't join the call.");
+          finish(error.message || t('call.join.failed'));
       }
     },
     [set, patch, finish, now, me],
@@ -379,7 +488,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   useEffect(() => {
     if (!messenger) return;
     const handle = (call: Call) => {
-      const current = ref.current;
+      // A call that just ended ("No answer" still showing) is no call.
+      const current = ref.current?.outcome ? null : ref.current;
       const mine = call.members.find(m => m.user === me)?.state;
       // A call from someone I blocked: decline it without ringing (once per call).
       if (
@@ -409,19 +519,15 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         return;
       }
       if (current?.call?.id === call.id) {
-        if (call.endedAt)
-          return finish(
-            current.mode === 'outgoing' && call.endReason === 'declined'
-              ? 'Declined'
-              : undefined,
-          );
+        // Not answered: "Declined" or "No answer" on the call screen for a moment.
+        const outcome = current.mode === 'outgoing' ? outgoingEnd(call) : null;
+        if (outcome) return conclude(outcome);
+        if (call.endedAt) return finish();
         // Answered or declined on the ERP desk: stop ringing here.
         if (current.mode === 'incoming' && mine !== 'ringing') return finish();
         const answered = call.members.some(
           m => m.user !== me && m.state === 'joined',
         );
-        if (current.mode === 'outgoing' && call.endReason === 'declined')
-          return finish('Declined');
         if (current.mode === 'outgoing' && answered) {
           if (ringTimer.current) clearTimeout(ringTimer.current);
           return patch(current.key, {
@@ -432,40 +538,22 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         }
         return patch(current.key, {call});
       }
-      // Call waiting: someone calls while I'm on another call. Offer the choice once
-      // instead of ignoring it (the caller would hear it ring out).
-      if (
-        current &&
-        !call.endedAt &&
-        call.startedBy !== me &&
-        mine === 'ringing' &&
-        !waitingAsked.current.has(call.id)
-      ) {
-        waitingAsked.current.add(call.id);
-        Vibration.vibrate([0, 300, 200, 300]);
-        Alert.alert(
-          `${personOf(messenger.people, call.startedBy).name} is calling`,
-          call.video ? 'Incoming video call' : 'Incoming voice call',
-          [
-            {
-              text: 'Decline',
-              style: 'cancel',
-              onPress: () =>
-                void relay('calls.decline', {
-                  callId: call.id,
-                  devices: thisDevice.tokens(),
-                }).catch(() => {}),
-            },
-            {
-              text: 'End call & answer',
-              onPress: () => {
-                finish(undefined, 'calls.leave');
-                setTimeout(() => join(call, call.video, true), 300);
-              },
-            },
-          ],
+      // Call waiting: someone calls while I'm on another call. Offered once, as a prompt
+      // over the call that follows that call's state: it goes away by itself when the
+      // caller hangs up, it is answered elsewhere or it stops ringing (callWaiting.ts).
+      const w = waitingRef.current;
+      if (current || w?.call.id === call.id) {
+        const next = waitingAfter(
+          w,
+          call,
+          me,
+          current?.call?.id,
+          !!current,
+          waitingAsked.current,
         );
-        return;
+        if (next && next.call.id !== w?.call.id) waitingAsked.current.add(call.id);
+        if (next !== w) setWaiting(next);
+        if (current || w?.call.id === call.id) return;
       }
       if (
         current ||
@@ -490,7 +578,13 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         nativeCalls.presentIncoming(
           ringIdOf(call, me)!,
           call.conversationId,
-          conv
+          // A group call names who is calling too ("Sales Team · Omar Khan").
+          conv?.kind === 'group'
+            ? groupCaller(
+                convTitle(conv, messenger.people),
+                personOf(messenger.people, call.startedBy).name,
+              )
+            : conv
             ? convTitle(conv, messenger.people)
             : personOf(messenger.people, call.startedBy).name,
           call.video,
@@ -517,8 +611,41 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     };
     onEvent.current = handle;
     return messenger.onCalls(handle);
-  }, [messenger, me, set, patch, finish, now, join]);
+  }, [messenger, me, set, patch, finish, conclude, now, setWaiting]);
   const waitingAsked = useRef(new Set<string>());
+
+  // The call-waiting prompt's buttons.
+  const declineWaiting = useCallback(() => {
+    const w = waitingRef.current;
+    if (!w) return;
+    setWaiting(null);
+    if (w.phase === 'ended') return;
+    void relay('calls.decline', {
+      callId: w.call.id,
+      devices: thisDevice.tokens(),
+    }).catch(() => {});
+  }, [setWaiting]);
+  // End call & answer: only once the panel confirms the call still rings for me. If it
+  // stopped (the caller hung up a moment ago), "Call ended" and my call carries on.
+  const answerWaiting = useCallback(async () => {
+    const w = waitingRef.current;
+    if (!w || w.phase !== 'ringing') return;
+    setWaiting({...w, phase: 'checking', note: undefined});
+    const check = await stillRinging(w.call.id, meRef.current, liveCalls);
+    const after = waitingRef.current;
+    // Its end reached the phone meanwhile: the prompt already says "Call ended".
+    if (after?.call.id !== w.call.id || after.phase !== 'checking') return;
+    if (check.state === 'over') return setWaiting({call: w.call, phase: 'ended'});
+    if (check.state === 'unreachable')
+      return setWaiting({
+        ...after,
+        phase: 'ringing',
+        note: t('call.waiting.unreachable'),
+      });
+    setWaiting(null);
+    finish(undefined, 'calls.leave');
+    setTimeout(() => join(check.call, check.call.video, true), 300);
+  }, [setWaiting, finish, join]);
 
   // Android: once connecting, the call keeps its microphone and camera with the screen
   // locked (an ongoing-call service) and is registered with Telecom for headset, car and
@@ -534,7 +661,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       ? convTitle(conv, messenger!.people)
       : current.call && messenger
       ? personOf(messenger.people, current.call.startedBy).name
-      : 'Call';
+      : t('call.fallback');
     nativeCalls.started(
       callId,
       current.conversationId,
@@ -569,6 +696,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     nativeCalls.setProximity(true);
     return () => nativeCalls.setProximity(false);
   }, [voiceCall]);
+  // A voice note pauses for a call, and none starts during one (voice.ts).
+  const busy = !!s;
+  useEffect(() => {
+    setVoiceInCall(busy);
+  }, [busy]);
   useEffect(() => {
     if (!videoCall) return;
     nativeCalls.setPip(true);
@@ -581,8 +713,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       deactivateKeepAwake('call');
     };
   }, [s?.url]);
-
-  const api = useMemo(() => ({start, join, current: s}), [start, join, s]);
+  const present = useCallback((call: Call) => onEvent.current(call), []);
+  const api = useMemo(
+    () => ({start, join, present, current: s?.outcome ? null : s}),
+    [start, join, present, s],
+  );
   // Always the same Provider, signed in or not, so signing in or out of Messenger never
   // remounts the app below it.
   if (!messenger)
@@ -594,15 +729,27 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     ? s.title
     : s?.call?.startedBy
     ? personOf(messenger.people, s.call.startedBy).name
-    : 'Call';
+    : t('call.fallback');
+  // A minimized call's bar takes its own space at the top, as on WhatsApp: the app moves down
+  // under it, so the bar never covers a screen's header (its Back button) and screens' own
+  // safe areas see they are already clear of the notch.
+  const barTop = Math.max(insets.top, 20);
   return (
     <Context.Provider value={api}>
-      {children}
+      <View style={{flex: 1, paddingTop: s?.minimized ? barTop + BAR : 0}}>
+        {children}
+      </View>
       {s ? (
         <CallView
+          barTop={barTop}
           s={s}
           title={title}
           group={c?.kind === 'group'}
+          caller={
+            s.call?.startedBy
+              ? personOf(messenger.people, s.call.startedBy).name
+              : undefined
+          }
           peer={
             c?.peer
               ? personOf(messenger.people, c.peer)
@@ -639,15 +786,28 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           }
         />
       ) : null}
+      {waiting ? (
+        <WaitingPrompt
+          top={barTop + (s?.minimized ? BAR : 0) + 8}
+          waiting={waiting}
+          name={waitingName(messenger, waiting.call)}
+          onDecline={declineWaiting}
+          onAnswer={() => void answerWaiting()}
+        />
+      ) : null}
     </Context.Provider>
   );
 }
 
 type ViewProps = {
   s: Session;
+  // Where the minimized bar's text starts: below the status bar, notch or Dynamic Island.
+  barTop?: number;
   title: string;
   group: boolean;
   peer?: ReturnType<typeof personOf>;
+  // Who started the call (a group call's ring says who is calling).
+  caller?: string;
   onAccept: () => void;
   onDecline: () => void;
   onHangUp: () => void;
@@ -673,6 +833,9 @@ function CallView(p: ViewProps) {
     setAudioReady(false);
     (async () => {
       try {
+        // Android: the ring-back tone mixes with the call instead of taking audio focus
+        // (ringback.ts). Before the call's audio session, which then sets the call's route.
+        await beforeCallAudio();
         // Voice calls start on the earpiece and video calls on the speaker, as on a phone.
         await AudioSession.configureAudio({
           android: {
@@ -698,17 +861,27 @@ function CallView(p: ViewProps) {
       AudioSession.stopAudioSession().catch(() => {});
     };
   }, [s.url, s.video, s.call?.id]);
-  const status =
-    s.mode === 'incoming'
-      ? s.video
-        ? 'Incoming video call'
-        : 'Incoming voice call'
+  // The caller hears the ring-back tone until someone answers (or the call ends), started
+  // once the call's audio is ready so the call's audio session doesn't silence it.
+  const ringing = shouldRingBack(s.mode, audioReady) && !s.outcome;
+  useEffect(() => {
+    ringBack(ringing);
+    return () => ringBack(false);
+  }, [ringing]);
+  const status = s.outcome
+    ? t(OUTCOME[s.outcome])
+    : s.mode === 'incoming'
+      ? p.group && p.caller
+        ? t(s.video ? 'call.is.calling.video' : 'call.is.calling.voice', {name: p.caller})
+        : s.video
+        ? t('calls.incoming.video')
+        : t('calls.incoming.voice')
       : reconnecting
-      ? 'Reconnecting…'
+      ? t('call.reconnecting')
       : s.mode === 'outgoing'
       ? outgoingStatus(s.call)
       : s.mode === 'connecting'
-      ? 'Connecting…'
+      ? t('call.connecting')
       : '';
   const inner = <Stage {...p} status={status} />;
   if (!s.url) return <Shell {...p}>{inner}</Shell>;
@@ -727,7 +900,7 @@ function CallView(p: ViewProps) {
         }}
         onError={error => {
           reportEvent(`livekit connection failed: ${error?.message ?? error}`);
-          p.onError('The call connection failed.');
+          p.onError(t('call.connection.failed'));
         }}>
         <RoomWatcher {...p} onReconnecting={setReconnecting} />
         {inner}
@@ -771,10 +944,10 @@ function RoomWatcher({
       if (reason === CLIENT_INITIATED) return; // we hung up
       // The same employee picked the call up on another device: it carries on there.
       if (reason === DUPLICATE_IDENTITY)
-        return end('The call continued on your other device.', false);
+        return end(t('call.other.device'), false);
       if (reason === ROOM_DELETED || reason === PARTICIPANT_REMOVED)
         return end(undefined, false); // the server ended the call
-      end('The call dropped. Check your connection.', true, true);
+      end(t('call.dropped'), true, true);
     };
     room.on('disconnected', onDisconnected);
     return () => {
@@ -791,23 +964,94 @@ function RoomWatcher({
   const answered = !!s.answeredAt;
   useEffect(() => {
     if (!answered || remote.length) return;
-    const t = setTimeout(
+    const timer = setTimeout(
       () =>
         latest.current.onEnded(
-          group ? 'Everyone else left the call.' : 'Call ended',
+          group ? t('call.everyone.left') : t('call.ended'),
           true,
         ),
       group ? GONE_MS * 4 : GONE_MS,
     );
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [answered, remote.length, group]);
   return null;
+}
+
+// Who the waiting call is from: the person, or for a group call the group and the caller.
+function waitingName(
+  messenger: NonNullable<ReturnType<typeof useMaybeMessenger>>,
+  call: Call,
+) {
+  const caller = personOf(messenger.people, call.startedBy).name;
+  const conv = messenger.convs.get(call.conversationId);
+  return conv?.kind === 'group'
+    ? groupCaller(convTitle(conv, messenger.people), caller)
+    : caller;
+}
+
+// Call waiting: "X is calling" over the call in progress (and over the app while that call
+// is minimized), with Decline and End call & answer. It is not a pop-up: it follows the
+// waiting call's state and goes by itself when that call stops ringing.
+function WaitingPrompt({
+  top,
+  waiting,
+  name,
+  onDecline,
+  onAnswer,
+}: {
+  top: number;
+  waiting: Waiting;
+  name: string;
+  onDecline: () => void;
+  onAnswer: () => void;
+}) {
+  const {call, phase, note} = waiting;
+  const checking = phase === 'checking';
+  return (
+    <View style={[styles.waiting, {top}, dirStyle()]} accessibilityLiveRegion="polite">
+      <View style={styles.waitingHead}>
+        <Ionicons name={call.video ? 'videocam' : 'call'} size={18} color="#fff" />
+        <View style={{flex: 1}}>
+          <Text style={styles.waitingName} numberOfLines={1}>
+            {phase === 'ended' ? name : t('call.is.calling', {name})}
+          </Text>
+          <Text style={styles.waitingSub} numberOfLines={2}>
+            {phase === 'ended'
+              ? t('call.ended')
+              : note || (call.video ? t('calls.incoming.video') : t('calls.incoming.voice'))}
+          </Text>
+        </View>
+      </View>
+      {phase === 'ended' ? null : (
+        <View style={styles.waitingActions}>
+          <Pressable
+            style={[styles.waitingButton, {backgroundColor: BRAND.danger}]}
+            onPress={onDecline}
+            disabled={checking}
+            accessibilityLabel={t('call.decline')}>
+            <Text style={styles.waitingButtonText}>{t('call.decline')}</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.waitingButton, {backgroundColor: '#16a34a'}]}
+            onPress={onAnswer}
+            disabled={checking}
+            accessibilityLabel={t('call.end.and.answer.label')}>
+            {checking ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <Text style={styles.waitingButtonText}>{t('call.end.and.answer')}</Text>
+            )}
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
 }
 
 function Shell({s, children}: ViewProps & {children: React.ReactNode}) {
   return (
     <View
-      style={s.minimized ? styles.barWrap : StyleSheet.absoluteFill}
+      style={[s.minimized ? styles.barWrap : StyleSheet.absoluteFill, dirStyle()]}
       pointerEvents="box-none">
       {children}
     </View>
@@ -824,22 +1068,23 @@ function Stage({
   onDecline,
   onHangUp,
   onMinimize,
+  barTop = 44,
 }: ViewProps & {status: string}) {
   const pip = usePictureInPicture();
   const [people, setPeople] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
   }, []);
   const elapsed =
-    status === 'Reconnecting…'
+    status === t('call.reconnecting') || s.outcome
       ? status
       : s.answeredAt
       ? clock((now - s.answeredAt) / 1000)
       : status;
-  // Android shows an incoming call on its own native screen (IncomingCallActivity).
-  if (s.mode === 'incoming' && nativeCalls.nativeIncoming) return null;
+  // Android also has its own native screen (IncomingCallActivity) for a locked phone; with
+  // the app open, the call shows here too, with Answer and Decline, as on WhatsApp.
   // The floating window is too small for buttons: just the video.
   if (pip && s.url)
     return (
@@ -849,12 +1094,14 @@ function Stage({
     );
   if (s.minimized)
     return (
-      <Pressable style={styles.bar} onPress={() => onMinimize(false)}>
+      <Pressable
+        style={[styles.bar, {paddingTop: barTop, height: barTop + BAR}]}
+        onPress={() => onMinimize(false)}>
         <Ionicons name={s.video ? 'videocam' : 'call'} size={16} color="#fff" />
         <Text style={styles.barText} numberOfLines={1}>
           {title} · {elapsed}
         </Text>
-        <Text style={styles.barText}>Tap to return</Text>
+        <Text style={styles.barText}>{t('call.tap.return')}</Text>
       </Pressable>
     );
   // A group video call shows everyone in a grid; the group's name moves to the top.
@@ -866,11 +1113,11 @@ function Stage({
     <SafeAreaView style={styles.root}>
       {grid ? <GroupGrid /> : s.url ? <Videos /> : null}
       <View style={styles.top}>
-        {s.mode !== 'incoming' ? (
+        {s.mode !== 'incoming' && !s.outcome ? (
           <Pressable
             onPress={() => onMinimize(true)}
             style={styles.round}
-            accessibilityLabel="Minimize call">
+            accessibilityLabel={t('call.minimize')}>
             <Ionicons name="chevron-down" size={22} color="#fff" />
           </Pressable>
         ) : null}
@@ -888,7 +1135,7 @@ function Stage({
           <Pressable
             onPress={() => setPeople(true)}
             style={styles.peopleButton}
-            accessibilityLabel={`People: ${joined} of ${members.length} joined`}>
+            accessibilityLabel={t('call.people.label', {joined, n: members.length})}>
             <Ionicons name="people" size={18} color="#fff" />
             <Text style={styles.peopleCount}>
               {joined}/{members.length}
@@ -905,20 +1152,22 @@ function Stage({
             size={96}
           />
           <Text style={styles.title}>{title}</Text>
-          <Text style={styles.status}>{elapsed}</Text>
+          <Text style={[styles.status, s.outcome && styles.outcome]}>
+            {elapsed}
+          </Text>
           {showPeople ? (
             <Text style={styles.status}>
-              {joined} joined · {members.length - joined} not joined
+              {t('call.joined.count', {joined, left: members.length - joined})}
             </Text>
           ) : null}
         </View>
       )}
-      {s.mode === 'incoming' ? (
-        <View style={styles.actions}>
+      {s.outcome ? null : s.mode === 'incoming' ? (
+        <View style={[styles.actions, styles.ltr]}>
           <Pressable
             style={[styles.big, {backgroundColor: BRAND.danger}]}
             onPress={onDecline}
-            accessibilityLabel="Decline">
+            accessibilityLabel={t('call.decline')}>
             <Ionicons
               name="call"
               size={30}
@@ -929,7 +1178,7 @@ function Stage({
           <Pressable
             style={[styles.big, {backgroundColor: '#16a34a'}]}
             onPress={onAccept}
-            accessibilityLabel="Answer">
+            accessibilityLabel={t('call.answer')}>
             <Ionicons
               name={s.video ? 'videocam' : 'call'}
               size={30}
@@ -948,7 +1197,7 @@ function Stage({
           <Pressable
             style={[styles.big, {backgroundColor: BRAND.danger}]}
             onPress={onHangUp}
-            accessibilityLabel="End call">
+            accessibilityLabel={t('call.end')}>
             <Ionicons
               name="call"
               size={30}
@@ -1002,14 +1251,14 @@ function GroupGrid() {
           scrollEnabled={height > fits}>
           {participants.map(p => {
             const camera = cameras.find(
-              t =>
-                t.participant.identity === p.identity && !t.publication.isMuted,
+              tr =>
+                tr.participant.identity === p.identity && !tr.publication.isMuted,
             );
             const person = messenger
               ? personOf(messenger.people, p.identity)
               : undefined;
             const name = p.isLocal
-              ? 'You'
+              ? t('you')
               : person?.name || p.name || p.identity;
             return (
               <View
@@ -1080,9 +1329,9 @@ function Participants({
         invite: users,
       });
       if (result?.rung && !result.rung.length)
-        Alert.alert('Ring again', 'They are already ringing or in the call.');
+        Alert.alert(t('call.ring.again'), t('call.already.ringing'));
     } catch (error: any) {
-      Alert.alert('Ring again', error?.message || "Couldn't ring them.");
+      Alert.alert(t('call.ring.again'), error?.message || t('call.ring.failed'));
     } finally {
       setBusy(prev => {
         const next = new Set(prev);
@@ -1092,11 +1341,11 @@ function Participants({
     }
   }
   const label = {
-    joined: 'In the call',
-    ringing: 'Ringing…',
-    missed: "Didn't answer",
-    declined: 'Declined',
-    left: 'Left',
+    joined: t('call.state.joined'),
+    ringing: t('call.ringing'),
+    missed: t('call.state.missed'),
+    declined: t('call.declined'),
+    left: t('call.state.left'),
   };
   return (
     <View style={styles.sheetWrap}>
@@ -1104,13 +1353,16 @@ function Participants({
       <View style={styles.sheet}>
         <View style={styles.sheetHead}>
           <View style={{flex: 1}}>
-            <Text style={styles.sheetTitle}>People in this call</Text>
+            <Text style={styles.sheetTitle}>{t('call.people.title')}</Text>
             <Text style={styles.sheetSub}>
-              {joined} joined · {rows.length - joined} not joined ·{' '}
-              {rows.length} called
+              {t('call.called.count', {
+                joined,
+                left: rows.length - joined,
+                n: rows.length,
+              })}
             </Text>
           </View>
-          <Pressable onPress={onClose} accessibilityLabel="Close">
+          <Pressable onPress={onClose} accessibilityLabel={t('close')}>
             <Ionicons name="close" size={24} color="#111" />
           </Pressable>
         </View>
@@ -1119,14 +1371,12 @@ function Participants({
             style={styles.ringAll}
             onPress={() =>
               Alert.alert(
-                'Ring everyone again?',
-                `${ringable.length} ${
-                  ringable.length === 1 ? 'person' : 'people'
-                } who didn't join will ring again.`,
+                t('call.ring.everyone.q'),
+                t('call.ring.everyone.body', {n: ringable.length}),
                 [
-                  {text: 'Cancel', style: 'cancel'},
+                  {text: t('cancel'), style: 'cancel'},
                   {
-                    text: 'Ring',
+                    text: t('call.ring'),
                     onPress: () => ringAgain(ringable.map(m => m.user)),
                   },
                 ],
@@ -1134,7 +1384,7 @@ function Participants({
             }>
             <Ionicons name="notifications" size={16} color="#fff" />
             <Text style={styles.ringAllText}>
-              Ring everyone who didn't join ({ringable.length})
+              {t('call.ring.everyone', {n: ringable.length})}
             </Text>
           </Pressable>
         ) : null}
@@ -1153,7 +1403,7 @@ function Participants({
                 <View style={{flex: 1}}>
                   <Text style={styles.personName} numberOfLines={1}>
                     {person.name}
-                    {m.user === me ? ' (you)' : ''}
+                    {m.user === me ? t('call.you.suffix') : ''}
                   </Text>
                   <Text
                     style={[
@@ -1168,13 +1418,13 @@ function Participants({
                     style={[styles.ringOne, busy.has(m.user) && {opacity: 0.5}]}
                     disabled={busy.has(m.user)}
                     onPress={() => ringAgain([m.user])}
-                    accessibilityLabel={`Ring ${person.name} again`}>
+                    accessibilityLabel={t('call.ring.person.again', {name: person.name})}>
                     {busy.has(m.user) ? (
                       <ActivityIndicator size="small" color="#fff" />
                     ) : (
                       <Ionicons name="call" size={14} color="#fff" />
                     )}
-                    <Text style={styles.ringOneText}>Ring</Text>
+                    <Text style={styles.ringOneText}>{t('call.ring')}</Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -1193,17 +1443,17 @@ function Videos() {
     onlySubscribed: false,
   }).filter(isTrackReference);
   const remote = tracks.filter(
-    t => !t.participant.isLocal && !t.publication.isMuted,
+    tr => !tr.participant.isLocal && !tr.publication.isMuted,
   );
   const local = tracks.find(
-    t => t.participant.isLocal && !t.publication.isMuted,
+    tr => tr.participant.isLocal && !tr.publication.isMuted,
   );
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      {remote.map(t => (
+      {remote.map(tr => (
         <VideoTrack
-          key={t.participant.identity}
-          trackRef={t}
+          key={tr.participant.identity}
+          trackRef={tr}
           style={{flex: 1, backgroundColor: '#000'}}
           // The whole picture, with bars: a laptop's wide picture filling an upright
           // phone cut off most of it and looked zoomed in.
@@ -1251,7 +1501,7 @@ function Controls({
       await camera.restartTrack({facingMode: next, ...CAMERA});
       setFacing(next);
     } catch {
-      Alert.alert('Camera', "Couldn't switch the camera.");
+      Alert.alert(t('call.camera'), t('call.camera.switch.failed'));
     } finally {
       setFlipping(false);
     }
@@ -1289,8 +1539,8 @@ function Controls({
   useEffect(() => {
     if (chosen.current === null || (!active && !remoteCount)) return;
     const on = chosen.current;
-    const t = setTimeout(() => route(on), 500);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => route(on), 500);
+    return () => clearTimeout(timer);
   }, [active, remoteCount, route]);
 
   // Touch up: the camera carries the "dm-beauty" effect, switched on and off natively;
@@ -1338,7 +1588,7 @@ function Controls({
     <View style={styles.controls}>
       {button(
         isMicrophoneEnabled ? 'mic' : 'mic-off',
-        'Microphone',
+        t('call.microphone'),
         !isMicrophoneEnabled,
         () =>
           localParticipant
@@ -1347,26 +1597,26 @@ function Controls({
       )}
       {button(
         isCameraEnabled ? 'videocam' : 'videocam-off',
-        'Camera',
+        t('call.camera'),
         isCameraEnabled,
         () =>
           localParticipant
             .setCameraEnabled(!isCameraEnabled)
             .catch(() =>
-              Alert.alert('Camera', 'Allow the camera to share video.'),
+              Alert.alert(t('call.camera'), t('call.allow.camera')),
             ),
       )}
       {isCameraEnabled
-        ? button('camera-reverse', 'Switch camera', flipping, flip)
+        ? button('camera-reverse', t('call.switch.camera'), flipping, flip)
         : null}
       {isCameraEnabled && nativeCalls.beautyAvailable
-        ? button('sparkles', 'Touch up', touchUp, toggleTouchUp)
+        ? button('sparkles', t('call.touch.up'), touchUp, toggleTouchUp)
         : null}
-      {button('volume-high', 'Speaker', speaker, toggleSpeaker)}
+      {button('volume-high', t('call.speaker'), speaker, toggleSpeaker)}
       <Pressable
         style={[styles.ctl, {backgroundColor: BRAND.danger}]}
         onPress={onHangUp}
-        accessibilityLabel="End call">
+        accessibilityLabel={t('call.end')}>
         <Ionicons
           name="call"
           size={24}
@@ -1398,6 +1648,35 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   status: {color: '#aebac1', fontSize: 15},
+  // "No answer", "Declined", "Busy": the call is over.
+  outcome: {color: '#fff', fontSize: 17, fontWeight: '600'},
+  waiting: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    backgroundColor: '#1f2c33',
+    borderRadius: 16,
+    padding: 14,
+    gap: 12,
+    elevation: 12,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    shadowOffset: {width: 0, height: 4},
+    zIndex: 1000,
+  },
+  waitingHead: {flexDirection: 'row', alignItems: 'center', gap: 10},
+  waitingName: {color: '#fff', fontSize: 16, fontWeight: '700'},
+  waitingSub: {color: '#aebac1', fontSize: 13, marginTop: 2},
+  waitingActions: {flexDirection: 'row', gap: 10},
+  waitingButton: {
+    flex: 1,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  waitingButtonText: {color: '#fff', fontWeight: '700', fontSize: 14},
   actions: {
     position: 'absolute',
     bottom: 60,
@@ -1434,9 +1713,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   ctlOn: {backgroundColor: '#fff'},
+  // Decline on the left and Answer on the right in both languages, as on the phone's own
+  // incoming-call screen.
+  ltr: {direction: 'ltr'},
   self: {
     position: 'absolute',
-    right: 14,
+    end: 14,
     top: 90,
     width: 110,
     height: 160,
@@ -1450,8 +1732,6 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: '#16a34a',
     paddingHorizontal: 14,
-    paddingTop: 44,
-    paddingBottom: 8,
   },
   barText: {color: '#fff', fontWeight: '600', flexShrink: 1},
   topTitle: {flex: 1, alignItems: 'center', paddingHorizontal: 8},
@@ -1484,9 +1764,9 @@ const styles = StyleSheet.create({
   tileEmpty: {flex: 1, alignItems: 'center', justifyContent: 'center'},
   tileName: {
     position: 'absolute',
-    left: 6,
+    start: 6,
     bottom: 6,
-    right: 6,
+    end: 6,
     color: '#fff',
     fontSize: 12,
     fontWeight: '600',

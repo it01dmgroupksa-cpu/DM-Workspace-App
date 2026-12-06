@@ -34,13 +34,12 @@ const offline = () =>
   Object.assign(new Error('No connection. Check your network.'), {status: 0});
 const sent: any[] = [];
 let accept: 'no' | 'yes' | 'refuse' | 'lose-reply' = 'yes';
-function server() {
-  mockRelay.mockImplementation(async (op, data) => {
+async function serve(op: string, data?: any): Promise<any> {
     if (op === 'bootstrap')
       return {
         me: {user: ME, name: 'Sara'},
         limits: {},
-        conversations: [conv],
+        conversations: [conv, {...conv, id: 'c2', peer: 'mona@dm.sa'}],
         calls: [],
       };
     if (op === 'messages.send') {
@@ -58,8 +57,10 @@ function server() {
           clientId: data.clientId,
           conversationId: data.conversationId,
           sender: ME,
-          kind: 'text',
+          kind: data.fileId ? 'image' : 'text',
           body: data.body,
+          fileId: data.fileId,
+          replyTo: data.replyTo,
           createdAt: new Date().toISOString(),
           reactions: [],
         };
@@ -72,7 +73,9 @@ function server() {
       return {message};
     }
     throw offline(); // directory, stream.ticket…: not needed here
-  });
+}
+function server() {
+  mockRelay.mockImplementation(serve);
 }
 const flush = async () => {
   for (let i = 0; i < 200; i++) await Promise.resolve();
@@ -226,6 +229,37 @@ describe('uploads in the queue', () => {
     (cancelRemoteUpload as unknown as jest.Mock).mockReset();
   });
 
+  it('a reply sent as a photo or file still quotes the message', async () => {
+    const m = await open();
+    await m.send('c1', 'which pipe?');
+    await flush();
+    const question = mine(m)[0];
+    upload.mockResolvedValue({id: 'f1'});
+    await m.sendFile('c1', {...file, name: 'pipe.jpg', mime: 'image/jpeg'}, false, question);
+    await flush();
+    const call = mockRelay.mock.calls.filter(([op]) => op === 'messages.send')[1][1];
+    expect(call).toMatchObject({fileId: 'f1', replyTo: question.id});
+    m.stop();
+  });
+
+  it('a reply to my own message that was still sending quotes it by its real id', async () => {
+    const m = await open();
+    accept = 'no';
+    await m.send('c1', 'first');
+    await flush();
+    const pending = mine(m)[0];
+    expect(pending.id.startsWith('local-')).toBe(true);
+    await m.send('c1', 'about that', pending);
+    await flush();
+    accept = 'yes';
+    await jest.advanceTimersByTimeAsync(60_000);
+    await flush();
+    const calls = mockRelay.mock.calls.filter(([op]) => op === 'messages.send').map(c => c[1]);
+    const reply = calls.filter(c => c.body === 'about that').pop();
+    expect(reply.replyTo).toBe('m1');
+    m.stop();
+  });
+
   it("frees the server's copy of an upload the server refused", async () => {
     const m = await open();
     upload.mockImplementation(async (_c, _f, _p, _t, resume) => {
@@ -336,5 +370,122 @@ describe('what counts as worth retrying', () => {
     expect(backoff(1)).toBe(2000);
     expect(backoff(3)).toBe(8000);
     expect(backoff(20)).toBe(60_000);
+  });
+});
+
+describe('two lanes: an upload never holds back texts', () => {
+  const upload = uploadFile as unknown as jest.Mock<
+    (...args: any[]) => Promise<any>
+  >;
+  const photo = (name: string) => ({
+    uri: `file:///x/${name}`,
+    name,
+    mime: 'image/jpeg',
+    size: 90_000_000,
+  });
+  // Uploads that finish only when the test says so.
+  let finish: Record<string, (fileId: string) => void>;
+  beforeEach(() => {
+    accept = 'yes';
+    finish = {};
+    upload.mockReset();
+    upload.mockImplementation(
+      (_c: any, f: any) =>
+        new Promise(resolve => {
+          finish[f.name] = id => resolve({id});
+        }),
+    );
+  });
+  const bodies = () => sent.map(x => x.fileId || x.body);
+
+  it('sends texts in every chat while a big video uploads', async () => {
+    const m = await open();
+    await m.sendFile('c1', photo('video.mp4'));
+    await m.send('c1', 'written after the video');
+    await m.send('c2', 'another chat');
+    await flush();
+    expect(bodies()).toEqual(['written after the video', 'another chat']);
+    finish['video.mp4']('f-video');
+    await flush();
+    expect(bodies()).toEqual(['written after the video', 'another chat', 'f-video']);
+    expect(m.pendingCount()).toBe(0);
+    m.stop();
+  });
+
+  it('uploads two files at a time', async () => {
+    const m = await open();
+    for (const name of ['a.jpg', 'b.jpg', 'c.jpg']) await m.sendFile('c1', photo(name));
+    await flush();
+    expect(upload).toHaveBeenCalledTimes(2);
+    finish['a.jpg']('fa');
+    await flush();
+    expect(upload).toHaveBeenCalledTimes(3);
+    m.stop();
+  });
+
+  it('keeps files in the order chosen, even when a later one finishes uploading first', async () => {
+    const m = await open();
+    await m.sendFile('c1', photo('big.jpg'));
+    await m.sendFile('c1', photo('small.jpg'));
+    await flush();
+    finish['small.jpg']('f-small');
+    await flush();
+    expect(bodies()).toEqual([]);
+    finish['big.jpg']('f-big');
+    await flush();
+    expect(bodies()).toEqual(['f-big', 'f-small']);
+    m.stop();
+  });
+
+  it('a reply to a photo still uploading waits for it and quotes its real id; that chat keeps its order', async () => {
+    const m = await open();
+    await m.sendFile('c1', photo('pipe.jpg'));
+    await flush();
+    const pending = mine(m)[0];
+    expect(pending.id.startsWith('local-')).toBe(true);
+    await m.send('c1', 'this one', pending);
+    await m.send('c1', 'and then');
+    await m.send('c2', 'elsewhere');
+    await flush();
+    expect(bodies()).toEqual(['elsewhere']);
+    finish['pipe.jpg']('f-pipe');
+    await flush();
+    expect(bodies()).toEqual(['elsewhere', 'f-pipe', 'this one', 'and then']);
+    const photoId = sent.find(x => x.fileId === 'f-pipe').id;
+    expect(sent.find(x => x.body === 'this one').replyTo).toBe(photoId);
+    m.stop();
+  });
+
+  it("shows my photo after a text written later once the photo is sent, as everyone sees it", async () => {
+    const m = await open();
+    await m.sendFile('c1', photo('late.jpg'));
+    jest.setSystemTime(Date.now() + 1000);
+    await m.send('c1', 'written after');
+    await flush();
+    expect(mine(m).map(x => x.kind)).toEqual(['image', 'text']); // the photo is still pending
+    jest.setSystemTime(Date.now() + 1000);
+    finish['late.jpg']('f-late');
+    await flush();
+    expect(mine(m).map(x => x.kind)).toEqual(['text', 'image']);
+    expect(mine(m).every(x => !x.pending)).toBe(true);
+    m.stop();
+  });
+
+  it('a network failure in one chat holds back only that chat', async () => {
+    const m = await open();
+    mockRelay.mockImplementation(async (op, data) => {
+      if (op === 'messages.send' && data.conversationId === 'c1') throw offline();
+      return serve(op, data);
+    });
+    await m.send('c1', 'one');
+    await m.send('c1', 'two');
+    await m.send('c2', 'other chat');
+    await flush();
+    expect(bodies()).toEqual(['other chat']);
+    server(); // c1 reachable again
+    await jest.advanceTimersByTimeAsync(60_000);
+    await flush();
+    expect(bodies()).toEqual(['other chat', 'one', 'two']);
+    m.stop();
   });
 });

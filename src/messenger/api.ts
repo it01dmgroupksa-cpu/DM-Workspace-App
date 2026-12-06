@@ -1,5 +1,6 @@
 import RNBlobUtil from 'react-native-blob-util';
 import {currentSession, erpCall, sessionEnded} from './session';
+import {t} from './i18n';
 import {withStatus} from './errors';
 import {
   abandonUpload,
@@ -15,7 +16,7 @@ export async function relay<T = any>(
   data: Record<string, unknown> = {},
 ): Promise<T> {
   const session = currentSession();
-  if (!session) throw new Error('Sign in to Messenger.');
+  if (!session) throw new Error(t('sign.in.to.messenger'));
   try {
     const {message} = await erpCall<T>(
       'durar_messenger',
@@ -43,7 +44,14 @@ export {withStatus};
 // and `uploadId` / `onSession` carry a half-done upload across an app restart.
 export async function uploadFile(
   conversationId: string,
-  file: {uri: string; name: string; mime: string; size?: number},
+  file: {
+    uri: string;
+    name: string;
+    mime: string;
+    size?: number;
+    original?: boolean;
+    compressed?: boolean;
+  },
   onProgress?: (fraction: number) => void,
   onTask?: (cancel: () => void) => void,
   resume?: {uploadId?: string; onSession?: (id: string) => void},
@@ -78,6 +86,38 @@ export async function uploadGroupImage(
     avatar: true,
   });
   return singleUpload(url, file, {});
+}
+// Making a sticker: the picture goes to the panel, which sends it back with its background
+// removed (a PNG; nothing is kept there). Uses the chat's upload ticket, like sending a file.
+export async function removeBackground(
+  conversationId: string,
+  file: {uri: string; mime: string},
+): Promise<{uri: string; mime: string}> {
+  const {url} = await relay<{url: string}>('files.ticket', {conversationId});
+  const target = url.replace('/api/messenger/v1/files?', '/api/messenger/v1/stickers/cutout?');
+  const path = `${RNBlobUtil.fs.dirs.CacheDir}/cutout-${Date.now()}.png`;
+  let response;
+  try {
+    response = await RNBlobUtil.config({path}).fetch(
+      'POST',
+      target,
+      {'Content-Type': file.mime || 'image/jpeg'},
+      RNBlobUtil.wrap(plainPath(file.uri)),
+    );
+  } catch {
+    await RNBlobUtil.fs.unlink(path).catch(() => {});
+    throw withStatus(t('cutout.offline'), 0);
+  }
+  const status = response.info().status;
+  if (status !== 200) {
+    let message = t('cutout.failed');
+    try {
+      message = JSON.parse(await RNBlobUtil.fs.readFile(path, 'utf8'))?.error || message;
+    } catch {}
+    await RNBlobUtil.fs.unlink(path).catch(() => {});
+    throw withStatus(message, status);
+  }
+  return {uri: 'file://' + path, mime: 'image/png'};
 }
 const plainPath = (uri: string) =>
   decodeURIComponent(uri.replace(/^file:\/\//, ''));

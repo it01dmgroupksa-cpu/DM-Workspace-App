@@ -56,6 +56,11 @@ public class DmCallKitModule: Module {
     }
 
     // Video calls' "Touch up" (DmBeautyProcessor.m), which reads this switch.
+    // "Share to Durar": what was shared from another app and not yet sent, or nil.
+    Function("takeShared") { () -> [String: Any]? in
+      SharedInbox.take()
+    }
+
     Function("setBeauty") { (on: Bool) in
       UserDefaults.standard.set(on, forKey: "dm.beauty")
     }

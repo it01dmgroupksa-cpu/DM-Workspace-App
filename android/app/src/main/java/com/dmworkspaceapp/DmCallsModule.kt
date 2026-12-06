@@ -267,6 +267,55 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
     }
   }
 
+  // ---- In-app updater (appInstaller.ts, AppInstaller.kt) ----
+
+  // This build's version: {versionCode, versionName}. Builds without it have no updater.
+  @ReactMethod
+  fun appVersion(promise: Promise) {
+    try {
+      val (code, name) = AppInstaller.version(context)
+      promise.resolve(Arguments.createMap().apply {
+        putDouble("versionCode", code.toDouble())
+        putString("versionName", name)
+      })
+    } catch (e: Exception) {
+      promise.reject("version", e.message ?: "Couldn't read the app version.", e)
+    }
+  }
+
+  // Whether Android's "Install unknown apps" allows this app to install its update.
+  @ReactMethod
+  fun canInstallApps(promise: Promise) {
+    promise.resolve(try { AppInstaller.canInstall(context) } catch (e: Exception) { false })
+  }
+
+  @ReactMethod
+  fun openInstallSettings() {
+    try {
+      AppInstaller.openInstallSettings(context)
+    } catch (e: Exception) {
+    }
+  }
+
+  // Why the downloaded APK can't replace the app (null: it can), before asking the person.
+  @ReactMethod
+  fun updateProblem(path: String, promise: Promise) {
+    promise.resolve(try { AppInstaller.problem(context, path) } catch (e: Exception) { e.message ?: "The update can't be checked." })
+  }
+
+  // Opens Android's installer for the downloaded APK (one tap on Update replaces the app).
+  @ReactMethod
+  fun installUpdate(path: String, promise: Promise) {
+    try {
+      val problem = AppInstaller.problem(context, path)
+      if (problem != null) return promise.reject("update", problem)
+      AppInstaller.install(context, path)
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("update", e.message ?: "Couldn't open the installer.", e)
+    }
+  }
+
   // ---- Reports (telemetry.ts) ----
 
   @ReactMethod
@@ -282,6 +331,12 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
   @ReactMethod
   fun setUser(id: String?) {
     Telemetry.setUser(id)
+  }
+
+  // "Share to Durar": what another app shared, copied into the cache (ShareInbox), or null.
+  @ReactMethod
+  fun takeShared(promise: Promise) {
+    ShareInbox.take(promise)
   }
 
   // Required by React Native's NativeEventEmitter.

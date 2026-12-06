@@ -19,6 +19,7 @@ class MainActivity : ReactActivity() {
     setTheme(R.style.AppTheme)
     super.onCreate(null)
     showOverLockScreenForCall(intent)
+    ShareInbox.receive(this, intent)
     // Permissions calls need (notifications, full-screen calls, battery) are explained and
     // asked for in the app's Call check screen, only when the person taps a button there.
     // System settings are never opened by themselves.
@@ -37,6 +38,7 @@ class MainActivity : ReactActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     showOverLockScreenForCall(intent)
+    ShareInbox.receive(this, intent)
   }
 
   // Opened from the incoming call alert: appear over the lock screen and wake the screen.

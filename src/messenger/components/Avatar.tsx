@@ -1,9 +1,32 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {Image, StyleSheet, Text, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {ASSISTANT, BRAND, ERP_ORIGIN} from '../config';
 import {hue, initials} from '../format';
+import {avatarFile, avatarKey, forgetAvatar, keepAvatar} from '../avatarCache';
 import type {Person} from '../types';
+
+// The picture to show: the copy saved on the phone when there is one (drawn at once),
+// otherwise the network link, which is saved for next time (avatarCache.ts).
+function usePicture(url: string | null, groupId?: string) {
+  const key = url ? avatarKey(url, groupId) : null;
+  const file = useMemo(() => (key ? avatarFile(key) : null), [key]);
+  const [failed, setFailed] = useState<string[]>([]);
+  // A fresh link (or a new picture) deserves another try.
+  useEffect(() => setFailed([]), [url]);
+  useEffect(() => {
+    if (key && url) keepAvatar(key, url);
+  }, [key, url]);
+  const shown = [file, url].find(u => !!u && !failed.includes(u)) || null;
+  return {
+    shown,
+    saved: !!shown && shown === file,
+    onError: () => {
+      if (shown && shown === file && key) forgetAvatar(key);
+      if (shown) setFailed(f => [...f, shown]);
+    },
+  };
+}
 
 export function Avatar({
   person,
@@ -19,10 +42,25 @@ export function Avatar({
   // The group's own picture, when it has one.
   image?: string | null;
 }) {
-  const [broken, setBroken] = useState(false);
-  // A fresh link for the same group (or a new picture) deserves another try.
-  useEffect(() => setBroken(false), [groupImage]);
+  const url = group
+    ? groupImage || null
+    : person?.image && person.user !== ASSISTANT
+    ? person.image.startsWith('http')
+      ? person.image
+      : ERP_ORIGIN + person.image
+    : null;
+  const picture = usePicture(url, group ? groupId || '' : undefined);
   const box = {width: size, height: size, borderRadius: size / 2};
+  const img = picture.shown ? (
+    <Image
+      source={{uri: picture.shown}}
+      style={[StyleSheet.absoluteFill, box]}
+      onError={picture.onError}
+      // No fade-in and a small decode: lists of pictures scroll without flicker.
+      fadeDuration={0}
+      resizeMethod="resize"
+    />
+  ) : null;
   if (group)
     return (
       <View
@@ -31,14 +69,10 @@ export function Avatar({
           box,
           {backgroundColor: `hsl(${hue(groupId || '')}, 45%, 46%)`},
         ]}>
-        <Ionicons name="people" size={size * 0.5} color="#fff" />
-        {groupImage && !broken ? (
-          <Image
-            source={{uri: groupImage}}
-            style={[StyleSheet.absoluteFill, box]}
-            onError={() => setBroken(true)}
-          />
-        ) : null}
+        {picture.saved ? null : (
+          <Ionicons name="people" size={size * 0.5} color="#fff" />
+        )}
+        {img}
       </View>
     );
   if (person?.user === ASSISTANT)
@@ -47,12 +81,6 @@ export function Avatar({
         <Ionicons name="sparkles" size={size * 0.46} color="#fff" />
       </View>
     );
-  const image =
-    person?.image && !broken
-      ? person.image.startsWith('http')
-        ? person.image
-        : ERP_ORIGIN + person.image
-      : null;
   return (
     <View
       style={[
@@ -60,16 +88,13 @@ export function Avatar({
         box,
         {backgroundColor: `hsl(${hue(person?.user || '')}, 45%, 46%)`},
       ]}>
-      <Text style={[styles.initials, {fontSize: size * 0.36}]}>
-        {initials(person?.name || '?')}
-      </Text>
-      {image ? (
-        <Image
-          source={{uri: image}}
-          style={[StyleSheet.absoluteFill, box]}
-          onError={() => setBroken(true)}
-        />
-      ) : null}
+      {/* A saved picture opens in a moment: no initials flashing under it. */}
+      {picture.saved ? null : (
+        <Text style={[styles.initials, {fontSize: size * 0.36}]}>
+          {initials(person?.name || '?')}
+        </Text>
+      )}
+      {img}
     </View>
   );
 }

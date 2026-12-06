@@ -17,6 +17,8 @@
 		8932DD79AFBF1F550D07C22C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 		A26ED3BD72A29C8A37934749 /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07A78174D314C65143C7AC8E /* ExpoModulesProvider.swift */; };
 		DA0000000000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0000000000000000000002 /* AppDelegate.swift */; };
+		23238D76125D4840AAE56119 /* DurarShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 45D58D94EDE347E8BF930FCE /* DurarShare.appex */; };
+		CD72C1D971DD429EAFB6E8D5 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BA478DE63A64B9F87889648 /* ShareViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -26,6 +28,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 13B07F861A680F5B00A75B9A;
 			remoteInfo = DMWorkspaceApp;
+		};
+		E91914D2C1B344E49D88A1C6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2C948DC4515A4796A2E46784;
+			remoteInfo = "DurarShare";
 		};
 /* End PBXContainerItemProxy section */
 
@@ -49,6 +58,10 @@
 		89C6BE57DB24E9ADA2F236DE /* Pods-DMWorkspaceApp-DMWorkspaceAppTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-DMWorkspaceApp-DMWorkspaceAppTests.release.xcconfig"; path = "Target Support Files/Pods-DMWorkspaceApp-DMWorkspaceAppTests/Pods-DMWorkspaceApp-DMWorkspaceAppTests.release.xcconfig"; sourceTree = "<group>"; };
 		DA0000000000000000000002 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = DMWorkspaceApp/AppDelegate.swift; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		45D58D94EDE347E8BF930FCE /* DurarShare.appex */ = {isa = PBXFileReference; name = "DurarShare.appex"; path = "DurarShare.appex"; sourceTree = BUILT_PRODUCTS_DIR; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; };
+		8BA478DE63A64B9F87889648 /* ShareViewController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		8301258B48504459AB4F18A8 /* DurarShare.entitlements */ = {isa = PBXFileReference; name = "DurarShare.entitlements"; path = "DurarShare.entitlements"; sourceTree = "<group>"; lastKnownFileType = text.plist.entitlements; includeInIndex = 0; };
+		D5A2E0B1C3F44E1A9B7C6D01 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -65,6 +78,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				0C80B921A6F3F58F76C31292 /* libPods-DMWorkspaceApp.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0176A3DD1C0741269EF1AD74 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -153,6 +173,7 @@
 				2D16E6871FA4F8E400B85C8A /* Frameworks */,
 				BBD78D7AC51CEA395F1C20DB /* Pods */,
 				0FBAA0AB7059B253709B4A60 /* ExpoModulesProviders */,
+				B4A69D9DA32B42368160D39D /* DurarShare */,
 			);
 			indentWidth = 2;
 			sourceTree = "<group>";
@@ -164,6 +185,7 @@
 			children = (
 				13B07F961A680F5B00A75B9A /* DMWorkspaceApp.app */,
 				00E356EE1AD99517003FC87E /* DMWorkspaceAppTests.xctest */,
+				45D58D94EDE347E8BF930FCE /* DurarShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -177,6 +199,17 @@
 				89C6BE57DB24E9ADA2F236DE /* Pods-DMWorkspaceApp-DMWorkspaceAppTests.release.xcconfig */,
 			);
 			path = Pods;
+			sourceTree = "<group>";
+		};
+		B4A69D9DA32B42368160D39D /* DurarShare */ = {
+			isa = PBXGroup;
+			children = (
+				8BA478DE63A64B9F87889648 /* ShareViewController.swift */,
+				D5A2E0B1C3F44E1A9B7C6D01 /* Info.plist */,
+				8301258B48504459AB4F18A8 /* DurarShare.entitlements */,
+			);
+			name = DurarShare;
+			path = DurarShare;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -216,15 +249,34 @@
 				00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */,
 				00EEFC60759A1932668264C0 /* [CP] Embed Pods Frameworks */,
 				E235C05ADACE081382539298 /* [CP] Copy Pods Resources */,
+				628E2B747CE1451EB4034E31 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				449BFEA6224D4A1AB13DD575 /* PBXTargetDependency */,
 			);
 			name = DMWorkspaceApp;
 			productName = DMWorkspaceApp;
 			productReference = 13B07F961A680F5B00A75B9A /* DMWorkspaceApp.app */;
 			productType = "com.apple.product-type.application";
+		};
+		2C948DC4515A4796A2E46784 /* "DurarShare" */ = {
+			isa = PBXNativeTarget;
+			name = "DurarShare";
+			productName = "DurarShare";
+			productReference = 45D58D94EDE347E8BF930FCE;
+			productType = "com.apple.product-type.app-extension";
+			buildConfigurationList = 192AB92752064FB091A3BFBF;
+			buildPhases = (
+				9E84957CBCC44381834C2707 /* Sources */,
+				1C3C7325868141D7AF1DC83D /* Resources */,
+				0176A3DD1C0741269EF1AD74 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
 		};
 /* End PBXNativeTarget section */
 
@@ -240,6 +292,10 @@
 					};
 					13B07F861A680F5B00A75B9A = {
 						LastSwiftMigration = 1120;
+					};
+					2C948DC4515A4796A2E46784 = {
+						CreatedOnToolsVersion = 16.0;
+						DevelopmentTeam = Q48Q342BWL;
 					};
 				};
 			};
@@ -258,6 +314,7 @@
 			targets = (
 				13B07F861A680F5B00A75B9A /* DMWorkspaceApp */,
 				00E356ED1AD99517003FC87E /* DMWorkspaceAppTests */,
+				2C948DC4515A4796A2E46784 /* "DurarShare" */,
 			);
 		};
 /* End PBXProject section */
@@ -278,6 +335,13 @@
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				8932DD79AFBF1F550D07C22C /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1C3C7325868141D7AF1DC83D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -481,6 +545,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9E84957CBCC44381834C2707 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CD72C1D971DD429EAFB6E8D5 /* "ShareViewController.swift" in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -488,6 +560,11 @@
 			isa = PBXTargetDependency;
 			target = 13B07F861A680F5B00A75B9A /* DMWorkspaceApp */;
 			targetProxy = 00E356F41AD99517003FC87E /* PBXContainerItemProxy */;
+		};
+		449BFEA6224D4A1AB13DD575 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2C948DC4515A4796A2E46784 /* "DurarShare" */;
+			targetProxy = E91914D2C1B344E49D88A1C6 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -552,7 +629,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = DMWorkspaceApp/DMWorkspaceApp.entitlements;
-				CURRENT_PROJECT_VERSION = 2026111701;
+				CURRENT_PROJECT_VERSION = 2026120501;
 				DEVELOPMENT_TEAM = Q48Q342BWL;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = DMWorkspaceApp/Info.plist;
@@ -582,7 +659,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = DMWorkspaceApp/DMWorkspaceApp.entitlements;
-				CURRENT_PROJECT_VERSION = 2026111701;
+				CURRENT_PROJECT_VERSION = 2026120501;
 				DEVELOPMENT_TEAM = Q48Q342BWL;
 				INFOPLIST_FILE = DMWorkspaceApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -761,6 +838,61 @@
 			};
 			name = Release;
 		};
+		752B97DE65AD468A942368E2 /* Debug */ = {
+			name = Debug;
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = DurarShare/DurarShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2026120501;
+				DEVELOPMENT_TEAM = Q48Q342BWL;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DurarShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dmworkspaceapp.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			};
+		};
+		329AA038378E491FB22767EB /* Release */ = {
+			name = Release;
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = DurarShare/DurarShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2026120501;
+				DEVELOPMENT_TEAM = Q48Q342BWL;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DurarShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dmworkspaceapp.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -791,7 +923,30 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		192AB92752064FB091A3BFBF /* Build configuration list for PBXNativeTarget "DurarShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				752B97DE65AD468A942368E2 /* Debug */,
+				329AA038378E491FB22767EB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		628E2B747CE1451EB4034E31 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				23238D76125D4840AAE56119 /* DurarShare.appex in Embed Foundation Extensions */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			name = "Embed Foundation Extensions";
+			dstPath = "";
+			dstSubfolderSpec = 13;
+		};
+/* End PBXCopyFilesBuildPhase section */
 	};
 	rootObject = 83CBB9F71A601CBA00E9B192 /* Project object */;
 }
