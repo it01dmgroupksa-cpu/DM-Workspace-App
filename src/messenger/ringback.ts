@@ -12,6 +12,12 @@ import {createAudioPlayer, setAudioModeAsync, type AudioPlayer} from 'expo-audio
 // something paused it.
 
 const TONE = require('./sounds/ringback.wav');
+
+// Every tone keeps the audio session active when it stops. On iPhone, expo-audio otherwise
+// deactivates the app's one shared audio session 0.1 s after a player pauses. Stopping the
+// ring-back the moment the other side answered then shut down the call's microphone, and
+// the other side heard nothing from the iPhone (2026-12-06). LiveKit owns the session.
+export const TONE_OPTIONS = {keepAudioSessionActive: true} as const;
 let player: AudioPlayer | null = null;
 let watch: ReturnType<typeof setInterval> | null = null;
 
@@ -41,7 +47,7 @@ export function ringBack(on: boolean) {
   }
   if (player) return;
   try {
-    player = createAudioPlayer(TONE);
+    player = createAudioPlayer(TONE, TONE_OPTIONS);
     player.loop = true;
     player.volume = 0.8;
     player.play();
@@ -76,7 +82,7 @@ export function busyTone(on = true) {
   if (!on) return;
   try {
     setAudioModeAsync({interruptionMode: 'mixWithOthers', playsInSilentMode: true}).catch(() => {});
-    const player = createAudioPlayer(BUSY);
+    const player = createAudioPlayer(BUSY, TONE_OPTIONS);
     busyPlayer = player;
     player.volume = 0.8;
     player.play();
