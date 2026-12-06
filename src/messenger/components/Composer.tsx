@@ -54,6 +54,7 @@ import {PhotoReview} from '../photo/PhotoReview';
 import {isPhoto} from '../photo/files';
 import {onHandOver, takeHandOver, type Shared} from '../share/inbox';
 import {dirStyle, inputAlign, mirror, t, type StringKey} from '../i18n';
+import {emojify} from './Emoji';
 
 export type PickedFile = {
   uri: string;
@@ -487,7 +488,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 ? t('sticker')
                 : target.kind === 'location'
                 ? t('preview.location')
-                : target.body || target.file?.name || t('attachment')}
+                : emojify(target.body || target.file?.name || t('attachment'), 13)}
             </Text>
           </View>
           {!editing ? <ReplyThumb m={target} /> : null}

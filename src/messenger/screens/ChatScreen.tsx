@@ -67,6 +67,7 @@ import {
   selectionKey,
   unsent,
 } from '../selection';
+import {emojify} from '../components/Emoji';
 
 type Row = {
   key: string;
@@ -1128,7 +1129,7 @@ export function ChatScreen({
                         .react(m, e)
                         .catch(error => Alert.alert(t('app.name'), error.message));
                     }}>
-                    <Text style={styles.quickEmoji}>{e}</Text>
+                    <Text style={styles.quickEmoji}>{emojify(e, 25)}</Text>
                   </Pressable>
                 ))}
                 <Pressable
