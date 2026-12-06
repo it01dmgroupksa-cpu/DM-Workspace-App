@@ -963,14 +963,18 @@ const S = {
   ],
 
   // ---- app updates (AppUpdatePrompt, appInstaller.ts) ----
-  'update.downloading': ['Downloading the update…', 'جارٍ تنزيل التحديث…'],
+  'update.downloading': ['Downloading…', 'جارٍ التنزيل…'],
+  'update.progress': ['{percent}%  ·  {got} of {total} MB', '{percent}%  ·  {got} من {total} ميجابايت'],
+  'update.opening': ['Opening the installer…', 'جارٍ فتح أداة التثبيت…'],
+  'update.browser.busy': ['Downloading in browser…', 'جارٍ التنزيل في المتصفح…'],
+  'update.again': ['Download again', 'تنزيل مرة أخرى'],
   'update.allow.source': [
     'Turn on "Allow from this source" for {app}, then come back. The update continues by itself.',
     'فعّل "السماح من هذا المصدر" لتطبيق {app}، ثم عُد. سيكمل التحديث تلقائياً.',
   ],
   'update.in.browser': [
-    'The update is downloading in your browser. When it finishes, open the file and tap Install.',
-    'يتم تنزيل التحديث في المتصفح. عند انتهائه، افتح الملف واضغط تثبيت.',
+    'The download ({n} MB) started in your browser. It can take a few minutes; watch the notification bar. When it finishes, tap the download and choose Install. No need to tap Update again.',
+    'بدأ التنزيل ({n} ميجابايت) في المتصفح. قد يستغرق بضع دقائق؛ تابع شريط الإشعارات. عند انتهائه، اضغط على الملف واختر تثبيت. لا حاجة للضغط على تحديث مرة أخرى.',
   ],
   'update.installer.failed': ["Couldn't open the installer. Try again.", 'تعذّر فتح أداة التثبيت. حاول مرة أخرى.'],
   'update.title': ['Update application', 'تحديث التطبيق'],

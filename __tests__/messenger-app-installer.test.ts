@@ -17,6 +17,7 @@ jest.mock('react-native', () => ({
 }));
 
 const mockFiles = new Map<string, string>(); // path -> sha256 of its content
+let mockProgressSteps: [number | string, number | string][] = []; // what the download reports as it goes
 const mockFetch = jest.fn(async (_path: string): Promise<{status: number; sha: string}> => ({status: 200, sha: 'a'.repeat(64)}));
 jest.mock('react-native-blob-util', () => ({
   fs: {
@@ -31,15 +32,35 @@ jest.mock('react-native-blob-util', () => ({
     },
   },
   config: ({path}: {path: string}) => ({
-    fetch: async () => {
-      const r = await mockFetch(path);
-      mockFiles.set(path, r.sha);
-      return {info: () => ({status: r.status})};
+    // Like blob-util's StatefulPromise: .progress() registers the listener, then the download runs.
+    fetch: () => {
+      let onProgress: ((received: number | string, total: number | string) => void) | null = null;
+      const done = Promise.resolve().then(async () => {
+        for (const [got, total] of mockProgressSteps) onProgress?.(got, total);
+        const r = await mockFetch(path);
+        mockFiles.set(path, r.sha);
+        return {info: () => ({status: r.status})};
+      });
+      return Object.assign(done, {
+        progress: (_config: unknown, fn: typeof onProgress) => {
+          onProgress = fn;
+          return done;
+        },
+      });
     },
   }),
 }));
 
-import {downloadUpdate, installedApp, installUpdate, isNewer, versionLabel, type AppOffer} from '../src/messenger/appInstaller';
+import {
+  downloadProgress,
+  downloadUpdate,
+  installedApp,
+  installUpdate,
+  isNewer,
+  versionLabel,
+  watchDownload,
+  type AppOffer,
+} from '../src/messenger/appInstaller';
 
 const SHA = 'a'.repeat(64);
 const offer = (versionCode = 2, over: Partial<AppOffer> = {}): AppOffer => ({
@@ -60,6 +81,7 @@ beforeEach(() => {
   mockFiles.clear();
   mockFetch.mockClear();
   mockOpenURL.mockClear();
+  mockProgressSteps = [];
 });
 
 describe('which app version is installed', () => {
@@ -116,6 +138,62 @@ describe('downloading the update', () => {
     mockFetch.mockImplementationOnce(async () => ({status: 401, sha: ''}));
     await expect(downloadUpdate(offer(3))).rejects.toThrow(/401/);
     expect(mockFiles.size).toBe(0);
+  });
+});
+
+describe('download progress (so the person sees it moving and does not tap again)', () => {
+  const MB = 1024 * 1024;
+  it('reports each step to whoever is watching, then stops', async () => {
+    mockProgressSteps = [
+      [10 * MB, 100 * MB],
+      ['50000000', '104857600'], // blob-util can report numbers as strings
+    ];
+    const seen: (ReturnType<typeof downloadProgress> | null)[] = [];
+    const stop = watchDownload(p => seen.push(p as any));
+    await downloadUpdate(offer(3));
+    stop();
+    // At once "0 of 100 MB" (the offered size), then each step as it arrives.
+    expect(seen.slice(0, 3)).toEqual([
+      {received: 0, total: 100 * MB},
+      {received: 10 * MB, total: 100 * MB},
+      {received: 50000000, total: 104857600},
+    ]);
+    expect(seen[seen.length - 1]).toBeNull(); // finished: no download under way
+  });
+  it('uses the offered size when the server does not say how big the file is', async () => {
+    mockProgressSteps = [[25 * MB, -1]];
+    const seen: any[] = [];
+    const stop = watchDownload(p => seen.push(p));
+    await downloadUpdate(offer(3));
+    stop();
+    expect(seen).toContainEqual({received: 25 * MB, total: 100 * MB});
+  });
+  it('a second watcher (the prompt, opened while the Wi-Fi download runs) gets the latest step at once', async () => {
+    let release!: () => void;
+    mockFetch.mockImplementationOnce(() => new Promise(r => (release = () => r({status: 200, sha: SHA}))) as any);
+    mockProgressSteps = [[40 * MB, 100 * MB]];
+    const running = downloadUpdate(offer(3));
+    await new Promise(r => setTimeout(r, 0));
+    const seen: any[] = [];
+    const stop = watchDownload(p => seen.push(p));
+    expect(seen).toEqual([{received: 40 * MB, total: 100 * MB}]);
+    // Tapping Update meanwhile joins the same download instead of starting another.
+    const again = downloadUpdate(offer(3));
+    release();
+    expect(await running).toBe(await again);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    stop();
+  });
+  it('turns a step into a percentage and megabytes', () => {
+    expect(downloadProgress({received: 35 * MB, total: 100 * MB})).toEqual({
+      received: 35 * MB,
+      total: 100 * MB,
+      percent: 35,
+      gotMb: 35,
+      totalMb: 100,
+    });
+    expect(downloadProgress({received: 0, total: 0}).percent).toBe(0);
+    expect(downloadProgress({received: 120, total: 100}).percent).toBe(100);
   });
 });
 
