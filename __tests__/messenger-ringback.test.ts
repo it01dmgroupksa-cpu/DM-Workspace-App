@@ -13,8 +13,8 @@ jest.mock('react-native', () => ({
   },
 }));
 jest.mock('expo-audio', () => ({
-  createAudioPlayer: jest.fn(() => {
-    const p: any = {playing: false, loop: false, volume: 1, removed: false};
+  createAudioPlayer: jest.fn((_source: any, options?: any) => {
+    const p: any = {playing: false, loop: false, volume: 1, removed: false, options};
     p.play = jest.fn(() => (p.playing = true));
     p.pause = jest.fn(() => (p.playing = false));
     p.remove = jest.fn(() => (p.removed = true));
@@ -95,6 +95,16 @@ describe('ring-back tone', () => {
     busyTone();
     busyTone(false);
     expect(mockPlayers[1].removed).toBe(true);
+  });
+
+  it("never ends the call's audio session when a tone stops (iPhone caller was unheard)", () => {
+    // On iPhone, expo-audio deactivates the shared audio session when a player pauses,
+    // unless it keeps it active. Stopping the ring-back as the other side answers then
+    // shut down the call's microphone: the other side heard nothing.
+    ringBack(true);
+    busyTone();
+    for (const p of mockPlayers) expect(p.options).toEqual(expect.objectContaining({keepAudioSessionActive: true}));
+    busyTone(false);
   });
 
   it('never throws when the player cannot be made', () => {

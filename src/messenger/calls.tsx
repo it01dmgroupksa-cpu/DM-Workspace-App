@@ -30,7 +30,7 @@ import {
   type AudioPlayer,
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
-import {beforeCallAudio, busyTone, ringBack, shouldRingBack} from './ringback';
+import {beforeCallAudio, busyTone, ringBack, shouldRingBack, TONE_OPTIONS} from './ringback';
 import {
   OUTCOME_MS,
   outgoingEnd,
@@ -156,7 +156,7 @@ function ring(on: boolean, callId?: string) {
     }
     if (ringer) return;
     setAudioModeAsync({playsInSilentMode: false}).catch(() => {});
-    ringer = createAudioPlayer(require('./sounds/ring.wav'));
+    ringer = createAudioPlayer(require('./sounds/ring.wav'), TONE_OPTIONS);
     ringer.loop = true;
     ringer.play();
   } catch {
