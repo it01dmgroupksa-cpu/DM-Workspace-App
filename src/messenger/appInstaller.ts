@@ -66,6 +66,32 @@ export const apkPath = (offer: AppOffer) => `${folder()}/durar-${offer.versionCo
 
 let downloading: Promise<string> | null = null;
 
+/* Download progress, for the "Update application" prompt: 100 MB on mobile data takes minutes,
+   and with only a spinner people thought nothing was happening and tapped again. One download
+   runs at a time (a second downloadUpdate joins it), so its progress is kept here and every
+   watcher, including a prompt opened after the Wi-Fi download started, sees the latest step.
+   null: no download under way. */
+export type Progress = {received: number; total: number};
+let current: Progress | null = null;
+const watchers = new Set<(p: Progress | null) => void>();
+const report = (p: Progress | null) => {
+  current = p;
+  for (const w of watchers) w(p);
+};
+export function watchDownload(fn: (p: Progress | null) => void): () => void {
+  watchers.add(fn);
+  if (current) fn(current);
+  return () => {
+    watchers.delete(fn);
+  };
+}
+// "35%  ·  35 of 100 MB"
+export function downloadProgress(p: Progress) {
+  const percent = p.total > 0 ? Math.min(100, Math.floor((p.received / p.total) * 100)) : 0;
+  const mb = (n: number) => Math.round(n / 1024 / 1024);
+  return {...p, percent, gotMb: mb(p.received), totalMb: mb(p.total)};
+}
+
 // The verified APK's path. Reuses a finished download; drops older or broken ones.
 export async function downloadUpdate(offer: AppOffer): Promise<string> {
   if (downloading) return downloading;
@@ -77,7 +103,13 @@ export async function downloadUpdate(offer: AppOffer): Promise<string> {
       if (`${folder()}/${name}` !== path) await fs.unlink(`${folder()}/${name}`).catch(() => {});
     if ((await fs.exists(path)) && (await fs.hash(path, 'sha256')) === offer.sha256) return path;
     await fs.unlink(path).catch(() => {});
-    const res = await RNBlobUtil.config({path, timeout: 30 * 60_000}).fetch('GET', offer.url);
+    report({received: 0, total: offer.size});
+    const res = await RNBlobUtil.config({path, timeout: 30 * 60_000})
+      .fetch('GET', offer.url)
+      .progress({interval: 250}, (received, total) => {
+        const t = Number(total);
+        report({received: Number(received) || 0, total: t > 0 ? t : offer.size});
+      });
     const status = res.info().status;
     if (status !== 200) {
       await fs.unlink(path).catch(() => {});
@@ -93,6 +125,7 @@ export async function downloadUpdate(offer: AppOffer): Promise<string> {
     return await downloading;
   } finally {
     downloading = null;
+    report(null);
   }
 }
 

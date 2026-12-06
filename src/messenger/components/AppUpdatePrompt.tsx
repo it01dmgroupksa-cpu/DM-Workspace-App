@@ -5,11 +5,14 @@ import {BRAND} from '../config';
 import {useMessenger} from '../store';
 import {
   clearDownloads,
+  downloadProgress,
   downloadUpdate,
   installedApp,
   installUpdate,
   isNewer,
+  watchDownload,
   type Installed,
+  type Progress,
 } from '../appInstaller';
 import {appName, offerName} from '../../appName';
 import {dirStyle, t} from '../i18n';
@@ -17,6 +20,12 @@ import {dirStyle, t} from '../i18n';
 // A failed background download tries again this much later (then at the next start).
 const RETRY_MS = 5 * 60_000;
 const MAX_TRIES = 3;
+// After Update opens Android's installer, the button stays busy this long: the installer takes a
+// moment to appear, and a second tap meanwhile would open it twice.
+const OPENING_MS = 6_000;
+// The first builds (no updater) download in the browser, which shows nothing in this app: Update
+// stays locked this long ("Downloading in browser…") so a second tap doesn't start another 100 MB.
+export const BROWSER_LOCK_MS = 3 * 60_000;
 
 // "Update application": shown on Android when the panel offers a newer app (APK) and, with the
 // updater, once it has downloaded in the background on Wi-Fi (appInstaller.ts). On mobile data it
@@ -34,6 +43,12 @@ export function AppUpdatePrompt() {
   latest.current = offer;
   const waitingForPermission = useRef(false);
   const [wifi, setWifi] = useState(false);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  // When Update sent this version to the browser (first builds): {code, at}.
+  const [browser, setBrowser] = useState<{code: number; at: number} | null>(null);
+  const [, setTick] = useState(0);
+
+  useEffect(() => watchDownload(setProgress), []);
 
   useEffect(
     () =>
@@ -75,30 +90,45 @@ export function AppUpdatePrompt() {
     };
   }, [installed, code, wifi]);
 
+  const running = useRef(false);
   const install = async () => {
     const now = latest.current;
-    if (!now || !installed) return;
+    if (!now || !installed || running.current) return;
+    // Already downloading in the browser: another tap would only start it again.
+    if (browser && browser.code === now.versionCode && Date.now() - browser.at < BROWSER_LOCK_MS) return;
+    running.current = true;
     setBusy(true);
     setNote('');
+    let holdMs = 0;
     try {
       let file = path;
       if (installed.updater && !file) {
-        setNote(t('update.downloading'));
         file = await downloadUpdate(now);
         setPath(file);
-        setNote('');
       }
       const result = await installUpdate(now, installed, file);
       if (result === 'needs-permission') {
         waitingForPermission.current = true;
         setNote(t('update.allow.source', {app: appName()}));
-      } else if (result === 'browser')
-        setNote(t('update.in.browser'));
-      else if (typeof result === 'object') setNote(result.problem);
+      } else if (result === 'browser') {
+        setBrowser({code: now.versionCode, at: Date.now()});
+        setNote(t('update.in.browser', {n: Math.round(now.size / 1024 / 1024)}));
+        // Unlock "Download again" when the lock runs out.
+        setTimeout(() => setTick(n => n + 1), BROWSER_LOCK_MS + 500);
+      } else if (typeof result === 'object') setNote(result.problem);
+      else {
+        setNote(t('update.opening'));
+        holdMs = OPENING_MS;
+      }
     } catch (error: any) {
       setNote(error?.message || t('update.installer.failed'));
     } finally {
-      setBusy(false);
+      const done = () => {
+        running.current = false;
+        setBusy(false);
+      };
+      if (holdMs) setTimeout(done, holdMs);
+      else done();
     }
   };
 
@@ -115,6 +145,9 @@ export function AppUpdatePrompt() {
 
   const ready = !!installed && (!installed.updater || !!path || !wifi);
   if (!newer || !ready || later === code) return null;
+  const inBrowser = !!browser && browser.code === code && Date.now() - browser.at < BROWSER_LOCK_MS;
+  const sentToBrowser = !!browser && browser.code === code;
+  const step = busy && progress ? downloadProgress(progress) : null;
   return (
     <Modal transparent animationType="fade" visible onRequestClose={() => setLater(code)}>
       <View style={[styles.backdrop, dirStyle()]}>
@@ -126,6 +159,16 @@ export function AppUpdatePrompt() {
             {t('update.keeps')}
           </Text>
           {offer.notes ? <Text style={styles.notes}>{offer.notes}</Text> : null}
+          {step ? (
+            <View accessible accessibilityRole="progressbar" accessibilityValue={{min: 0, max: 100, now: step.percent}}>
+              <View style={styles.track}>
+                <View style={[styles.bar, {width: `${step.percent}%`}]} />
+              </View>
+              <Text style={styles.progress}>
+                {t('update.progress', {percent: step.percent, got: step.gotMb, total: step.totalMb})}
+              </Text>
+            </View>
+          ) : null}
           {note ? <Text style={styles.note}>{note}</Text> : null}
           <View style={styles.actions}>
             <Pressable
@@ -136,10 +179,23 @@ export function AppUpdatePrompt() {
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              disabled={busy}
+              accessibilityState={{disabled: busy || inBrowser, busy}}
+              disabled={busy || inBrowser}
               onPress={install}
-              style={({pressed}) => [styles.button, styles.primary, pressed && styles.pressed]}>
-              {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.update}>{t('update.now')}</Text>}
+              style={({pressed}) => [styles.button, styles.primary, (busy || inBrowser) && styles.waiting, pressed && styles.pressed]}>
+              {busy && !step ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.update}>
+                  {step
+                    ? t('update.downloading')
+                    : inBrowser
+                      ? t('update.browser.busy')
+                      : sentToBrowser
+                        ? t('update.again')
+                        : t('update.now')}
+                </Text>
+              )}
             </Pressable>
           </View>
         </View>
@@ -158,6 +214,10 @@ const styles = StyleSheet.create({
   actions: {flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 6},
   button: {minWidth: 96, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10, alignItems: 'center'},
   primary: {backgroundColor: BRAND.navy},
+  waiting: {opacity: 0.6},
+  track: {height: 6, borderRadius: 3, backgroundColor: '#e4e8eb', overflow: 'hidden'},
+  bar: {height: 6, borderRadius: 3, backgroundColor: BRAND.navy},
+  progress: {fontSize: 13, color: '#54656f', marginTop: 6},
   pressed: {opacity: 0.7},
   later: {fontSize: 15, fontWeight: '600', color: BRAND.navy},
   update: {fontSize: 15, fontWeight: '700', color: '#fff'},
