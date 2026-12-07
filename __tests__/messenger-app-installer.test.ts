@@ -100,6 +100,13 @@ describe('which app version is installed', () => {
     mockPlatform.OS = 'ios';
     expect(await installedApp()).toBeNull();
   });
+  it('marks a Google Play install, which is never offered an APK', async () => {
+    mockNative.appVersion = async () => ({versionCode: 4, versionName: '1.3', store: true});
+    mockNative.installUpdate = async () => true;
+    const v = await installedApp();
+    expect(v).toEqual({versionCode: 4, versionName: '1.3', updater: false, store: true});
+    expect(isNewer(offer(5), v)).toBe(false);
+  });
 });
 
 describe('which offer is newer', () => {

@@ -1,0 +1,8 @@
+<!-- Google Play build only (productFlavors play): removes what Play doesn't allow this app. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- Play updates the app; an app from Play may not install updates itself. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <!-- Play allows the direct exemption prompt only for a few kinds of app; the Call check
+         opens the battery settings list instead (DmCallsModule.requestBatteryExemption). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:node="remove" />
+</manifest>

@@ -9,7 +9,7 @@ import {AppState} from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {ERP_ORIGIN} from './config';
-import {callKit} from './callKit';
+import {nativeCalls} from './nativeCalls';
 import {callActive, onCallActiveChange} from './callActive';
 import {
   OtpError,
@@ -113,7 +113,8 @@ export async function erpCall<T = any>(
   return {message: json.message as T, response, body: json};
 }
 // The server's clock against this phone's, from a reply's Date header (to the second):
-// iPhone's CallKit judges a late ring by it, so a phone with a wrong clock still rings.
+// CallKit (iPhone) and the call push (Android) judge a late ring by it, so a phone with a
+// wrong clock still rings.
 let clockLearnedAt = 0;
 function learnClock(response: Response) {
   const now = Date.now();
@@ -121,7 +122,7 @@ function learnClock(response: Response) {
   const server = Date.parse(response.headers?.get?.('date') ?? '');
   if (!Number.isFinite(server)) return;
   clockLearnedAt = now;
-  callKit.setClockOffset(server - now);
+  nativeCalls.setClockOffset(server - now);
 }
 export function errorText(body: any, status: number) {
   let detail = '';

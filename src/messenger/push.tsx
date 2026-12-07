@@ -221,7 +221,7 @@ async function deviceInfo() {
   const app = await installedApp();
   return {
     ...(deviceId ? {deviceId} : {}),
-    ...(app?.updater ? {appVersion: versionLabel(app)} : {}),
+    ...(app?.updater || app?.store ? {appVersion: versionLabel(app)} : {}),
     ...(Device.modelName ? {model: Device.modelName.slice(0, 80)} : {}),
     // Which app update this phone runs (the panel's App updates page).
     ...updateInfo(),

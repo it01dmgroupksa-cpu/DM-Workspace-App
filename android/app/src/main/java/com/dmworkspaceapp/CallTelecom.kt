@@ -21,7 +21,9 @@ import java.util.concurrent.ConcurrentHashMap
  * Tells Android's Telecom about each call (a "self-managed" call, as WhatsApp does), so:
  *  - a Bluetooth headset, car or watch can answer and hang up,
  *  - a normal phone call arriving mid-call is handled by the system as call waiting,
- *  - the speaker / earpiece / Bluetooth choice goes through the system.
+ *  - the speaker / earpiece / Bluetooth choice goes through the system,
+ *  - mute from a headset, car or watch, and "Hold & Accept" on a phone call, reach the
+ *    call screen (events DmCallsMute and DmCallsHold: "<callId>:1" or "<callId>:0").
  *
  * The call itself (LiveKit) and its screen stay in JavaScript; this only mirrors it.
  * Everything here is best effort: if Telecom refuses, the call carries on without it.
@@ -42,6 +44,8 @@ object CallTelecom {
     @Volatile var current: CallEndpointCompat? = null
     // The Speaker button's choice; null until it is pressed (the system's own default).
     @Volatile var speaker: Boolean? = null
+    // Put on hold by the system (another call answered with "Hold & Accept").
+    @Volatile var held = false
     val done = CompletableDeferred<Unit>()
   }
 
@@ -82,7 +86,8 @@ object CallTelecom {
       address = Uri.fromParts("dmworkspace", callId, null),
       direction = if (incoming) CallAttributesCompat.DIRECTION_INCOMING else CallAttributesCompat.DIRECTION_OUTGOING,
       callType = if (video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
-      callCapabilities = 0, // no hold
+      // Hold: the call screen turns the microphone and camera off while held (calls.tsx).
+      callCapabilities = CallAttributesCompat.SUPPORTS_SET_INACTIVE,
     )
     val app = context.applicationContext
     scope.launch {
@@ -91,10 +96,30 @@ object CallTelecom {
           attributes,
           onAnswer = { _ -> systemAnswered(app, callId) },
           onDisconnect = { _ -> systemHungUp(app, callId) },
-          onSetActive = {},
-          onSetInactive = {},
+          onSetActive = {
+            if (live.held) {
+              live.held = false
+              DmCallsModule.emit("DmCallsHold", "$callId:0")
+            }
+          },
+          onSetInactive = {
+            live.held = true
+            DmCallsModule.emit("DmCallsHold", "$callId:1")
+          },
         ) {
           live.control = this
+          // Mute from a headset, car or watch (the first value is the state the call
+          // started with, not a press).
+          launch {
+            var first = true
+            isMuted.collect { muted ->
+              if (first) {
+                first = false
+                return@collect
+              }
+              DmCallsModule.emit("DmCallsMute", "$callId:${if (muted) 1 else 0}")
+            }
+          }
           launch {
             availableEndpoints.collect {
               live.endpoints = it

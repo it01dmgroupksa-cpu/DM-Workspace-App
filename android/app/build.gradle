@@ -22,6 +22,8 @@ react {
     enableBundleCompression = (findProperty('android.enableBundleCompression') ?: false).toBoolean()
     cliFile = new File(["node", "--print", "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })"].execute(null, rootDir).text.trim())
     bundleCommand = "export:embed"
+    // Two kinds of build (productFlavors below): debug builds of both load JS from Metro.
+    debuggableVariants = ["directDebug", "playDebug"]
 
     /* Folders */
     //   The root of your project, i.e. where "package.json" lives. Default is '..'
@@ -103,8 +105,8 @@ android {
         applicationId "com.dmworkspaceapp"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "1.2"
+        versionCode 4
+        versionName "1.3"
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
     signingConfigs {
@@ -121,6 +123,21 @@ android {
                 keyAlias releaseSigningProperties.keyAlias
                 keyPassword releaseSigningProperties.keyPassword
             }
+        }
+    }
+    // direct: the APK published on the panel's App updates page (updates itself).
+    // play:   the Google Play build (.aab): Play updates it, so it has no in-app updater and
+    //         doesn't ask for permissions Play restricts (Install unknown apps, the direct
+    //         battery-exemption prompt). Same app id and signing key, so either replaces the other.
+    flavorDimensions "store"
+    productFlavors {
+        direct {
+            dimension "store"
+            buildConfigField "boolean", "PLAY_STORE", "false"
+        }
+        play {
+            dimension "store"
+            buildConfigField "boolean", "PLAY_STORE", "true"
         }
     }
     buildTypes {

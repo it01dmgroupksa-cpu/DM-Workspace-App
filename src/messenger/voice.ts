@@ -19,11 +19,12 @@ import type {FileInfo, Message} from './types';
 //
 // Earpiece: Android and iPhone can play through the earpiece (expo-audio's
 // shouldRouteThroughEarpiece; iPhone needs the record-capable session for it, nothing is
-// recorded). The person can pick speaker or earpiece on the playing note. On iPhone it also
-// switches by itself: held to the ear, a playing note moves to the earpiece (the screen goes
-// dark), and back to the speaker when lowered (raise to listen, DmCallKit's proximity
-// sensor). On Android the screen goes dark at the ear while the earpiece is on (the call
-// screen's proximity lock, DmCallsModule.setProximity).
+// recorded). The person can pick speaker or earpiece on the playing note. It also switches
+// by itself: held to the ear, a playing note moves to the earpiece (the screen goes dark),
+// and back to the speaker when lowered (raise to listen: DmCallKit's proximity sensor on
+// iPhone, DmCallsModule.watchProximity on Android builds from versionCode 4). On Android the
+// screen goes dark at the ear while the earpiece is on (the call screen's proximity lock,
+// DmCallsModule.setProximity).
 //
 // During a call a note plays too, quietly through the call's own audio (whatever the call
 // uses: earpiece, speaker, AirPods); the call's audio settings are left alone.
@@ -69,15 +70,15 @@ let earpiece = false;
 let routed = false; // our earpiece audio mode is on
 let holdingProximity = false;
 let inCall = false;
-// iPhone raise to listen: the proximity sensor is on while a note plays; `autoEar` is set
+// Raise to listen: the proximity sensor is watched while a note plays; `autoEar` is set
 // when the earpiece was chosen by the sensor, not the person.
 let stopRaise: (() => void) | null = null;
 let autoEar = false;
 function raiseToListen(on: boolean) {
   const listen = nativeCalls.onProximity;
-  if (Platform.OS !== 'ios' || !listen) return;
+  if (!listen) return;
   if (on && !stopRaise) {
-    nativeCalls.setProximity(true);
+    nativeCalls.watchProximity(true);
     stopRaise = listen(near => {
       if (near && !earpiece) {
         autoEar = true;
@@ -90,7 +91,7 @@ function raiseToListen(on: boolean) {
   } else if (!on && stopRaise) {
     stopRaise();
     stopRaise = null;
-    nativeCalls.setProximity(false);
+    nativeCalls.watchProximity(false);
     if (autoEar) {
       autoEar = false;
       earpiece = false;

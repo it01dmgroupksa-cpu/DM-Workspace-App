@@ -89,6 +89,11 @@
         android:name=".OngoingCallService"
         android:exported="false"
         android:foregroundServiceType="phoneCall|microphone|camera" />
+      <!-- expo-audio: a locked voice note keeps recording with the screen off (recording.ts). -->
+      <service
+        android:name="expo.modules.audio.service.AudioRecordingService"
+        android:exported="false"
+        android:foregroundServiceType="microphone" />
       <activity
         android:name=".MainActivity"
         android:supportsPictureInPicture="true"
