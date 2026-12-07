@@ -247,7 +247,7 @@ describe('VoiceRecorder', () => {
   it('warns near the limit', async () => {
     await mount();
     await hold();
-    await wait(200, 15 * 60 - 20);
+    await wait(200, 30 * 60 - 20);
     expect(texts()).toContain('0:20 left');
   });
 });

@@ -38,8 +38,8 @@ export function keepLink(url: string | null | undefined): string | null {
   return chat;
 }
 
-// CallKit's Answer / hang-up actions: kept for PushBridge. Returns the chat of a newly
-// answered call (a hang-up opens nothing).
+// CallKit's Answer / hang-up / call-back actions: kept for PushBridge. Returns the chat of
+// a newly answered or called-back call (a hang-up opens nothing).
 export function keepActions(list: CallKitAction[]): string | null {
   let chat: string | null = null;
   for (const a of list) {
@@ -47,7 +47,11 @@ export function keepActions(list: CallKitAction[]): string | null {
     if (!a?.callId || seen.has(key)) continue;
     seen.add(key);
     actions.push(a);
-    if (a.event === 'DmCallKitAnswer' && a.conversationId) chat = a.conversationId;
+    if (
+      (a.event === 'DmCallKitAnswer' || a.event === 'DmCallKitStart') &&
+      a.conversationId
+    )
+      chat = a.conversationId;
   }
   return chat;
 }

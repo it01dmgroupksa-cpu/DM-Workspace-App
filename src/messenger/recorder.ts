@@ -8,7 +8,7 @@
 
 // The longest voice note. Nothing on the panel depends on it (the file limit is 100 MB; at
 // 128 kbit/s, 15 minutes is about 15 MB).
-export const MAX_SECONDS = 15 * 60;
+export const MAX_SECONDS = 30 * 60;
 // The recording bar warns this long before the limit.
 export const WARN_SECONDS = 30;
 // Shorter than this (a tap, or under a second of sound) is not sent: a hint shows instead.

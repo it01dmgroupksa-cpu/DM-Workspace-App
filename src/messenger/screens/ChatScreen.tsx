@@ -758,7 +758,22 @@ export function ChatScreen({
       {text: t('delete.me'), style: 'destructive', onPress: () => run(false)},
       {text: t('cancel'), style: 'cancel'},
     ];
-    Alert.alert(t('delete.messages.q', {n}), undefined, buttons);
+    // My own messages, too old to delete for everyone: say why the choice isn't there.
+    const tooOld =
+      !everyone &&
+      !c!.left &&
+      messages.some(m => m.sender === me && !m.deleted && !unsent(m)) &&
+      canDeleteForEveryone(
+        messages.filter(m => m.sender === me),
+        me,
+        Infinity,
+        false,
+      );
+    Alert.alert(
+      t('delete.messages.q', {n}),
+      tooOld ? t('delete.everyone.too.old', {n: limits.deleteForAllHours}) : undefined,
+      buttons,
+    );
   }
   // One after another. A message not sent yet is only on this phone: it is cancelled.
   async function removeAll(messages: Message[], everyone: boolean) {
@@ -841,6 +856,14 @@ export function ChatScreen({
           setReplyTo(null);
           setEditing(m);
         },
+      });
+    else if (!c!.left && canEdit(m, me, Infinity))
+      // Too old to edit: the option stays, and says why instead of vanishing.
+      items.push({
+        label: t('edit'),
+        icon: 'create-outline',
+        onPress: () =>
+          Alert.alert(t('edit'), t('edit.too.old', {n: limits.editMinutes})),
       });
     if (mine)
       items.push({
@@ -1144,6 +1167,22 @@ export function ChatScreen({
                 </Pressable>
               </View>
             </View>
+          ) : null}
+          {/* New messages that came while reading back: a pill says how many, so nobody
+              thinks they didn't arrive. */}
+          {(!atBottom || th.newer) && c.unread ? (
+            <Pressable
+              style={styles.newPill}
+              accessibilityLabel={t('new.messages.below', {n: c.unread})}
+              onPress={async () => {
+                if (th.newer) await messenger.loadMessages(id);
+                list.current?.scrollToOffset({offset: 0, animated: true});
+              }}>
+              <Ionicons name="arrow-down" size={15} color="#fff" />
+              <Text style={styles.newPillText}>
+                {t('new.messages.below', {n: c.unread})}
+              </Text>
+            </Pressable>
           ) : null}
           {!atBottom || th.newer ? (
             <Pressable
@@ -1546,6 +1585,23 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.15,
     shadowRadius: 3,
   },
+  newPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    bottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: BRAND.accent,
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 3,
+  },
+  newPillText: {color: '#fff', fontSize: 13, fontWeight: '700'},
   downBadge: {
     position: 'absolute',
     top: -6,

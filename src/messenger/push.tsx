@@ -221,7 +221,7 @@ async function deviceInfo() {
   const app = await installedApp();
   return {
     ...(deviceId ? {deviceId} : {}),
-    ...(app?.updater ? {appVersion: versionLabel(app)} : {}),
+    ...(app?.updater || app?.store ? {appVersion: versionLabel(app)} : {}),
     ...(Device.modelName ? {model: Device.modelName.slice(0, 80)} : {}),
     // Which app update this phone runs (the panel's App updates page).
     ...updateInfo(),
@@ -522,6 +522,14 @@ export function PushBridge() {
         conversationId: action.conversationId,
         video: action.video,
       };
+      // A call back from the Phone app's Recents (or Siri).
+      if (action.event === 'DmCallKitStart') {
+        if (action.conversationId) {
+          openChat(action.conversationId);
+          callsRef.current.start(action.conversationId, !!action.video);
+        }
+        return;
+      }
       if (action.event === 'DmCallKitAnswer') {
         if (
           await respondToCall(

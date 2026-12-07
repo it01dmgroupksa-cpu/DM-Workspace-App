@@ -16,7 +16,7 @@ Pod::Spec.new do |s|
   s.dependency 'LiveKitWebRTC'
   # Video calls' "Touch up" (DmBeautyProcessor.m) registers as a WebRTC video effect.
   s.dependency 'livekit-react-native-webrtc'
-  s.frameworks = 'CallKit', 'PushKit', 'AVFoundation', 'CoreImage', 'CoreVideo'
+  s.frameworks = 'CallKit', 'PushKit', 'AVFoundation', 'CoreImage', 'CoreVideo', 'Intents', 'CryptoKit'
 
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
   s.source_files = '**/*.{h,m,mm,swift}'

@@ -9,6 +9,8 @@ import {AppState} from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {ERP_ORIGIN} from './config';
+import {nativeCalls} from './nativeCalls';
+import {callActive, onCallActiveChange} from './callActive';
 import {
   OtpError,
   TwoFactorNeeded,
@@ -58,9 +60,10 @@ export function sessionReady(timeoutMs = 10_000): Promise<Session | null> {
     whenKnown.add(done);
   });
 }
+// A phone clock behind the sign-in time (set wrong, or a dead battery reset it) is not a
+// reason to sign out: the server still ends a session it no longer accepts.
 export const expired = (s: Session, now = Date.now()) =>
-  now - s.signedInAt > SESSION_DAYS * 86_400_000 ||
-  now < s.signedInAt - 86_400_000;
+  now - s.signedInAt > SESSION_DAYS * 86_400_000;
 // Push unregistering and the like, while the session can still make requests.
 export function onBeforeSignOut(fn: (wipe: boolean) => Promise<void>) {
   beforeSignOut.add(fn);
@@ -98,6 +101,7 @@ export async function erpCall<T = any>(
       body: JSON.stringify(sid ? {...body, sid} : body),
       signal: controller.signal,
     });
+    learnClock(response);
     json = await response.json().catch(() => ({}));
   } catch {
     throw new ErpError('No connection. Check your network.', 0);
@@ -107,6 +111,18 @@ export async function erpCall<T = any>(
   if (!response.ok || json.exc || json.exc_type)
     throw new ErpError(errorText(json, response.status), response.status, json);
   return {message: json.message as T, response, body: json};
+}
+// The server's clock against this phone's, from a reply's Date header (to the second):
+// CallKit (iPhone) and the call push (Android) judge a late ring by it, so a phone with a
+// wrong clock still rings.
+let clockLearnedAt = 0;
+function learnClock(response: Response) {
+  const now = Date.now();
+  if (now - clockLearnedAt < 10 * 60_000) return;
+  const server = Date.parse(response.headers?.get?.('date') ?? '');
+  if (!Number.isFinite(server)) return;
+  clockLearnedAt = now;
+  nativeCalls.setClockOffset(server - now);
 }
 export function errorText(body: any, status: number) {
   let detail = '';
@@ -284,8 +300,9 @@ export function ChatSessionProvider({children}: {children: React.ReactNode}) {
   }, [signOut]);
 
   // Monthly sign-out, checked on start, on returning to the app and every hour.
+  // Never in the middle of a call: it waits until the call is over.
   const check = useCallback(() => {
-    if (current && expired(current))
+    if (current && expired(current) && !callActive())
       signOut(
         `For security, Messenger asks for your password every ${SESSION_DAYS} days. Sign in again.`,
       );
@@ -330,9 +347,12 @@ export function ChatSessionProvider({children}: {children: React.ReactNode}) {
       state => state === 'active' && check(),
     );
     const timer = setInterval(check, 3_600_000);
+    // A sign-out held back for a call happens when the call ends.
+    const stopCall = onCallActiveChange(() => !callActive() && check());
     return () => {
       sub.remove();
       clearInterval(timer);
+      stopCall();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

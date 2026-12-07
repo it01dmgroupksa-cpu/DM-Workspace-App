@@ -12,6 +12,7 @@ import RNBlobUtil from 'react-native-blob-util';
 import {close as stopVoice} from './voice';
 import {clearDrafts} from './recorder';
 import {onBeforeSignOut} from './session';
+import {androidBuild4} from './nativeCalls';
 
 // The microphone, one recording at a time for the whole app (recorder.ts has the rules,
 // components/VoiceRecorder.tsx the screen). It lives here rather than in the chat's composer
@@ -49,6 +50,25 @@ export type Recorded = {uri: string; duration: number};
 
 // Open the microphone and record. 'granted': the system asked for the microphone just now
 // (the finger came off for its question), so nothing records yet.
+// Whether the recording now under way carries on in the background (see begin).
+let background = false;
+export const recordsInBackground = () => background;
+
+async function startRecorder(inBackground: boolean) {
+  background = false;
+  await setAudioModeAsync({
+    allowsRecording: true,
+    playsInSilentMode: true,
+    allowsBackgroundRecording: inBackground,
+  });
+  release();
+  const r = new AudioModule.AudioRecorder(platformOptions(OPTIONS));
+  recorder = r;
+  await r.prepareToRecordAsync();
+  r.record();
+  background = inBackground;
+}
+
 export function begin(): Promise<Begin> {
   return queued(async () => {
     try {
@@ -58,12 +78,19 @@ export function begin(): Promise<Begin> {
         return asked.granted ? 'granted' : 'denied';
       }
       await stopVoice(); // a voice note playing stops for the recording
-      await setAudioModeAsync({allowsRecording: true, playsInSilentMode: true});
-      release();
-      const r = new AudioModule.AudioRecorder(platformOptions(OPTIONS));
-      recorder = r;
-      await r.prepareToRecordAsync();
-      r.record();
+      // A locked recording keeps going with the screen off or in another app: iPhone's
+      // "audio" background mode; on Android expo-audio's recording service, which only
+      // builds from versionCode 4 declare (without it every recording fails), and which
+      // also needs notifications allowed. If it is refused, record in the foreground only.
+      if (Platform.OS === 'ios' || androidBuild4) {
+        try {
+          await startRecorder(true);
+          return 'recording';
+        } catch {
+          release();
+        }
+      }
+      await startRecorder(false);
       return 'recording';
     } catch {
       release();

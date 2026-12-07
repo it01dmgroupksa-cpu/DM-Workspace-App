@@ -309,7 +309,9 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
   }, []);
 
   // Leaving never sends: another screen on top, the app in the background, a call, another
-  // chat, or the chat closing. The draft shows again on coming back.
+  // chat, or the chat closing. The draft shows again on coming back. A locked (hands-free)
+  // recording carries on with the screen locked or another app open, as on WhatsApp, where
+  // the phone records in the background (recording.ts: not Android builds before 4).
   const navigation = useContext(NavigationContext);
   useEffect(() => {
     if (!navigation) return;
@@ -322,8 +324,11 @@ export const VoiceRecorder = forwardRef<VoiceRecorderHandle, Props>(function Voi
   }, [navigation]);
   useEffect(() => {
     const sub = AppState.addEventListener('change', next => {
-      if (next === 'background') fireRef.current({type: 'leave'});
-      else if (next === 'active') restore();
+      const keeps =
+        stateRef.current.phase === 'locked' && !!mic.recordsInBackground?.();
+      if (next === 'background') {
+        if (!keeps) fireRef.current({type: 'leave'});
+      } else if (next === 'active' && !keeps) restore();
     });
     return () => sub.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps

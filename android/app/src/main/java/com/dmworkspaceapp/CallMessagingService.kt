@@ -53,7 +53,7 @@ class CallMessagingService : ExpoFirebaseMessagingService() {
 
   private fun ring(push: CallPush) {
     if (!push.valid()) return Telemetry.problem("call push without a valid call or chat id: not rung")
-    if (push.expired()) {
+    if (push.expired(ServerClock.now(this))) {
       CallRegistry.settle(this, push.callId)
       return Telemetry.event("late call push ignored ${push.callId}")
     }

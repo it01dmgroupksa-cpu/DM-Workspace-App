@@ -1,4 +1,6 @@
+import {Platform} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {seal, unseal} from './box';
 import RNBlobUtil from 'react-native-blob-util';
 import {clearAvatars} from './avatarCache';
 import type {Conversation, FileInfo, Message, Person, Poll} from './types';
@@ -71,7 +73,7 @@ function write(key: string, value: string | null) {
     .then(() =>
       value === null
         ? AsyncStorage.removeItem(key)
-        : AsyncStorage.setItem(key, value),
+        : seal(value).then(sealed => AsyncStorage.setItem(key, sealed)),
     );
   chains.set(key, next);
   return next.catch(() =>
@@ -80,7 +82,7 @@ function write(key: string, value: string | null) {
 }
 async function read<T>(key: string, fallback: T): Promise<T> {
   try {
-    const raw = await AsyncStorage.getItem(key);
+    const raw = await unseal(await AsyncStorage.getItem(key));
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback; // unreadable (an older app version): start from the server
@@ -106,10 +108,21 @@ type Cached = {
   people: Person[];
   threads: string[];
 };
-// The 25 busiest chats keep their latest 40 messages; that's enough to read and reply
-// offline without filling the phone.
-const SAVED_CHATS = 25;
-const SAVED_MESSAGES = 40;
+// The 50 busiest chats keep their latest 80 messages: enough to read back and reply
+// offline in the chats people use, without filling the phone. Android builds before
+// versionCode 4 have a 6 MB store (AsyncStorage_db_size_in_MB came with 4), shared with the
+// outgoing queue and drafts: they keep the earlier 25 x 40.
+function androidSmallStore() {
+  if (Platform.OS !== 'android') return false;
+  try {
+    return !require('./nativeCalls').androidBuild4;
+  } catch {
+    return true;
+  }
+}
+const small = androidSmallStore();
+const SAVED_CHATS = small ? 25 : 50;
+const SAVED_MESSAGES = small ? 40 : 80;
 // A short fingerprint of what a record holds: the same text is not written again.
 function fingerprint(text: string) {
   let h = 5381;
@@ -141,7 +154,7 @@ export function createChatCache(user: string) {
     let raw: string | null;
     let chats: Cached | null;
     try {
-      raw = await AsyncStorage.getItem(prefix(user) + CHATS);
+      raw = await unseal(await AsyncStorage.getItem(prefix(user) + CHATS));
       chats = raw ? (JSON.parse(raw) as Cached) : null;
     } catch {
       return null; // unreadable (an older app version): start from the server
@@ -161,7 +174,8 @@ export function createChatCache(user: string) {
     } catch {
       /* the chat list alone */
     }
-    for (const [key, text] of pairs) {
+    for (const [key, stored] of pairs) {
+      const text = await unseal(stored);
       if (!text) continue;
       try {
         const list = JSON.parse(text) as Message[];

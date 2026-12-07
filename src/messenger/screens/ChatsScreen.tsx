@@ -44,13 +44,24 @@ import {
   type ChatFilter,
 } from '../format';
 import {useMessenger} from '../store';
-import {fieldAlign, isRTL, mirror, t, type StringKey} from '../i18n';
+import {
+  fieldAlign,
+  isRTL,
+  languageChoice,
+  mirror,
+  setLanguageChoice,
+  t,
+  type LanguageChoice,
+  type StringKey,
+} from '../i18n';
+import {reloadApp} from '../reload';
 import {StandaloneContext, type MessengerStack} from '../navigation';
 import {useChatSession} from '../session';
 import type {Conversation, Person} from '../types';
 import {Avatar} from '../components/Avatar';
 import {Sheet, type SheetItem} from '../components/Sheet';
 import {ConnectionBar} from '../components/ConnectionBar';
+import {NotificationsOffBar} from '../components/NotificationsOffBar';
 import {useCallHistory} from '../callHistory';
 import {CallsList} from './CallsList';
 import {NowPlaying} from '../components/NowPlaying';
@@ -441,6 +452,24 @@ export function ChatsScreen({
     />
   );
 
+  // Messenger's language, apart from the phone's if wanted; the app reloads to apply it.
+  function chooseLanguage() {
+    const pick = (next: LanguageChoice) => async () => {
+      if (next === languageChoice()) return;
+      await setLanguageChoice(next);
+      Alert.alert(t('language.title'), t('language.restart'), [
+        {text: t('ok'), onPress: () => void reloadApp()},
+      ]);
+    };
+    const mark = (c: LanguageChoice, text: string) =>
+      languageChoice() === c ? `✓ ${text}` : text;
+    Alert.alert(t('language.title'), undefined, [
+      {text: mark('phone', t('language.phone')), onPress: pick('phone')},
+      {text: mark('en', t('language.en')), onPress: pick('en')},
+      {text: mark('ar', t('language.ar')), onPress: pick('ar')},
+      {text: t('cancel'), style: 'cancel'},
+    ]);
+  }
   return (
     <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
@@ -501,6 +530,7 @@ export function ChatsScreen({
         </View>
       ) : null}
       <ConnectionBar messenger={messenger} />
+      <NotificationsOffBar />
       <NowPlaying />
       {tab === 'calls' && !archived ? (
         <CallsList messenger={messenger} history={history} onOpen={openCallChat} />
@@ -707,6 +737,11 @@ export function ChatsScreen({
             label: t('call.check'),
             icon: 'pulse-outline',
             onPress: () => navigation.navigate('Diagnostics'),
+          },
+          {
+            label: t('language.title'),
+            icon: 'language-outline',
+            onPress: chooseLanguage,
           },
           {
             label: t('sign.out.messenger'),
