@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -19,7 +19,9 @@ import {WebView} from 'react-native-webview';
 import {BRAND} from '../config';
 import {currentSession} from '../session';
 import {
+  costSheetUrl,
   decideDocument,
+  docCostSheets,
   docActions,
   docFace,
   docPdfUrl,
@@ -32,6 +34,7 @@ import {
   when,
   paymentHistoryUrl,
   receiptUrl,
+  type CostSheet,
   type DocAction,
   type DocPopup,
   type DocumentApproval,
@@ -239,6 +242,7 @@ function PopupBody({kind, a, lang}: {kind: DocPopup; a: DocumentApproval; lang: 
       </View>
     );
   }
+  if (kind === 'cost') return <CostSheets a={a} lang={lang} />;
   if (kind === 'history')
     return (
       <View>
@@ -260,6 +264,38 @@ function PopupBody({kind, a, lang}: {kind: DocPopup; a: DocumentApproval; lang: 
     );
   if (kind === 'receipt') return <Image source={{uri: receiptUrl(a.vehicle?.receipt)}} style={styles.receipt} resizeMode="contain" />;
   return null;
+}
+
+// Cost calculator: looked up when the popup opens; each QCC opens in ERP (the browser, like Payment history).
+function CostSheets({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
+  const t = documentText(lang);
+  const dir = lang === 'ar' ? styles.rtlText : null;
+  const [found, setFound] = useState<{quotations: string[]; sheets: CostSheet[]} | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    docCostSheets(a).then(
+      f => live && setFound(f),
+      (e: any) => live && setError(e?.message || t.tryAgain),
+    );
+    return () => {
+      live = false;
+    };
+  }, [a, t.tryAgain]);
+  if (error) return <Text style={[styles.red, dir]}>{error}</Text>;
+  if (!found) return <ActivityIndicator color={BRAND.accent} />;
+  if (!found.quotations.length) return <Text style={dir}>{t.noQuotation}</Text>;
+  if (!found.sheets.length) return <Text style={dir}>{t.noCost(found.quotations.join(', '))}</Text>;
+  return (
+    <View>
+      {found.sheets.map(s => (
+        <Pressable key={s.name} style={styles.line} onPress={() => Linking.openURL(costSheetUrl(s.name)).catch(() => {})} accessibilityRole="link">
+          <Text style={[styles.lineName, styles.link, dir]}>{s.name}</Text>
+          <Text style={[styles.lineMeta, dir]}>{t.costFor(s.quotation_name, s.modified ? day(s.modified) : '')}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -291,6 +327,7 @@ const styles = StyleSheet.create({
   chip: {borderWidth: 1, borderColor: BRAND.line, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 5, backgroundColor: BRAND.bg},
   chipText: {color: BRAND.text, fontSize: 12, fontWeight: '600'},
   linkChip: {alignSelf: 'flex-start', marginTop: 12},
+  link: {color: BRAND.accent},
   actions: {flexDirection: 'row', gap: 8, marginTop: 10},
   button: {backgroundColor: BRAND.accent, borderRadius: 18, paddingHorizontal: 18, paddingVertical: 8},
   buttonText: {color: '#fff', fontWeight: '600'},

@@ -6,7 +6,9 @@ jest.mock('../src/messenger/session', () => ({
   erpCall: (...args: any[]) => mockErpCall(...args),
 }));
 import {
+  costSheetUrl,
   decideDocument,
+  docCostSheets,
   docActions,
   docFace,
   docPdfUrl,
@@ -94,7 +96,6 @@ describe('document approval cards', () => {
   it('shows vehicle popups and Arabic wording', () => {
     const vehicle = order({doctype: 'Vehicle Expense Request', vehicle: {plate: '1412 KTR', category: 'Maintenance', receipt: '/private/files/r.jpg'}, lines: []});
     expect(docPopups(vehicle)).toEqual(['details', 'receipt', 'history']);
-    expect(docPopups(order())).toEqual(['items', 'account', 'pdf', 'history']);
     expect(docFace(vehicle, 'ar')[0][0]).toBe('المركبة');
   });
 
@@ -116,6 +117,40 @@ describe('document approval cards', () => {
     ]);
     await expect(decideDocument(order(), 'Reject', '  ')).rejects.toThrow('Write the reason first.');
     expect(mockErpCall).toHaveBeenCalledTimes(1);
+  });
+
+  it("a sales order finds its quotation's cost calculators; a quotation looks up its own", async () => {
+    mockErpCall.mockReset();
+    mockErpCall
+      .mockResolvedValueOnce({message: [{prevdoc_docname: 'Q-1'}, {prevdoc_docname: 'Q-1'}, {prevdoc_docname: null}, {prevdoc_docname: 'Q-2'}]})
+      .mockResolvedValueOnce({message: [{name: 'QCC-26-1', quotation_name: 'Q-1', modified: '2026-12-05 15:31:23'}]});
+    await expect(docCostSheets(order())).resolves.toEqual({
+      quotations: ['Q-1', 'Q-2'],
+      sheets: [{name: 'QCC-26-1', quotation_name: 'Q-1', modified: '2026-12-05 15:31:23'}],
+    });
+    expect(mockErpCall.mock.calls).toEqual([
+      ['frappe.client.get_list', {doctype: 'Sales Order Item', parent: 'Sales Order', filters: {parent: 'SO-DM-2026-19483'}, fields: ['prevdoc_docname'], limit_page_length: 0}, 's1'],
+      [
+        'frappe.client.get_list',
+        {doctype: 'Quotation Cost Calculator', filters: [['quotation_name', 'in', ['Q-1', 'Q-2']]], fields: ['name', 'quotation_name', 'modified'], order_by: 'modified desc', limit_page_length: 20},
+        's1',
+      ],
+    ]);
+    mockErpCall.mockReset();
+    mockErpCall.mockResolvedValueOnce({message: []});
+    await expect(docCostSheets({doctype: 'Quotation', name: 'Q-DM-2026-32322'})).resolves.toEqual({quotations: ['Q-DM-2026-32322'], sheets: []});
+    expect(mockErpCall).toHaveBeenCalledTimes(1);
+    mockErpCall.mockReset();
+    mockErpCall.mockResolvedValueOnce({message: [{prevdoc_docname: ''}]});
+    await expect(docCostSheets(order())).resolves.toEqual({quotations: [], sheets: []});
+    expect(mockErpCall).toHaveBeenCalledTimes(1); // no quotation: nothing more to ask
+    expect(costSheetUrl('QCC-26-00286')).toBe('https://dmgroup.frappe.cloud/app/quotation-cost-calculator/QCC-26-00286');
+  });
+
+  it('offers the cost calculator on sales orders and quotations only', () => {
+    expect(docPopups(order())).toEqual(['items', 'account', 'pdf', 'cost', 'history']);
+    expect(docPopups(order({doctype: 'Quotation'}))).toEqual(['items', 'account', 'pdf', 'cost', 'history']);
+    expect(docPopups(order({doctype: 'Purchase Order'}))).toEqual(['items', 'account', 'pdf', 'history']);
   });
 
   it("passes ERP's refusal on with its status", async () => {
