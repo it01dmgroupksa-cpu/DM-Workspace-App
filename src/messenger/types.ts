@@ -166,6 +166,8 @@ export type Limits = {
   travelApprover?: boolean;
   // Only the people the panel names create groups; everyone else doesn't see "New group".
   canCreateGroups?: boolean;
+  // Broadcast lists (the same people as New group): missing on an older panel, so no menu entry.
+  canBroadcast?: boolean;
 };
 
 // An approval card the CEO agent prepared: the panel's write-request view

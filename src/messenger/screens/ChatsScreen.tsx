@@ -748,6 +748,15 @@ export function ChatsScreen({
                 },
               ]
             : []),
+          ...(messenger.state.limits.canBroadcast
+            ? [
+                {
+                  label: t('broadcast.lists'),
+                  icon: 'megaphone-outline' as const,
+                  onPress: () => navigation.navigate('Broadcasts'),
+                },
+              ]
+            : []),
         ]}
       />
     </SafeAreaView>

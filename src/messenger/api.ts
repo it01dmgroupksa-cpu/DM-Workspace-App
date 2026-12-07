@@ -62,6 +62,26 @@ export async function uploadFile(
         conversationId,
       })
     ).url;
+  return uploadWith(ticketUrl, file, onProgress, onTask, resume);
+}
+// A file for a broadcast list: uploaded once (to the direct chat with the list's first
+// recipient), then the panel copies it to everyone on the list (broadcasts.send).
+export function uploadBroadcastFile(
+  listId: string,
+  file: {uri: string; name: string; mime: string; size?: number; original?: boolean; compressed?: boolean},
+  onProgress?: (fraction: number) => void,
+) {
+  const ticketUrl = async () =>
+    (await relay<{url: string}>('broadcasts.ticket', {listId})).url;
+  return uploadWith(ticketUrl, file, onProgress);
+}
+async function uploadWith(
+  ticketUrl: () => Promise<string>,
+  file: {uri: string; name: string; mime: string; size?: number; original?: boolean; compressed?: boolean},
+  onProgress?: (fraction: number) => void,
+  onTask?: (cancel: () => void) => void,
+  resume?: {uploadId?: string; onSession?: (id: string) => void},
+) {
   const hooks = {onProgress, onTask, ...resume};
   const size =
     Number(

@@ -808,6 +808,7 @@ export function createMessenger(me: string, render: () => void) {
         callsEnabled: !!boot.callsEnabled,
         travelApprover: !!boot.travelApprover,
         canCreateGroups: !!boot.canCreateGroups,
+        canBroadcast: !!boot.canBroadcast,
       };
       state.androidApp = boot.androidApp ?? null;
       setCompanyStickers(boot.companyStickers);
