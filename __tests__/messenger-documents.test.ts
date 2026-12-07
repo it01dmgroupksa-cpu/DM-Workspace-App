@@ -99,7 +99,9 @@ describe('document approval cards', () => {
   });
 
   it('opens ERP pages with the Messenger session', () => {
-    expect(docPdfUrl(order())).toBe('https://dmgroup.frappe.cloud/printview?doctype=Sales%20Order&name=SO-DM-2026-19483&trigger_print=0&sid=s1');
+    expect(docPdfUrl(order())).toBe(
+      'https://dmgroup.frappe.cloud/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Order&name=SO-DM-2026-19483&no_letterhead=0&sid=s1',
+    );
     expect(receiptUrl('/private/files/r.jpg')).toBe('https://dmgroup.frappe.cloud/private/files/r.jpg?sid=s1');
     expect(receiptUrl(null)).toBe('');
   });
