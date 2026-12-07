@@ -30,6 +30,15 @@ describe('CEO signal cards in Messenger', () => {
     expect(mockErpCall).toHaveBeenCalledTimes(1);
   });
 
+  it('lists the documents behind the signal under the suggested action, one line per doctype', () => {
+    const sources = [{doctype: 'Customer', names: ['ACME']}, {doctype: 'Sales Invoice', names: ['ACC-SINV-1', 'ACC-SINV-2']}];
+    const lines = signalLines({...card, sources});
+    expect(lines[1]).toEqual(['Suggested action', 'Call them']);
+    expect(lines[2]).toEqual(['Documents', 'Customer: ACME\nSales Invoice: ACC-SINV-1, ACC-SINV-2']);
+    expect(signalLines({...card, subject: null}).map(l => l[0])).not.toContain('Documents');
+    expect(signalLines({...card, sources}, 'ar')[2][0]).toBe('المستندات');
+  });
+
   it('states and lines read like the desk card', () => {
     expect(signalState(card)).toEqual({label: 'To action', tone: ''});
     expect(signalState({...card, mode: 'justify'})).toEqual({label: 'Justification needed', tone: ''});
@@ -38,7 +47,7 @@ describe('CEO signal cards in Messenger', () => {
     expect(signalLines({...card, cameBack: 2, state: 'done', doneNote: 'Called them', doneBy: 'Badr', doneOn: '2026-12-06 11:00'})).toEqual([
       ['Why', 'SAR 1.2M overdue'],
       ['Suggested action', 'Call them'],
-      ['Record', 'Customer: ACME'],
+      ['Documents', 'Customer: ACME'],
       ['Came back', '2 times'],
       ['What was done', 'Called them\nBadr · 2026-12-06 11:00'],
     ]);
