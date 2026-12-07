@@ -57,6 +57,8 @@ object AppInstaller {
 
   /** Why this APK can't replace the app, or null when it can. */
   fun problem(context: Context, path: String): String? {
+    // Google Play installs are updated by Play only (Play policy).
+    if (BuildConfig.PLAY_STORE) return "This app is updated from Google Play."
     val file = File(path)
     val folder = File(context.cacheDir, "updates").canonicalFile
     if (file.canonicalFile.parentFile != folder || !file.isFile) return "The update file is missing. It will download again."

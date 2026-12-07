@@ -3,6 +3,10 @@ package com.dmworkspaceapp
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -20,7 +24,9 @@ import com.facebook.react.bridge.ReactMethod
  * nativeCalls.ts): the ongoing-call service, Telecom (Bluetooth, car and watch buttons),
  * the proximity sensor, picture-in-picture and the battery-saver exemption.
  *
- * Events back to JavaScript: DmCallsHangup (callId) and DmCallsPip ("1" / "0").
+ * Events back to JavaScript: DmCallsHangup (callId), DmCallsPip ("1" / "0"), DmCallsMute and
+ * DmCallsHold ("<callId>:1" / "<callId>:0", CallTelecom) and DmCallsProximity ("1" near /
+ * "0" far, while watchProximity is on).
  * Every method swallows its own failures: a missing phone feature must never end a call.
  */
 class DmCallsModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
@@ -122,6 +128,71 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
     }
   }
 
+  // ---- Added in versionCode 4 ("1.3"); JavaScript checks each one exists. ----
+
+  // The panel's clock minus this phone's (session.tsx), for judging late call pushes.
+  @ReactMethod
+  fun setClockOffset(ms: Double) {
+    try {
+      ServerClock.set(context, ms.toLong())
+    } catch (e: Exception) {
+    }
+  }
+
+  // The call screen's Mute. A headset or car can mute the whole phone's microphone
+  // (Telecom); unmuting in the app must lift that too, or nobody hears the person. The app
+  // never sets the phone-wide mute itself, so it can't be left on after a call.
+  @ReactMethod
+  fun setMuted(callId: String, muted: Boolean) {
+    if (muted) return
+    try {
+      val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+      if (am.isMicrophoneMute) am.isMicrophoneMute = false
+    } catch (e: Exception) {
+    }
+  }
+
+  // Voice notes' raise to listen (voice.ts): near / far from the proximity sensor while a
+  // note plays. The screen going dark at the ear is setProximity's wake lock, as in calls.
+  private var proximityListener: SensorEventListener? = null
+
+  @ReactMethod
+  fun watchProximity(on: Boolean) {
+    try {
+      val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+      proximityListener?.let { sm.unregisterListener(it) }
+      proximityListener = null
+      if (!on) return
+      val sensor = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY) ?: return
+      var last: Boolean? = null
+      val listener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+          val distance = event.values.firstOrNull() ?: return
+          val near = distance < Math.min(5f, sensor.maximumRange)
+          if (near == last) return
+          last = near
+          emit("DmCallsProximity", if (near) "1" else "0")
+        }
+        override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+      }
+      sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+      proximityListener = listener
+    } catch (e: Exception) {
+    }
+  }
+
+  // The encrypted chat cache (box.ts, SecureBox.kt). null: can't (stored as plain text) or
+  // unreadable (loaded from the server again).
+  @ReactMethod
+  fun sealText(text: String, promise: Promise) {
+    promise.resolve(SecureBox.seal(text))
+  }
+
+  @ReactMethod
+  fun openText(stored: String, promise: Promise) {
+    promise.resolve(SecureBox.open(stored))
+  }
+
   // Video calls shrink into a floating window when the person leaves the app.
   @ReactMethod
   fun setPip(on: Boolean) {
@@ -143,6 +214,14 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
   // Phones that save battery hard (Xiaomi, Huawei, Samsung) can hold back the call push.
   @ReactMethod
   fun requestBatteryExemption() {
+    // Google Play builds don't hold REQUEST_IGNORE_BATTERY_OPTIMIZATIONS: open the list instead.
+    if (BuildConfig.PLAY_STORE) {
+      try {
+        context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      } catch (e: Exception) {
+      }
+      return
+    }
     val ask = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
@@ -277,6 +356,8 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
       promise.resolve(Arguments.createMap().apply {
         putDouble("versionCode", code.toDouble())
         putString("versionName", name)
+        // Installed from Google Play: Play updates it, never the in-app updater.
+        putBoolean("store", BuildConfig.PLAY_STORE)
       })
     } catch (e: Exception) {
       promise.reject("version", e.message ?: "Couldn't read the app version.", e)
@@ -348,6 +429,7 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
 
   override fun invalidate() {
     setProximity(false)
+    watchProximity(false)
     if (instance === this) instance = null
     super.invalidate()
   }

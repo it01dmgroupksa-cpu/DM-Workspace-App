@@ -10,7 +10,8 @@ import {t} from './i18n';
        Android's installer (AppInstaller.kt), which asks once and replaces the app.
      - without it (the first builds, versionCode 1): asks the same, and Update opens the
        download link in the browser; the person opens the downloaded file to install.
-   iPhones never see this (App Store / TestFlight only). */
+   iPhones never see this (App Store / TestFlight only), and neither do Android phones that
+   installed the Google Play build (versionCode 4+, `store`): Play updates those. */
 
 export type AppOffer = {
   versionCode: number;
@@ -20,10 +21,16 @@ export type AppOffer = {
   sha256: string;
   url: string;
 };
-export type Installed = {versionCode: number; versionName: string; updater: boolean};
+export type Installed = {
+  versionCode: number;
+  versionName: string;
+  updater: boolean;
+  // Installed from Google Play: never offered an APK.
+  store?: boolean;
+};
 
 type Native = {
-  appVersion?(): Promise<{versionCode: number; versionName: string}>;
+  appVersion?(): Promise<{versionCode: number; versionName: string; store?: boolean}>;
   canInstallApps?(): Promise<boolean>;
   openInstallSettings?(): void;
   updateProblem?(path: string): Promise<string | null>;
@@ -41,7 +48,13 @@ export async function installedApp(): Promise<Installed | null> {
   if (!n?.appVersion || !n.installUpdate) return FIRST;
   try {
     const v = await n.appVersion();
-    return {versionCode: Number(v.versionCode) || 1, versionName: v.versionName || '', updater: true};
+    const store = v.store === true;
+    return {
+      versionCode: Number(v.versionCode) || 1,
+      versionName: v.versionName || '',
+      updater: !store,
+      ...(store ? {store} : {}),
+    };
   } catch {
     return FIRST;
   }
@@ -54,6 +67,7 @@ export function isNewer(offer: AppOffer | null | undefined, installed: Installed
   return (
     !!offer &&
     !!installed &&
+    !installed.store &&
     Number.isInteger(offer.versionCode) &&
     offer.versionCode > installed.versionCode &&
     /^[0-9a-f]{64}$/.test(offer.sha256) &&

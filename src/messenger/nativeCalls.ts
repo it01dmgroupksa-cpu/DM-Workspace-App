@@ -44,6 +44,12 @@ type Native = {
   reportError(message: string, stack: string, fatal: boolean): void;
   reportEvent(message: string): void;
   setUser(id: string | null): void;
+  // From versionCode 4 ("1.3"): each is missing from older builds.
+  setClockOffset?(ms: number): void;
+  setMuted?(callId: string, muted: boolean): void;
+  watchProximity?(on: boolean): void;
+  sealText?(text: string): Promise<string | null>;
+  openText?(stored: string): Promise<string | null>;
 };
 
 // What the call check (DiagnosticsScreen) shows, from DmCallsModule.diagnostics.
@@ -66,6 +72,21 @@ export type Diagnostics = {
 };
 const native: Native | null =
   Platform.OS === 'android' ? NativeModules.DmCalls ?? null : null;
+
+// Android builds from versionCode 4 ("1.3"): the voice-note recording service, a larger
+// chat store (AsyncStorage_db_size_in_MB) and the methods above all arrived together.
+export const androidBuild4 = typeof native?.setClockOffset === 'function';
+
+// "<callId>:1" / "<callId>:0" from CallTelecom.kt.
+function onCallFlag(event: string, listener: (callId: string, on: boolean) => void) {
+  if (!native) return () => {};
+  const sub = DeviceEventEmitter.addListener(event, (value: string) => {
+    const at = String(value ?? '').lastIndexOf(':');
+    if (at < 0) return;
+    listener(value.slice(0, at), value.slice(at + 1) === '1');
+  });
+  return () => sub.remove();
+}
 
 function safely(run: (n: Native) => void) {
   if (!native) return;
@@ -140,11 +161,68 @@ export const nativeCalls = {
     callKit.setProximity(on);
   },
   setPip: (on: boolean) => safely(n => n.setPip(on)),
-  // iPhone: the proximity sensor's near / far while it is on (voice notes' raise to
-  // listen). Missing where there is none (Android, an older iPhone build).
+  // Voice notes' raise to listen: the proximity sensor's near / far while watched. iPhone:
+  // CallKit's sensor (its screen goes dark by itself); Android: DmCalls.watchProximity (the
+  // screen goes dark through setProximity once the note moves to the earpiece). Missing
+  // where there is none (an older build).
   onProximity: callKit.available
     ? (listener: (near: boolean) => void) => callKit.onProximity(listener)
+    : typeof native?.watchProximity === 'function'
+    ? (listener: (near: boolean) => void) => {
+        const sub = DeviceEventEmitter.addListener('DmCallsProximity', (v: string) =>
+          listener(v === '1'),
+        );
+        return () => sub.remove();
+      }
     : undefined,
+  watchProximity: (on: boolean) => {
+    if (callKit.available) callKit.setProximity(on);
+    else safely(n => n.watchProximity?.(on));
+  },
+  // The server's clock minus this phone's: late call rings are judged by it.
+  setClockOffset: (ms: number) => {
+    safely(n => n.setClockOffset?.(ms));
+    callKit.setClockOffset(ms);
+  },
+  // The app's Mute, mirrored to the system (CallKit; Android lifts a headset's phone-wide mute).
+  setMuted: (callId: string, muted: boolean) => {
+    safely(n => n.setMuted?.(callId, muted));
+    callKit.setMuted(callId, muted);
+  },
+  // Mute and hold from the system: CallKit's screen, the lock screen, a headset, a car, or
+  // "Hold & Accept" on another call.
+  onMute: (listener: (callId: string, muted: boolean) => void) => {
+    const a = callKit.onMute(listener);
+    const b = onCallFlag('DmCallsMute', listener);
+    return () => {
+      a();
+      b();
+    };
+  },
+  onHold: (listener: (callId: string, held: boolean) => void) => {
+    const a = callKit.onHold(listener);
+    const b = onCallFlag('DmCallsHold', listener);
+    return () => {
+      a();
+      b();
+    };
+  },
+  // Android's encrypted chat cache (SecureBox.kt); missing from older builds.
+  canSeal: typeof native?.sealText === 'function',
+  sealText: async (text: string): Promise<string | null> => {
+    try {
+      return native?.sealText ? await native.sealText(text) : null;
+    } catch {
+      return null;
+    }
+  },
+  openText: async (stored: string): Promise<string | null> => {
+    try {
+      return native?.openText ? await native.openText(stored) : null;
+    } catch {
+      return null;
+    }
+  },
   batteryExempt: async () => {
     try {
       return native ? await native.batteryExempt() : true;

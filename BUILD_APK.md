@@ -30,9 +30,17 @@
    `android/app/build.gradle`.
 2. In Android Studio: **File > Open** the `android` folder, wait for Gradle sync.
 3. **Build > Generate Signed App Bundle / APK > APK**, choose the keystore from step 3, pick
-   **release**, Finish. Or from a terminal in `android/`: `.\gradlew assembleRelease`
-4. Output: `android/app/build/outputs/apk/release/app-release.apk`
-   (Play Store: choose "Android App Bundle" / `.\gradlew bundleRelease` instead).
+   the **directRelease** variant, Finish. Or from a terminal in `android/`:
+   `.\gradlew assembleDirectRelease`
+4. Output: `android/app/build/outputs/apk/direct/release/app-direct-release.apk`
+
+From versionCode 4 there are two kinds of build (`productFlavors` in `android/app/build.gradle`):
+- **direct**: the APK for the panel's App updates page (below). It updates itself.
+- **play**: the Google Play build: `.\gradlew bundlePlayRelease` (or Generate Signed App Bundle,
+  variant **playRelease**) gives `android/app/build/outputs/bundle/playRelease/app-play-release.aab`.
+  No in-app updater and no "Install unknown apps" permission: Play updates it. See
+  [docs/PLAY_STORE.md](docs/PLAY_STORE.md).
+Both use the same app id and keystore, so either can replace the other.
 
 Always install the **release** build to test; debug builds are large and load JS from a dev server.
 

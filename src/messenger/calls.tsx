@@ -1099,7 +1099,8 @@ function RoomWatcher({
 // The call's microphone and camera against the phone itself, whatever the call screen
 // shows (full, minimized or floating):
 // - iPhone: Mute on CallKit's screen, the lock screen, AirPods or a car mutes the call, and
-//   the app's own Mute shows there too.
+//   the app's own Mute shows there too. Android: a headset's, car's or watch's Mute (Telecom)
+//   mutes the call, and unmuting in the app lifts it (builds from versionCode 4).
 // - Hold ("Hold & Accept" on a phone call or another app's call): the microphone and camera
 //   stop while held and come back as they were.
 // - iPhone video: the camera can't run with the app in the background, so it is turned off
@@ -1112,16 +1113,16 @@ function SystemControls({callId}: {callId?: string}) {
   const micSeen = useRef(false);
   useEffect(() => {
     if (isMicrophoneEnabled) micSeen.current = true;
-    if (callId && micSeen.current) callKit.setMuted(callId, !isMicrophoneEnabled);
+    if (callId && micSeen.current) nativeCalls.setMuted(callId, !isMicrophoneEnabled);
   }, [callId, isMicrophoneEnabled]);
   useEffect(() => {
     const matches = (id: string) => !callId || !id || id === callId;
-    const stopMute = callKit.onMute((id, muted) => {
+    const stopMute = nativeCalls.onMute((id, muted) => {
       if (!matches(id)) return;
       latest.current.localParticipant.setMicrophoneEnabled(!muted).catch(() => {});
     });
     let beforeHold: {mic: boolean; camera: boolean} | null = null;
-    const stopHold = callKit.onHold((id, held) => {
+    const stopHold = nativeCalls.onHold((id, held) => {
       if (!matches(id)) return;
       const lp = latest.current.localParticipant;
       if (held && !beforeHold) {
