@@ -19,14 +19,15 @@ const SPACE = /\s/;
 
 // WhatsApp's rules: a mark opens at the start of a word (after a space, punctuation or
 // the start), with no space after it; it closes on the same line, with no space before
-// it, where the word ends. So 2*3*4, snake_case and "* not *" stay as typed.
+// it, where the word ends. So 2*3*4, snake_case and "* not *" stay as typed. A doubled
+// mark is never half of one: 2**3**4 stays as typed too (**bold** is handled below).
 function opens(text: string, i: number, to: number) {
   const next = text[i + 1];
   return (
     i + 1 < to &&
     !SPACE.test(next) &&
     next !== text[i] &&
-    (i === 0 || !WORD.test(text[i - 1]))
+    (i === 0 || (!WORD.test(text[i - 1]) && text[i - 1] !== text[i]))
   );
 }
 function closing(text: string, i: number, to: number, locked: boolean[]) {
@@ -36,7 +37,39 @@ function closing(text: string, i: number, to: number, locked: boolean[]) {
       text[j] === text[i] &&
       !locked[j] &&
       !SPACE.test(text[j - 1]) &&
+      text[j + 1] !== text[i] &&
       (j + 1 >= text.length || !WORD.test(text[j + 1]))
+    )
+      return j;
+  }
+  return -1;
+}
+// Markdown's **bold** (text pasted from ChatGPT, Word or Teams), by the same rules with two
+// stars: it opens at the start of a word and closes where a word ends, on the same line.
+function opensDouble(text: string, i: number, to: number, locked: boolean[]) {
+  return (
+    text[i] === '*' &&
+    text[i + 1] === '*' &&
+    !locked[i] &&
+    !locked[i + 1] &&
+    i + 2 < to &&
+    !SPACE.test(text[i + 2]) &&
+    text[i + 2] !== '*' &&
+    (i === 0 || (!WORD.test(text[i - 1]) && text[i - 1] !== '*'))
+  );
+}
+function closingDouble(text: string, i: number, to: number, locked: boolean[]) {
+  for (let j = i + 3; j + 1 < to; j++) {
+    if (text[j] === '\n') return -1;
+    if (
+      text[j] === '*' &&
+      text[j + 1] === '*' &&
+      !locked[j] &&
+      !locked[j + 1] &&
+      !SPACE.test(text[j - 1]) &&
+      text[j - 1] !== '*' &&
+      (j + 2 >= text.length ||
+        (!WORD.test(text[j + 2]) && text[j + 2] !== '*'))
     )
       return j;
   }
@@ -54,6 +87,16 @@ function mark(
 ) {
   let i = from;
   while (i < to) {
+    if (opensDouble(text, i, to, locked)) {
+      const j = closingDouble(text, i, to, locked);
+      if (j > 0) {
+        hidden[i] = hidden[i + 1] = hidden[j] = hidden[j + 1] = true;
+        for (let k = i + 2; k < j; k++) flags[k] |= MARKS['*'];
+        mark(text, i + 2, j, locked, flags, hidden);
+        i = j + 2;
+        continue;
+      }
+    }
     const bit = MARKS[text[i]];
     if (bit && !locked[i] && opens(text, i, to)) {
       const j = closing(text, i, to, locked);

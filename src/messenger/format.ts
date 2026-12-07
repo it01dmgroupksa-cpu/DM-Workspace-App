@@ -213,6 +213,7 @@ export function systemText(
 }
 const plain = (text?: string) =>
   String(text || '')
+    .replace(/(^|[^\p{L}\p{N}*])\*\*(?=\S)([^\n]*?[^\s*])\*\*(?![\p{L}\p{N}*])/gu, '$1$2')
     .replace(/(^|[\s(])([*_~])([^*_~\n]+)\2(?=$|[\s).,!?])/g, '$1$3')
     .replace(/`([^`\n]+)`/g, '$1')
     .replace(/\s+/g, ' ');

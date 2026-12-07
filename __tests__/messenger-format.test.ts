@@ -96,6 +96,13 @@ describe('chat list preview', () => {
         people,
       ),
     ).toBe('Sara: Done today');
+    expect(
+      preview(
+        conv({last: {...last, kind: 'text', body: '**Done** today, 2**3**4'}}),
+        me,
+        people,
+      ),
+    ).toBe('Done today, 2**3**4');
     expect(preview(conv({last: {...last, kind: 'voice'}}), me, people)).toBe(
       '🎤 Voice message',
     );

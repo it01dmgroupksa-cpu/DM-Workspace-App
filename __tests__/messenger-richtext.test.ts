@@ -106,6 +106,32 @@ describe('WhatsApp formatting', () => {
     });
   });
 
+  it("shows Markdown's **bold** as bold, as pasted from ChatGPT or Word", () => {
+    expect(rich('**word** and **two words**', [])).toEqual([
+      {text: 'word', kind: 'text', bold: true},
+      {text: ' and ', kind: 'text'},
+      {text: 'two words', kind: 'text', bold: true},
+    ]);
+    expect(rich('Please **check:** today', [])).toEqual([
+      {text: 'Please ', kind: 'text'},
+      {text: 'check:', kind: 'text', bold: true},
+      {text: ' today', kind: 'text'},
+    ]);
+    expect(rich('**_both_**', [])).toEqual([
+      {text: 'both', kind: 'text', bold: true, italic: true},
+    ]);
+    expect(rich('**عاجل** الآن', [])).toEqual([
+      {text: 'عاجل', kind: 'text', bold: true},
+      {text: ' الآن', kind: 'text'},
+    ]);
+    const asTyped = (text: string) =>
+      expect(rich(text, [])).toEqual([{text, kind: 'text'}]);
+    asTyped('2**3**4');
+    asTyped('x**y**');
+    asTyped('** not bold **');
+    asTyped('**not\nbold**');
+  });
+
   it('leaves marks that are not formatting as typed', () => {
     const asTyped = (text: string) =>
       expect(rich(text, [])).toEqual([{text, kind: 'text'}]);
