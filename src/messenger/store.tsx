@@ -81,7 +81,7 @@ const WATCH_EVERY = 10_000;
 const CHECK_EVERY = 30_000;
 // The directory is asked for again when the copy on the phone is older than this, or when
 // someone not in it shows up (at most every 5 minutes).
-const DIRECTORY_FRESH = 12 * 3_600_000;
+const DIRECTORY_FRESH = 2 * 3_600_000;
 const DIRECTORY_UNKNOWN = 5 * 60_000;
 // Waits between reconnects after a dropped stream (the first one quick, for a short blip),
 // and between catch-ups while the live stream keeps failing: each 50–100% of this, so phones
@@ -855,14 +855,15 @@ export function createMessenger(me: string, render: () => void) {
       /* the chat stays a normal Messenger chat until the next start */
     }
   }
-  // The whole staff directory: asked for only when the phone's copy is older than 12 hours,
-  // or always with force (pull to refresh, someone unknown). The saved copy shows meanwhile.
+  // The whole staff directory: asked for only when the phone's copy is older than 2 hours
+  // (10 minutes when someone is looking for a colleague: New chat), or always with force
+  // (pull to refresh, someone unknown). The saved copy shows meanwhile.
   // The panel's directory operation has no "changed since": it is the full list each time.
   let directoryAt = 0; // when the phone's copy came from the server (ms)
   let directoryLoading: Promise<void> | null = null;
-  function loadDirectory(force = false): Promise<void> {
+  function loadDirectory(force = false, maxAge = DIRECTORY_FRESH): Promise<void> {
     if (directoryLoading) return directoryLoading;
-    if (!force && Date.now() - directoryAt < DIRECTORY_FRESH) return Promise.resolve();
+    if (!force && Date.now() - directoryAt < maxAge) return Promise.resolve();
     directoryLoading = (async () => {
       try {
         const {people: list} = await relay<{people: Person[]}>('directory');

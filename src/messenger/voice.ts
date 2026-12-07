@@ -1,5 +1,5 @@
 import {useEffect, useState, useSyncExternalStore} from 'react';
-import {Alert, Platform, type ViewToken} from 'react-native';
+import {Platform, type ViewToken} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   createAudioPlayer,
@@ -11,7 +11,6 @@ import {relay} from './api';
 import {nativeCalls} from './nativeCalls';
 import {transient} from './outbox';
 import type {FileInfo, Message} from './types';
-import {t} from './i18n';
 
 // Voice notes play here, in one player for the whole app, not in their bubbles: a note keeps
 // playing while the chat scrolls (the list unmounts bubbles far from view) and after leaving
@@ -20,10 +19,14 @@ import {t} from './i18n';
 //
 // Earpiece: Android and iPhone can play through the earpiece (expo-audio's
 // shouldRouteThroughEarpiece; iPhone needs the record-capable session for it, nothing is
-// recorded). There is no proximity signal reachable from JavaScript in this build, so it
-// can't switch by itself when the phone is held to the ear: the person picks speaker or
-// earpiece on the playing note. On Android the screen goes dark at the ear while the
-// earpiece is on (the call screen's proximity lock, DmCallsModule.setProximity).
+// recorded). The person can pick speaker or earpiece on the playing note. On iPhone it also
+// switches by itself: held to the ear, a playing note moves to the earpiece (the screen goes
+// dark), and back to the speaker when lowered (raise to listen, DmCallKit's proximity
+// sensor). On Android the screen goes dark at the ear while the earpiece is on (the call
+// screen's proximity lock, DmCallsModule.setProximity).
+//
+// During a call a note plays too, quietly through the call's own audio (whatever the call
+// uses: earpiece, speaker, AirPods); the call's audio settings are left alone.
 
 export const RATES = [1, 1.5, 2];
 
@@ -66,6 +69,35 @@ let earpiece = false;
 let routed = false; // our earpiece audio mode is on
 let holdingProximity = false;
 let inCall = false;
+// iPhone raise to listen: the proximity sensor is on while a note plays; `autoEar` is set
+// when the earpiece was chosen by the sensor, not the person.
+let stopRaise: (() => void) | null = null;
+let autoEar = false;
+function raiseToListen(on: boolean) {
+  const listen = nativeCalls.onProximity;
+  if (Platform.OS !== 'ios' || !listen) return;
+  if (on && !stopRaise) {
+    nativeCalls.setProximity(true);
+    stopRaise = listen(near => {
+      if (near && !earpiece) {
+        autoEar = true;
+        setEarpiece(true);
+      } else if (!near && autoEar) {
+        autoEar = false;
+        setEarpiece(false);
+      }
+    });
+  } else if (!on && stopRaise) {
+    stopRaise();
+    stopRaise = null;
+    nativeCalls.setProximity(false);
+    if (autoEar) {
+      autoEar = false;
+      earpiece = false;
+      emit({earpiece: false});
+    }
+  }
+}
 // The notes whose bubbles are on screen in the open chat (ChatScreen's list).
 let onScreen = new Set<string>();
 const listeners = new Set<() => void>();
@@ -224,7 +256,8 @@ function measureOne(m: Message) {
 async function route(active: boolean) {
   if (inCall) return;
   const ear = active && earpiece;
-  if (ear !== holdingProximity) {
+  raiseToListen(active);
+  if (Platform.OS !== 'ios' && ear !== holdingProximity) {
     nativeCalls.setProximity(ear);
     holdingProximity = ear;
   }
@@ -324,16 +357,12 @@ function finished() {
   const next = source
     ? nextNote(source.thread(m.conversationId).list, m.id)
     : null;
-  if (next && !inCall) start(next, 0, true); // speed and earpiece carry on
+  if (next) start(next, 0, true); // speed and earpiece carry on
   else close();
-}
-function refuseInCall() {
-  Alert.alert(t('in.call'), t('voice.in.call'));
 }
 async function start(m: Message, at: number, play: boolean) {
   const url = m.file?.url;
   if (!url) return;
-  if (play && inCall) return refuseInCall();
   drop();
   note = m;
   refreshed = false;
@@ -378,7 +407,6 @@ export function pause() {
 }
 export async function resume() {
   if (!now || !note) return;
-  if (inCall) return refuseInCall();
   if (!player || now.failed) return start(note, now.position, true);
   wanted = true;
   emit({playing: true});
@@ -440,6 +468,7 @@ export function setInCall(value: boolean) {
       }
       emit({playing: false, loading: false});
     }
+    raiseToListen(false);
     if (holdingProximity) nativeCalls.setProximity(false);
     holdingProximity = false;
     routed = false; // the call sets its own audio mode

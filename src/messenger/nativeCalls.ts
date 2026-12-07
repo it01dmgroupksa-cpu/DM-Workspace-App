@@ -87,7 +87,7 @@ export const nativeCalls = {
     safely(n => n.callStarted(callId, conversationId, title, video, incoming));
     // iPhone: an outgoing call is shown by CallKit; an incoming one is already there.
     if (incoming) callKit.answered(callId);
-    else callKit.startOutgoing(callId, title, video);
+    else callKit.startOutgoing(callId, title, video, conversationId);
   },
   connected: (callId: string) => {
     safely(n => n.callConnected(callId));
@@ -134,8 +134,17 @@ export const nativeCalls = {
     safely(n => n.setBeauty?.(on));
     callKit.setBeauty(on);
   },
-  setProximity: (on: boolean) => safely(n => n.setProximity(on)),
+  // The screen dark at the ear: Android's wake lock, iPhone's proximity sensor.
+  setProximity: (on: boolean) => {
+    safely(n => n.setProximity(on));
+    callKit.setProximity(on);
+  },
   setPip: (on: boolean) => safely(n => n.setPip(on)),
+  // iPhone: the proximity sensor's near / far while it is on (voice notes' raise to
+  // listen). Missing where there is none (Android, an older iPhone build).
+  onProximity: callKit.available
+    ? (listener: (near: boolean) => void) => callKit.onProximity(listener)
+    : undefined,
   batteryExempt: async () => {
     try {
       return native ? await native.batteryExempt() : true;

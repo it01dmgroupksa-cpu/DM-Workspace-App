@@ -184,7 +184,9 @@ export async function deliver(item: QueuedReply) {
   if (sending.has(item.clientId)) return;
   sending.add(item.clientId);
   try {
-    const session = await sessionReady();
+    // A reply from the lock screen can wake a closed app: reading the session from the
+    // Keychain may take a while then, so it gets longer than usual.
+    const session = await sessionReady(20_000);
     // Still starting after all this time: it stays queued (the timed notice says so).
     if (!session && !sessionKnown()) return;
     if (!session)
@@ -193,12 +195,28 @@ export async function deliver(item: QueuedReply) {
       return await fail(item, t('reply.someone.else'));
     if (Date.now() - item.at > KEEP_MS)
       return await fail(item, t('reply.too.long'));
-    try {
-      await relay('messages.send', {
+    // The network may still be waking up with the app: two quick retries (the same
+    // clientId, so the panel never gets it twice) before saying it isn't sent yet.
+    const send = () =>
+      relay('messages.send', {
         conversationId: item.conversationId,
         clientId: item.clientId,
         body: item.body,
       });
+    try {
+      try {
+        await send();
+      } catch (first: any) {
+        if (!transient(first)) throw first;
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        try {
+          await send();
+        } catch (second: any) {
+          if (!transient(second)) throw second;
+          await new Promise(resolve => setTimeout(resolve, 5000));
+          await send();
+        }
+      }
     } catch (error: any) {
       if (transient(error)) {
         // Replace the timed notice with one that says so now.

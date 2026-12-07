@@ -35,6 +35,11 @@ export function NewChatScreen({
   const [photo, setPhoto] = useState<PickedPhoto | null>(null);
   const [busy, setBusy] = useState(false);
   const [members, setMembers] = useState<Set<string> | undefined>();
+  // Someone looking for a colleague: a directory more than 10 minutes old is asked for
+  // again, so new staff and changed names show without a pull to refresh.
+  useEffect(() => {
+    void messenger.loadDirectory(false, 10 * 60_000);
+  }, [messenger]);
   // People already in the group are left out of the list.
   useEffect(() => {
     if (!addTo) return;

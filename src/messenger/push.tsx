@@ -522,6 +522,14 @@ export function PushBridge() {
         conversationId: action.conversationId,
         video: action.video,
       };
+      // A call back from the Phone app's Recents (or Siri).
+      if (action.event === 'DmCallKitStart') {
+        if (action.conversationId) {
+          openChat(action.conversationId);
+          callsRef.current.start(action.conversationId, !!action.video);
+        }
+        return;
+      }
       if (action.event === 'DmCallKitAnswer') {
         if (
           await respondToCall(

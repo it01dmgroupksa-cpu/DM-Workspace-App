@@ -58,7 +58,13 @@ export function begin(): Promise<Begin> {
         return asked.granted ? 'granted' : 'denied';
       }
       await stopVoice(); // a voice note playing stops for the recording
-      await setAudioModeAsync({allowsRecording: true, playsInSilentMode: true});
+      // A locked recording keeps going with the screen off or in another app (iPhone's
+      // "audio" background mode).
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+        allowsBackgroundRecording: true,
+      });
       release();
       const r = new AudioModule.AudioRecorder(platformOptions(OPTIONS));
       recorder = r;

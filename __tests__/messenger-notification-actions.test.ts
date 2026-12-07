@@ -107,8 +107,21 @@ describe('Reply', () => {
     expect(relayMock).toHaveBeenCalledTimes(1);
   });
 
-  it('with no connection keeps the reply, says so, and sends it on the next start', async () => {
+  it('a network still waking up: retried at once, and sent', async () => {
     relayMock.mockRejectedValueOnce(Object.assign(new Error('No connection. Check your network.'), {status: 0}));
+    relayMock.mockResolvedValue({message: {id: 'x'}});
+    await handleMessageAction(tap('reply', 'Back soon'));
+    expect(relayMock).toHaveBeenCalledTimes(2);
+    expect(relayMock).toHaveBeenLastCalledWith('messages.send', expect.objectContaining({body: 'Back soon'}));
+    expect(await queue()).toEqual([]);
+  }, 15_000);
+
+  it('with no connection keeps the reply, says so, and sends it on the next start', async () => {
+    const offline = Object.assign(new Error('No connection. Check your network.'), {status: 0});
+    relayMock
+      .mockRejectedValueOnce(offline)
+      .mockRejectedValueOnce(offline)
+      .mockRejectedValueOnce(offline);
     await handleMessageAction(tap('reply', 'See you at 3'));
     expect(await queue()).toMatchObject([{conversationId: 'c1', body: 'See you at 3', user: 'sara@dm'}]);
     expect(notices().pop()).toMatchObject({title: 'Reply not sent yet'});
@@ -117,7 +130,7 @@ describe('Reply', () => {
     await flushReplies();
     expect(relayMock).toHaveBeenLastCalledWith('messages.send', expect.objectContaining({body: 'See you at 3'}));
     expect(await queue()).toEqual([]);
-  });
+  }, 15_000);
 
   it('refused by the panel: dropped, with a notice that keeps the text', async () => {
     relayMock.mockRejectedValueOnce(Object.assign(new Error('You are not in this chat.'), {status: 403}));
