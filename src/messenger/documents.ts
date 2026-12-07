@@ -62,7 +62,7 @@ export type DocumentApproval = {
   vehicle?: {plate: string; category?: string | null; details?: string | null; invoiceNo?: string | null; receipt?: string | null} | null;
 };
 export type DocAction = 'Approve' | 'Reject' | 'CEO Reject';
-export type DocPopup = 'items' | 'account' | 'pdf' | 'history' | 'details' | 'receipt';
+export type DocPopup = 'items' | 'account' | 'pdf' | 'cost' | 'history' | 'details' | 'receipt';
 export const isDocumentApproval = (a: unknown): a is DocumentApproval =>
   !!a && typeof a === 'object' && (a as {kind?: unknown}).kind === 'document';
 
@@ -85,7 +85,10 @@ const T = {
     ceo: 'CEO', rejectedBy: 'Rejected by', reason: 'Reason', reject: 'Reject',
     sentBackBy: 'Sent back by', now: 'Now', waitingAgain: (name: string) => `${name}, waiting for approval again`, replaces: 'Replaces',
     blocked: (why: string) => `Not possible any more: already ${why}`,
-    popups: {items: 'Items', account: 'Account', pdf: 'PDF', history: 'History', details: 'Details', receipt: 'Receipt'} as Record<DocPopup, string>,
+    popups: {items: 'Items', account: 'Account', pdf: 'PDF', cost: 'Cost calculator', history: 'History', details: 'Details', receipt: 'Receipt'} as Record<DocPopup, string>,
+    noQuotation: 'This sales order was not made from a quotation.',
+    noCost: (quotations: string) => `No cost calculator for ${quotations}.`,
+    costFor: (quotation: string, updated: string) => `for ${quotation} · updated ${updated}`,
     item: 'Item', qty: 'Qty', rate: 'Rate', net: 'Net', perKg: 'Per kg', noWeight: 'no weight',
     perKgHint: "Per kg = the line's amount before VAT ÷ its weight.",
     moreLines: (shown: number, all: number) => `Showing ${shown} of ${all} lines; the rest are in ERP.`,
@@ -115,7 +118,10 @@ const T = {
     ceo: 'الرئيس التنفيذي', rejectedBy: 'رفضه', reason: 'السبب', reject: 'الرفض',
     sentBackBy: 'أعاده', now: 'الآن', waitingAgain: (name: string) => `${name} بانتظار الموافقة مجدداً`, replaces: 'بدلاً من',
     blocked: (why: string) => `لم يعد ممكناً: تم ${why}`,
-    popups: {items: 'البنود', account: 'الحساب', pdf: 'PDF', history: 'السجل', details: 'التفاصيل', receipt: 'الإيصال'} as Record<DocPopup, string>,
+    popups: {items: 'البنود', account: 'الحساب', pdf: 'PDF', cost: 'حاسبة التكلفة', history: 'السجل', details: 'التفاصيل', receipt: 'الإيصال'} as Record<DocPopup, string>,
+    noQuotation: 'أمر البيع هذا لم يُنشأ من عرض سعر.',
+    noCost: (quotations: string) => `لا توجد حاسبة تكلفة لـ ${quotations}.`,
+    costFor: (quotation: string, updated: string) => `لـ ${quotation} · حُدّثت ${updated}`,
     item: 'الصنف', qty: 'الكمية', rate: 'السعر', net: 'الصافي', perKg: 'للكيلو', noWeight: 'بلا وزن',
     perKgHint: 'للكيلو = مبلغ البند قبل الضريبة ÷ وزنه.',
     moreLines: (shown: number, all: number) => `عرض ${shown} من ${all} بنود؛ البقية في ERP.`,
@@ -156,7 +162,46 @@ export const docActions = (a: DocumentApproval, user?: string | null): DocAction
 export const docPopups = (a: DocumentApproval): DocPopup[] =>
   a.vehicle
     ? (['details', 'receipt', 'history'] as DocPopup[]).filter(k => k !== 'receipt' || !!a.vehicle?.receipt)
-    : ['items', 'account', 'pdf', 'history'];
+    : COST_DOCTYPES.includes(a.doctype)
+      ? ['items', 'account', 'pdf', 'cost', 'history']
+      : ['items', 'account', 'pdf', 'history'];
+
+// A Sales Order's or Quotation's Quotation Cost Calculator (QCC-…), looked up in ERP when the popup opens,
+// with the Messenger ERP session (so ERP applies the viewer's permissions, and one made after the card was
+// sent shows too). A Sales Order finds its quotation(s) on its item rows; a quotation can have several.
+const COST_DOCTYPES: DocumentApproval['doctype'][] = ['Sales Order', 'Quotation'];
+export type CostSheet = {name: string; quotation_name: string; modified?: string | null};
+export async function docCostSheets(a: Pick<DocumentApproval, 'doctype' | 'name'>) {
+  const sid = currentSession()?.sid;
+  if (!sid) throw new Error('Sign in to Messenger.');
+  let quotations = [a.name];
+  if (a.doctype === 'Sales Order') {
+    const rows = (
+      await erpCall(
+        'frappe.client.get_list',
+        {doctype: 'Sales Order Item', parent: 'Sales Order', filters: {parent: a.name}, fields: ['prevdoc_docname'], limit_page_length: 0},
+        sid,
+      )
+    ).message as {prevdoc_docname?: string | null}[] | undefined;
+    quotations = [...new Set((rows || []).map(r => r.prevdoc_docname).filter((q): q is string => !!q))];
+  }
+  if (!quotations.length) return {quotations, sheets: [] as CostSheet[]};
+  const sheets = (
+    await erpCall(
+      'frappe.client.get_list',
+      {
+        doctype: 'Quotation Cost Calculator',
+        filters: [['quotation_name', 'in', quotations]],
+        fields: ['name', 'quotation_name', 'modified'],
+        order_by: 'modified desc',
+        limit_page_length: 20,
+      },
+      sid,
+    )
+  ).message as CostSheet[] | undefined;
+  return {quotations, sheets: sheets || []};
+}
+export const costSheetUrl = (name: string) => `${ERP_ORIGIN}/app/quotation-cost-calculator/${encodeURIComponent(name)}`;
 
 // The card's face: what the CEO needs at a glance. [label, value, red?]
 export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string, boolean?][] {
