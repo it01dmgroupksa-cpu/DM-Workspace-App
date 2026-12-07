@@ -110,3 +110,28 @@ async function openWithApp(path: string, file: FileInfo) {
     throw new Error(t('download.no.app'));
   }
 }
+
+// Android only: its WebView can't show a PDF, so ERP's PDF of a document (an approval card's PDF
+// button) goes into the app's cache and opens in the phone's PDF viewer; Back comes back here.
+// The link carries the Messenger ERP session, so ERP checks who may print it. Returns '' when it
+// opened, otherwise why not: 'failed' (ERP sent no PDF) or 'no-app'.
+const DOC_DIR = `${RNBlobUtil.fs.dirs.CacheDir}/doc-pdf`;
+export async function openErpPdf(url: string, name: string): Promise<'' | 'failed' | 'no-app'> {
+  await RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
+  await RNBlobUtil.fs.mkdir(DOC_DIR).catch(() => {});
+  const path = `${DOC_DIR}/${safeName(name)}.pdf`;
+  try {
+    const res = await RNBlobUtil.config({path, timeout: 60_000}).fetch('GET', url);
+    const info = res.info();
+    const type = String(info.headers?.['Content-Type'] ?? info.headers?.['content-type'] ?? '');
+    if (info.status !== 200 || !/pdf/i.test(type)) return 'failed';
+  } catch {
+    return 'failed';
+  }
+  try {
+    await RNBlobUtil.android.actionViewIntent(path, 'application/pdf');
+    return '';
+  } catch {
+    return 'no-app';
+  }
+}
