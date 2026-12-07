@@ -5,6 +5,7 @@ import {
   Image,
   Linking,
   Modal,
+  Platform,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -35,6 +36,7 @@ import {
   type DocPopup,
   type DocumentApproval,
 } from '../documents';
+import {openErpPdf} from '../downloads';
 import {deviceLang} from '../../twoFactor';
 import type {Message} from '../types';
 
@@ -52,6 +54,7 @@ export function DocumentCard({m}: {m: Message}) {
   const [rejecting, setRejecting] = useState<DocAction | null>(null);
   const [reason, setReason] = useState('');
   const [popup, setPopup] = useState<DocPopup | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const actions = docActions(a, currentSession()?.user);
   const state = docState(a, lang);
 
@@ -66,6 +69,19 @@ export function DocumentCard({m}: {m: Message}) {
       Alert.alert(t.notDone, e.message || t.tryAgain);
     } finally {
       setBusy(false);
+    }
+  }
+  // PDF: the iPhone shows ERP's PDF in the sheet below. Android's WebView can't show a PDF, so the
+  // phone's PDF viewer opens it.
+  async function openPopup(kind: DocPopup) {
+    if (kind !== 'pdf' || Platform.OS !== 'android') return setPopup(kind);
+    if (pdfBusy) return;
+    setPdfBusy(true);
+    try {
+      const why = await openErpPdf(docPdfUrl(a), a.name);
+      if (why) Alert.alert(t.notDone, why === 'no-app' ? t.noPdfApp : t.pdfFailed);
+    } finally {
+      setPdfBusy(false);
     }
   }
   const approve = () =>
@@ -94,8 +110,12 @@ export function DocumentCard({m}: {m: Message}) {
 
       <View style={styles.chips}>
         {docPopups(a).map(kind => (
-          <Pressable key={kind} style={styles.chip} onPress={() => setPopup(kind)} accessibilityRole="button">
-            <Text style={styles.chipText}>{t.popups[kind]}</Text>
+          <Pressable key={kind} style={styles.chip} onPress={() => openPopup(kind)} accessibilityRole="button">
+            {kind === 'pdf' && pdfBusy ? (
+              <ActivityIndicator size="small" color={BRAND.accent} />
+            ) : (
+              <Text style={styles.chipText}>{t.popups[kind]}</Text>
+            )}
           </Pressable>
         ))}
       </View>

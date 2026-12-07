@@ -95,6 +95,7 @@ const T = {
     reasonPlaceholder: 'Reason (required)', needReason: 'Write the reason first.',
     confirm: (name: string) => `Approve ${name}?`, confirmBody: 'ERP records the approval under your name.',
     notDone: 'Not done', tryAgain: 'Try again.',
+    pdfFailed: "ERP didn't send the PDF. Try again.", noPdfApp: 'No app on this phone opens PDFs. Install Google Drive or a PDF viewer.',
   },
   ar: {
     titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة'},
@@ -124,6 +125,7 @@ const T = {
     reasonPlaceholder: 'السبب (مطلوب)', needReason: 'اكتب السبب أولاً.',
     confirm: (name: string) => `الموافقة على ${name}؟`, confirmBody: 'يسجّل ERP الموافقة باسمك.',
     notDone: 'لم يتم', tryAgain: 'حاول مرة أخرى.',
+    pdfFailed: 'لم يرسل ERP ملف PDF. حاول مرة أخرى.', noPdfApp: 'لا يوجد تطبيق على هذا الهاتف يفتح ملفات PDF. ثبّت Google Drive أو قارئ PDF.',
   },
 };
 export const documentText = (lang: Lang = 'en') => T[lang];
@@ -190,13 +192,17 @@ export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string
   return rows;
 }
 
-// ERP pages behind the session: the print view (PDF button), the receipt photo, payment history.
+// ERP pages behind the session: the PDF, the receipt photo, payment history.
 const withSid = (url: string) => {
   const sid = currentSession()?.sid;
   return sid ? `${url}${url.includes('?') ? '&' : '?'}sid=${encodeURIComponent(sid)}` : url;
 };
+// The PDF ERP's own PDF button makes (default print format, letterhead), not /printview: that is the
+// desktop print preview, with no pages and the footer pinned over the content.
 export const docPdfUrl = (a: DocumentApproval) =>
-  withSid(`${ERP_ORIGIN}/printview?doctype=${encodeURIComponent(a.doctype)}&name=${encodeURIComponent(a.name)}&trigger_print=0`);
+  withSid(
+    `${ERP_ORIGIN}/api/method/frappe.utils.print_format.download_pdf?doctype=${encodeURIComponent(a.doctype)}&name=${encodeURIComponent(a.name)}&no_letterhead=0`,
+  );
 export const receiptUrl = (path?: string | null) =>
   !path ? '' : withSid(/^https?:/.test(path) ? path : `${ERP_ORIGIN}${path.startsWith('/') ? '' : '/'}${path}`);
 export const paymentHistoryUrl = (acc: NonNullable<DocumentApproval['account']>) =>
