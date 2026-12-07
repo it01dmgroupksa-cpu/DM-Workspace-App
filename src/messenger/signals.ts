@@ -20,6 +20,8 @@ export type SignalApproval = {
   note?: string | null;
   department?: string | null;
   subject?: {doctype: string; name: string} | null;
+  // the documents behind the signal, by doctype (the subject first); older cards have only the subject
+  sources?: {doctype: string; names: string[]}[] | null;
   cameBack?: number;
   state: 'open' | 'done' | 'back' | 'closed';
   doneBy?: string | null;
@@ -40,7 +42,7 @@ const T = {
     closed: 'Closed',
     why: 'Why',
     suggested: 'Suggested action',
-    record: 'Record',
+    documents: 'Documents',
     cameBack: 'Came back',
     times: (n: number) => `${n} time${n > 1 ? 's' : ''}`,
     whatDone: 'What was done',
@@ -65,7 +67,7 @@ const T = {
     closed: 'مغلق',
     why: 'السبب',
     suggested: 'الإجراء المقترح',
-    record: 'السجل',
+    documents: 'المستندات',
     cameBack: 'عاد للظهور',
     times: (n: number) => `${n} مرة`,
     whatDone: 'ما تم',
@@ -92,13 +94,19 @@ export function signalState(a: SignalApproval, lang: Lang = 'en'): {label: strin
   return {label: a.mode === 'justify' ? t.toJustify : t.toAction, tone: ''};
 }
 
+// One line per doctype, "Sales Invoice: ACC-SINV-1, ACC-SINV-2", so the assignee can search ERP for each.
+export function signalDocuments(a: Pick<SignalApproval, 'sources' | 'subject'>): string {
+  const groups = a.sources?.length ? a.sources : a.subject ? [{doctype: a.subject.doctype, names: [a.subject.name]}] : [];
+  return groups.map(g => `${g.doctype}: ${g.names.join(', ')}`).join('\n');
+}
+
 export function signalLines(a: SignalApproval, lang: Lang = 'en'): [string, string][] {
   const t = T[lang];
   const done = a.state === 'done' ? [a.doneNote, [a.doneBy, a.doneOn].filter(Boolean).join(' · ')].filter(Boolean).join('\n') : '';
   const lines: [string, string | null | undefined][] = [
     [t.why, a.why],
     [t.suggested, a.action],
-    [t.record, a.subject ? `${a.subject.doctype}: ${a.subject.name}` : ''],
+    [t.documents, signalDocuments(a)],
     [t.cameBack, a.cameBack ? t.times(a.cameBack) : ''],
     [a.mode === 'justify' ? t.justification : t.whatDone, done],
   ];

@@ -48,7 +48,7 @@ export function SignalCard({m, me}: {m: Message; me: string}) {
       {signalLines(a, lang).map(([label, value]) => (
         <View key={label} style={styles.row}>
           <Text style={[styles.label, dir]}>{label}</Text>
-          <Text style={[styles.value, dir]}>{value}</Text>
+          <Text selectable style={[styles.value, dir]}>{value}</Text>
         </View>
       ))}
       {!canAnswerSignal(a, me) ? null : busy ? (
