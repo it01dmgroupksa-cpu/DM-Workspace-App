@@ -7,7 +7,11 @@ export type MessengerStack = {
   Info: {id: string};
   // A chat's "Media, links and docs" (from contact or group info).
   Media: {id: string; tab?: 'media' | 'docs' | 'links'};
-  NewChat: {group?: boolean; addTo?: string};
+  // broadcast: 'new' makes a broadcast list; a list's id edits that list (its name and recipients).
+  NewChat: {group?: boolean; addTo?: string; broadcast?: string};
+  // Broadcast lists (broadcasts.ts): mine, and one list with what I sent to it.
+  Broadcasts: undefined;
+  Broadcast: {id: string};
   // "Call check": what on this phone can stop calls ringing (Android).
   Diagnostics: undefined;
 };

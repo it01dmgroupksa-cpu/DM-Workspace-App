@@ -19,17 +19,23 @@ import {useMessenger} from '../store';
 import type {MessengerStack} from '../navigation';
 import {Picker, type Target} from '../components/Picker';
 import {pickGroupPhoto, type PickedPhoto} from '../groupPhoto';
+import {createList, knownList, updateList} from '../broadcasts';
 
-// One screen for a new direct chat, a new group, and adding people to a group.
+// One screen for a new direct chat, a new group, adding people to a group, and making or editing a
+// broadcast list (its name and recipients).
 export function NewChatScreen({
   route,
   navigation,
 }: StackScreenProps<MessengerStack, 'NewChat'>) {
-  const {group, addTo} = route.params || {};
+  const {group, addTo, broadcast} = route.params || {};
   const {messenger} = useMessenger();
-  const multiple = !!group || !!addTo;
-  const [selected, setSelected] = useState<Target[]>([]);
-  const [title, setTitle] = useState('');
+  const multiple = !!group || !!addTo || !!broadcast;
+  // Editing a list: its name and recipients to start from.
+  const editing = broadcast && broadcast !== 'new' ? knownList(broadcast) : null;
+  const [selected, setSelected] = useState<Target[]>(() =>
+    (editing?.members || []).map(user => ({user})),
+  );
+  const [title, setTitle] = useState(editing?.name || '');
   // Optional, for a new group: its picture (square) and description, set right after it is made.
   const [description, setDescription] = useState('');
   const [photo, setPhoto] = useState<PickedPhoto | null>(null);
@@ -81,9 +87,19 @@ export function NewChatScreen({
     if (!users.length) return;
     if (group && !title.trim())
       return Alert.alert(t('new.group'), t('group.name.needed'));
+    if (broadcast && !title.trim())
+      return Alert.alert(t('new.broadcast'), t('broadcast.name.needed'));
     setBusy(true);
     try {
-      if (addTo) {
+      if (broadcast) {
+        if (editing) {
+          await updateList(messenger.people, editing.id, {name: title.trim(), users});
+          navigation.goBack();
+        } else {
+          const list = await createList(messenger.people, title.trim(), users);
+          navigation.replace('Broadcast', {id: list.id});
+        }
+      } else if (addTo) {
         await messenger.groupAction('groups.add', {
           conversationId: addTo,
           users,
@@ -139,7 +155,15 @@ export function NewChatScreen({
         </Pressable>
         <View style={{flex: 1}}>
           <Text style={styles.heading}>
-            {addTo ? t('add.members') : group ? t('new.group') : t('new.chat')}
+            {broadcast
+              ? editing
+                ? t('broadcast.edit')
+                : t('new.broadcast')
+              : addTo
+              ? t('add.members')
+              : group
+              ? t('new.group')
+              : t('new.chat')}
           </Text>
           {multiple ? (
             <Text style={styles.sub}>{t('selected', {n: selected.length})}</Text>
@@ -196,6 +220,24 @@ export function NewChatScreen({
             />
           </View>
         ) : null}
+        {broadcast ? (
+          <View style={styles.groupHead}>
+            <View style={styles.nameRow}>
+              <View style={[styles.photo, {backgroundColor: BRAND.accent}]}>
+                <Ionicons name="megaphone" size={24} color="#fff" />
+              </View>
+              <TextInput
+                style={[styles.title, fieldAlign(title)]}
+                value={title}
+                onChangeText={setTitle}
+                placeholder={t('broadcast.name')}
+                placeholderTextColor={BRAND.muted}
+                maxLength={100}
+              />
+            </View>
+            <Text style={styles.hint}>{t('broadcast.hint')}</Text>
+          </View>
+        ) : null}
         {busy && !multiple ? (
           <ActivityIndicator style={{margin: 20}} color={BRAND.navy} />
         ) : null}
@@ -243,6 +285,7 @@ const styles = StyleSheet.create({
   sub: {color: '#c7d2e0', fontSize: 12.5},
   body: {flex: 1, backgroundColor: '#fff'},
   groupHead: {padding: 12, paddingBottom: 0, gap: 8},
+  hint: {color: BRAND.sub, fontSize: 13, lineHeight: 18},
   nameRow: {flexDirection: 'row', alignItems: 'center', gap: 12},
   photo: {
     width: 52,
