@@ -5,7 +5,6 @@ import {
   Image,
   Linking,
   Modal,
-  Platform,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -15,7 +14,6 @@ import {
   View,
 } from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
-import {WebView} from 'react-native-webview';
 import {BRAND} from '../config';
 import {currentSession} from '../session';
 import {
@@ -75,11 +73,11 @@ export function DocumentCard({m}: {m: Message}) {
       setBusy(false);
     }
   }
-  // PDF: the iPhone shows ERP's PDF in the sheet below. Android's WebView can't show a PDF, so the
-  // sheet holds Messenger's own PDF viewer with the PDF in it (nothing goes to another app).
+  // PDF: the sheet below holds Messenger's own PDF viewer (as for a PDF sent in a chat) with ERP's PDF
+  // in it, on Android and iPhone alike; nothing goes to another app or the phone's files.
   const [pdfPage, setPdfPage] = useState<{html: string; baseUrl: string} | null>(null);
   async function openPopup(kind: DocPopup) {
-    if (kind !== 'pdf' || Platform.OS !== 'android') return setPopup(kind);
+    if (kind !== 'pdf') return setPopup(kind);
     if (pdfBusy) return;
     setPdfBusy(true);
     try {
@@ -180,7 +178,7 @@ export function DocumentCard({m}: {m: Message}) {
                 <Ionicons name="close" size={24} color={BRAND.text} />
               </Pressable>
             </View>
-            {pdfPage ? <Pdf page={pdfPage} /> : <WebView source={{uri: docPdfUrl(a)}} startInLoadingState style={styles.full} />}
+            {pdfPage ? <Pdf page={pdfPage} /> : null}
           </SafeAreaView>
         ) : (
           <Pressable style={styles.backdrop} onPress={() => setPopup(null)}>

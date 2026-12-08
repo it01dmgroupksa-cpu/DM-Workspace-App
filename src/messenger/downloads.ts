@@ -112,8 +112,7 @@ async function openWithApp(path: string, file: FileInfo) {
   }
 }
 
-// Android only (its WebView can't show a PDF): ERP's PDF of a document, an approval card's PDF
-// button, opens in Messenger's own PDF viewer, the one a PDF sent in a chat opens in (zoom, page by
+// ERP's PDF of a document, an approval card's PDF button, opens in Messenger's own PDF viewer, the one a PDF sent in a chat opens in (zoom, page by
 // page, nothing downloaded to the phone's files). That viewer is a panel page that fetches a chat
 // file; ERP's PDF needs the Messenger ERP session (in the link), which the panel doesn't have. So
 // the app downloads the PDF and loads the panel's viewer page itself, with the panel as its base
