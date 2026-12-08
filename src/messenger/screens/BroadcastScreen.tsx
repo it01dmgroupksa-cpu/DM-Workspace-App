@@ -39,6 +39,7 @@ import {
   type BroadcastInput,
   type BroadcastSend,
 } from '../broadcasts';
+import ChatPattern from '../components/ChatPattern';
 
 type Row = {key: string; m: Message; send?: BroadcastSend; progress?: number};
 const noop = () => {};
@@ -225,6 +226,7 @@ export function BroadcastScreen({route, navigation}: StackScreenProps<MessengerS
       </View>
       <KeyboardAvoidingView style={{flex: 1}} behavior="padding" keyboardVerticalOffset={-insets.bottom}>
         <GestureHandlerRootView style={styles.chat}>
+          <ChatPattern />
           {loading && !rows.length ? <ActivityIndicator style={{marginTop: 30}} color={BRAND.navy} /> : null}
           <FlatList
             inverted
