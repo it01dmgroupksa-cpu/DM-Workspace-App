@@ -68,6 +68,7 @@ import {
   unsent,
 } from '../selection';
 import {emojify} from '../components/Emoji';
+import ChatPattern from '../components/ChatPattern';
 
 type Row = {
   key: string;
@@ -1065,6 +1066,7 @@ export function ChatScreen({
         keyboardVerticalOffset={-insets.bottom}>
         {/* Swipe to reply needs this around the list (the app has none at its root). */}
         <GestureHandlerRootView style={styles.chat}>
+          <ChatPattern />
           {!th.loaded && th.loading ? (
             <ActivityIndicator style={{marginTop: 30}} color={BRAND.navy} />
           ) : null}
