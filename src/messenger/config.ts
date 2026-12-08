@@ -10,8 +10,9 @@ export const EXPO_PROJECT_ID = 'bef26b8d-0729-4c34-8d35-77629adcce48';
 
 export const BRAND = {
   navy: '#153156',
-  accent: '#0f766e',
-  accentSoft: '#d8f3e4',
+  // Royal blue from the Durar Masagh logo; sent messages light blue (the web Messenger matches).
+  accent: '#163da4',
+  accentSoft: '#dce6fd',
   bg: '#F5F7FA',
   chat: '#efeae2',
   card: '#FFFFFF',
@@ -20,8 +21,8 @@ export const BRAND = {
   muted: '#667781',
   line: '#e9edef',
   danger: '#d92d20',
-  read: '#0284c7',
-  mine: '#d8f3e4',
+  read: '#1d6fe0',
+  mine: '#dce6fd',
   theirs: '#FFFFFF',
 };
 export const ASSISTANT = 'durar-assistant';
