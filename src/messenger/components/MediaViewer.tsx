@@ -158,7 +158,9 @@ export function pdfViewerUrl(url: string) {
   const [path, query] = url.split('?');
   return `${path}/view${query ? '?' + query : ''}`;
 }
-function Pdf({url}: {url: string}) {
+// `page`: the viewer page with the PDF already in it (an approval card's ERP PDF; see
+// loadErpPdfViewer in downloads.ts) instead of a chat file's link.
+export function Pdf({url, page}: {url?: string; page?: {html: string; baseUrl: string}}) {
   const [loading, setLoading] = useState(true);
   // A long PDF can make iOS or Android end the page's process (memory): it showed a blank page
   // that never came back. The viewer opens again instead.
@@ -173,7 +175,7 @@ function Pdf({url}: {url: string}) {
         key={attempt}
         onContentProcessDidTerminate={again}
         onRenderProcessGone={again}
-        source={{uri: pdfViewerUrl(url)}}
+        source={page ?? {uri: pdfViewerUrl(url ?? '')}}
         style={styles.web}
         onLoadEnd={() => setLoading(false)}
         originWhitelist={['https://*']}

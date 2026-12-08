@@ -98,7 +98,7 @@ const T = {
     reasonPlaceholder: 'Reason (required)', needReason: 'Write the reason first.',
     confirm: (name: string) => `Approve ${name}?`, confirmBody: 'ERP records the approval under your name.',
     notDone: 'Not done', tryAgain: 'Try again.',
-    pdfFailed: "ERP didn't send the PDF. Try again.", noPdfApp: 'No app on this phone opens PDFs. Install Google Drive or a PDF viewer.',
+    pdfFailed: "The PDF didn't open. Try again.",
   },
   ar: {
     titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة'},
@@ -131,7 +131,7 @@ const T = {
     reasonPlaceholder: 'السبب (مطلوب)', needReason: 'اكتب السبب أولاً.',
     confirm: (name: string) => `الموافقة على ${name}؟`, confirmBody: 'يسجّل ERP الموافقة باسمك.',
     notDone: 'لم يتم', tryAgain: 'حاول مرة أخرى.',
-    pdfFailed: 'لم يرسل ERP ملف PDF. حاول مرة أخرى.', noPdfApp: 'لا يوجد تطبيق على هذا الهاتف يفتح ملفات PDF. ثبّت Google Drive أو قارئ PDF.',
+    pdfFailed: 'لم يُفتح ملف PDF. حاول مرة أخرى.',
   },
 };
 export const documentText = (lang: Lang = 'en') => T[lang];
