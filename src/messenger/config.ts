@@ -2,6 +2,8 @@
 // Server Script as the Messenger block on the ERP desk (durar_messenger), using
 // Messenger's own 30-day ERP session (session.tsx), so ERP decides who is an employee.
 export const ERP_ORIGIN = 'https://dmgroup.frappe.cloud';
+// The Durar panel (Messenger's files, its PDF viewer page and emoji pictures).
+export const PANEL_ORIGIN = 'https://panel.durar.ai';
 
 // Expo project id used for push notifications (Expo push service). Set it after
 // creating the project with `eas init`; with it empty the app still works, but only

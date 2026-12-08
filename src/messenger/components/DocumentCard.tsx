@@ -39,7 +39,8 @@ import {
   type DocPopup,
   type DocumentApproval,
 } from '../documents';
-import {openErpPdf} from '../downloads';
+import {loadErpPdfViewer} from '../downloads';
+import {Pdf} from './MediaViewer';
 import {deviceLang} from '../../twoFactor';
 import type {Message} from '../types';
 
@@ -75,18 +76,25 @@ export function DocumentCard({m}: {m: Message}) {
     }
   }
   // PDF: the iPhone shows ERP's PDF in the sheet below. Android's WebView can't show a PDF, so the
-  // phone's PDF viewer opens it.
+  // sheet holds Messenger's own PDF viewer with the PDF in it (nothing goes to another app).
+  const [pdfPage, setPdfPage] = useState<{html: string; baseUrl: string} | null>(null);
   async function openPopup(kind: DocPopup) {
     if (kind !== 'pdf' || Platform.OS !== 'android') return setPopup(kind);
     if (pdfBusy) return;
     setPdfBusy(true);
     try {
-      const why = await openErpPdf(docPdfUrl(a), a.name);
-      if (why) Alert.alert(t.notDone, why === 'no-app' ? t.noPdfApp : t.pdfFailed);
+      const page = await loadErpPdfViewer(docPdfUrl(a), a.name, lang);
+      if (!page) return Alert.alert(t.notDone, t.pdfFailed);
+      setPdfPage(page);
+      setPopup('pdf');
     } finally {
       setPdfBusy(false);
     }
   }
+  const closePopup = () => {
+    setPopup(null);
+    setPdfPage(null);
+  };
   const approve = () =>
     Alert.alert(t.confirm(a.name), t.confirmBody, [
       {text: t.cancel, style: 'cancel'},
@@ -163,16 +171,16 @@ export function DocumentCard({m}: {m: Message}) {
         )
       )}
 
-      <Modal visible={!!popup} animationType="slide" transparent={popup !== 'pdf'} onRequestClose={() => setPopup(null)}>
+      <Modal visible={!!popup} animationType="slide" transparent={popup !== 'pdf'} onRequestClose={closePopup}>
         {popup === 'pdf' ? (
           <SafeAreaView style={styles.full}>
             <View style={styles.sheetHead}>
               <Text style={[styles.sheetTitle, dir]}>{`${t.titles[a.doctype]} ${a.name}`}</Text>
-              <Pressable onPress={() => setPopup(null)} accessibilityLabel={t.close} hitSlop={10}>
+              <Pressable onPress={closePopup} accessibilityLabel={t.close} hitSlop={10}>
                 <Ionicons name="close" size={24} color={BRAND.text} />
               </Pressable>
             </View>
-            <WebView source={{uri: docPdfUrl(a)}} startInLoadingState style={styles.full} />
+            {pdfPage ? <Pdf page={pdfPage} /> : <WebView source={{uri: docPdfUrl(a)}} startInLoadingState style={styles.full} />}
           </SafeAreaView>
         ) : (
           <Pressable style={styles.backdrop} onPress={() => setPopup(null)}>
