@@ -2,6 +2,7 @@ import {Alert, Platform, Share} from 'react-native';
 import RNBlobUtil from 'react-native-blob-util';
 import type {FileInfo} from './types';
 import {t} from './i18n';
+import {PANEL_ORIGIN} from './config';
 
 // Saving and printing a chat's file inside the app, never through the browser.
 // - Android: Save puts it in Downloads through the phone's Download Manager (with its
@@ -80,27 +81,50 @@ async function openWithApp(path: string, file: FileInfo) {
   }
 }
 
-// Android only: its WebView can't show a PDF, so ERP's PDF of a document (an approval card's PDF
-// button) goes into the app's cache and opens in the phone's PDF viewer; Back comes back here.
-// The link carries the Messenger ERP session, so ERP checks who may print it. Returns '' when it
-// opened, otherwise why not: 'failed' (ERP sent no PDF) or 'no-app'.
+// Android only (its WebView can't show a PDF): ERP's PDF of a document, an approval card's PDF
+// button, opens in Messenger's own PDF viewer, the one a PDF sent in a chat opens in (zoom, page by
+// page, nothing downloaded to the phone's files). That viewer is a panel page that fetches a chat
+// file; ERP's PDF needs the Messenger ERP session (in the link), which the panel doesn't have. So
+// the app downloads the PDF and loads the panel's viewer page itself, with the panel as its base
+// (the viewer's scripts and pdf.js still come from the panel), plus a script first in <head> that
+// answers the viewer's file request with this PDF. Being in the page, it always runs before the
+// viewer's module script; nothing is timed. Returns null when ERP sent no PDF or the panel's page
+// didn't load.
+export const ERP_PDF_VIEWER = `${PANEL_ORIGIN}/api/messenger/v1/files/erp-document/view`;
 const DOC_DIR = `${RNBlobUtil.fs.dirs.CacheDir}/doc-pdf`;
-export async function openErpPdf(url: string, name: string): Promise<'' | 'failed' | 'no-app'> {
+export async function loadErpPdfViewer(url: string, name: string, lang: 'en' | 'ar') {
   await RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
   await RNBlobUtil.fs.mkdir(DOC_DIR).catch(() => {});
   const path = `${DOC_DIR}/${safeName(name)}.pdf`;
   try {
-    const res = await RNBlobUtil.config({path, timeout: 60_000}).fetch('GET', url);
+    const [res, page] = await Promise.all([
+      RNBlobUtil.config({path, timeout: 60_000}).fetch('GET', url),
+      fetch(ERP_PDF_VIEWER, {cache: 'no-store'}).then(r => (r.ok ? r.text() : '')),
+    ]);
     const info = res.info();
     const type = String(info.headers?.['Content-Type'] ?? info.headers?.['content-type'] ?? '');
-    if (info.status !== 200 || !/pdf/i.test(type)) return 'failed';
+    if (info.status !== 200 || !/pdf/i.test(type) || !page) return null;
+    const html = pdfViewerHtml(page, await RNBlobUtil.fs.readFile(path, 'base64'));
+    return html ? {html, baseUrl: ERP_PDF_VIEWER + (lang === 'ar' ? '?lang=ar' : '')} : null;
   } catch {
-    return 'failed';
+    return null;
+  } finally {
+    RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
   }
-  try {
-    await RNBlobUtil.android.actionViewIntent(path, 'application/pdf');
-    return '';
-  } catch {
-    return 'no-app';
-  }
+}
+
+// The viewer page with the PDF handed over: its fetch of a Messenger file answers with these bytes
+// (no X-Durar-Can-Print header, so no Print button, as in any phone WebView). '' if the page isn't
+// the viewer (no <head>) or the PDF isn't base64.
+export function pdfViewerHtml(page: string, base64: string) {
+  const data = base64.replace(/\s+/g, '');
+  if (!data || !/^[A-Za-z0-9+/]+=*$/.test(data) || !/<head>/i.test(page)) return '';
+  const shim =
+    '<script>(function(){var d=' +
+    JSON.stringify(data) +
+    ',f=window.fetch;window.fetch=function(u){if(String(u&&u.url||u).indexOf("/api/messenger/v1/files/")!==-1){' +
+    'var s=atob(d),a=new Uint8Array(s.length);for(var i=0;i<s.length;i++)a[i]=s.charCodeAt(i);' +
+    'return Promise.resolve(new Response(a,{status:200,headers:{"Content-Type":"application/pdf"}}))}' +
+    'return f.apply(this,arguments)}})()</script>';
+  return page.replace(/<head>/i, () => '<head>' + shim);
 }
