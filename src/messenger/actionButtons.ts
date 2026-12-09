@@ -9,9 +9,10 @@ import type {ActionButton, Conversation, Person} from './types';
 
 export type Tap = {id: string; user: string; button: string; label: string; at: string};
 export type TapLogs = {taps: Tap[]; members: string[]; people: Record<string, Person>};
-export type TapState = 'in' | 'prayer' | 'out' | 'none';
-export type DayState = Exclude<TapState, 'none'>;
-// A last tap older than this no longer counts: a forgotten check-out doesn't block the next morning.
+export type TapState = 'in' | 'prayer' | 'out';
+export type DayState = TapState;
+// People using the buttons are already in the office: before the first tap, or once the last tap is older than
+// this, they count as in the office. Then Check out → Check in, and Prayer out → Prayer in, as often as needed.
 export const STALE_HOURS = 16;
 
 export const buttonLabel = (b: ActionButton) => (language() === 'ar' ? b.labelAr || b.label : b.label);
@@ -19,24 +20,25 @@ export const tapTime = (iso: string) => formatTime(new Date(iso), {hour: '2-digi
 
 // Where I am now, from my last tap in this group.
 export function myState(last: Conversation['lastTap'] | undefined, now = new Date()): TapState {
-  if (!last || now.getTime() - new Date(last.at).getTime() > STALE_HOURS * 3600_000) return 'none';
+  if (!last || stale(last, now)) return 'in';
   return dayState(last);
 }
+const stale = (last: {at: string}, now: Date) => now.getTime() - new Date(last.at).getTime() > STALE_HOURS * 3600_000;
 // Why a button can't be pressed now (null: it can). The same words as the panel's refusal().
 export function refusal(button: string, state: TapState): string | null {
   const REFUSED: Record<string, Partial<Record<TapState, Parameters<typeof t>[0]>>> = {
     check_in: {in: 'acts.no.in.twice', prayer: 'acts.no.in.prayer'},
-    check_out: {none: 'acts.no.not.in', out: 'acts.no.out.twice', prayer: 'acts.no.out.prayer'},
-    prayer_out: {none: 'acts.no.check.in.first', out: 'acts.no.check.in.first', prayer: 'acts.no.prayer.twice'},
-    prayer_in: {none: 'acts.no.not.prayer', in: 'acts.no.not.prayer', out: 'acts.no.not.prayer'},
+    check_out: {out: 'acts.no.out.twice', prayer: 'acts.no.out.prayer'},
+    prayer_out: {out: 'acts.no.check.in.first', prayer: 'acts.no.prayer.twice'},
+    prayer_in: {in: 'acts.no.not.prayer', out: 'acts.no.not.prayer'},
   };
   const key = REFUSED[button]?.[state];
   return key ? t(key) : null;
 }
-// "In office since 09:02" · "At prayer since 12:14" · "Checked out at 18:05"; nothing before the first tap.
+// "In office since 09:02" · "At prayer since 12:14" · "Checked out at 18:05"; just "In office" before the first tap.
 export function stateLine(last: Conversation['lastTap'] | undefined, now = new Date()) {
   const state = myState(last, now);
-  if (state === 'none' || !last) return null;
+  if (!last || stale(last, now)) return {state, text: t('acts.in')};
   const time = tapTime(last.at);
   return {state, text: t(state === 'in' ? 'acts.since.in' : state === 'prayer' ? 'acts.since.prayer' : 'acts.since.out', {time})};
 }
