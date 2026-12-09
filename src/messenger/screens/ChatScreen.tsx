@@ -1143,7 +1143,7 @@ export function ChatScreen({
                   <ActivityIndicator style={{margin: 12}} color={BRAND.navy} />
                 ) : null}
                 {/* Room above the oldest message for the floating action buttons. */}
-                {c.buttons?.length && !c.left ? <View style={{height: 72}} /> : null}
+                {c.buttons?.length && !c.left ? <View style={{height: c.lastTap ? 96 : 72}} /> : null}
               </>
             }
             renderItem={renderItem}

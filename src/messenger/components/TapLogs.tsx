@@ -5,24 +5,23 @@ import {Ionicons} from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import {BRAND} from '../config';
 import {dirStyle, flipIcon, formatDate, t} from '../i18n';
-import {dayRange, loadTapLogs, logsText, summarize, tapTime, type TapLogs as Logs, type TapState} from '../actionButtons';
+import {dayRange, loadTapLogs, logsText, summarize, tapTime, type TapLogs as Logs, type DayState} from '../actionButtons';
 import {PRAYER} from './ActionBar';
 import {useToast} from './Toast';
 import type {Person} from '../types';
 
 // A group admin's logs of the group's action buttons: one day at a time (the phone's own day), counts, and
 // each person's taps with their times. Copy gives a tab-separated table for Excel.
-const STATE_KEY: Record<TapState, 'acts.in' | 'acts.prayer' | 'acts.out' | 'acts.none'> = {
+// Only the people who tapped that day are listed; there is no "not in yet".
+const STATE_KEY: Record<DayState, 'acts.in' | 'acts.prayer' | 'acts.out'> = {
   in: 'acts.in',
   prayer: 'acts.prayer',
   out: 'acts.out',
-  none: 'acts.none',
 };
-const COUNT_STYLE: Record<TapState, {bg: string; fg: string}> = {
+const COUNT_STYLE: Record<DayState, {bg: string; fg: string}> = {
   in: {bg: '#e8eefc', fg: BRAND.accent},
   prayer: {bg: '#e6f4f1', fg: PRAYER},
   out: {bg: '#f0f2f5', fg: BRAND.sub},
-  none: {bg: '#fdf0e6', fg: '#a8551b'},
 };
 
 export function TapLogs({
@@ -104,7 +103,7 @@ export function TapLogs({
         </View>
         {summary ? (
           <View style={styles.counts}>
-            {(['in', 'prayer', 'out', 'none'] as TapState[]).map(s => (
+            {(['in', 'prayer', 'out'] as DayState[]).map(s => (
               <View key={s} style={[styles.count, {backgroundColor: COUNT_STYLE[s].bg}]}>
                 <Text style={[styles.countN, {color: COUNT_STYLE[s].fg}]}>{summary.counts[s]}</Text>
                 <Text style={styles.countL} numberOfLines={1}>
@@ -122,6 +121,7 @@ export function TapLogs({
             data={summary.rows}
             keyExtractor={r => r.user}
             contentContainerStyle={{paddingBottom: insets.bottom + 20}}
+            ListEmptyComponent={<Text style={[styles.hint, {textAlign: 'center', marginTop: 24}]}>{t('acts.none.today')}</Text>}
             renderItem={({item}) => (
               <View style={styles.person}>
                 <View style={styles.personTop}>
