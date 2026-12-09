@@ -15,11 +15,13 @@ import {
 } from '../src/visits/visitStamp';
 
 describe('customer visit photo', () => {
-  it('shows the page to Salesman role holders and the testers only', () => {
+  it('shows the page to salesmen (role or Sales Person record) and the testers only', () => {
     expect(canSeeVisits('sales014@dmgroupksa.com', ['Employee', 'Salesman'])).toBe(true);
     expect(canSeeVisits('EMARKETING@royal-consultant.com', [])).toBe(true);
     expect(canSeeVisits('someone@dmgroupksa.com', ['Employee', 'Sales User'])).toBe(false);
     expect(canSeeVisits(null, null)).toBe(false);
+    // A Sales Person record is enough, even without the role.
+    expect(canSeeVisits('sales040@dmgroupksa.com', ['Employee'], true)).toBe(true);
   });
 
   it('writes coordinates as degrees, minutes and seconds', () => {

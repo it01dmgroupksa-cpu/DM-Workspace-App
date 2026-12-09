@@ -302,7 +302,7 @@ export default function CustomerVisitScreen() {
   async function send(skipErp = false) {
     if (!shot || !customer) return;
     if (!manager) {
-      Alert.alert('Customer visit', 'No manager is set for you in ERP (Employee > Reports To). Ask HR to set it.');
+      Alert.alert('Customer visit', 'No BDM is set for you in ERP (Employee > Reports To). Ask HR to set it.');
       return;
     }
     if (!messenger) {
@@ -325,7 +325,7 @@ export default function CustomerVisitScreen() {
           `The visit could not be saved in ERP. ${String(why).slice(0, 160)}`,
           [
             {text: 'Try again', onPress: () => send(false)},
-            {text: 'Send to manager only', onPress: () => send(true)},
+            {text: 'Send to BDM only', onPress: () => send(true)},
             {text: 'Cancel', style: 'cancel'},
           ],
         );
@@ -361,7 +361,7 @@ export default function CustomerVisitScreen() {
         ...(shot.fix.accuracy != null ? {accuracy: Math.round(shot.fix.accuracy)} : {}),
         ...(shot.address ? {address: shot.address.slice(0, 300)} : {}),
       });
-      Alert.alert('Sent', `Your visit to ${customer.customer_name || customer.name} was sent to ${manager.name}.${entry ? `\nSaved in ERP as ${entry}.` : ''}`);
+      Alert.alert('Sent', `Your visit to ${customer.customer_name || customer.name} was sent to your BDM.${entry ? `\nSaved in ERP as ${entry}.` : ''}`);
       setShot(null);
       setCustomer(null);
       setNote('');
@@ -411,10 +411,10 @@ export default function CustomerVisitScreen() {
           />
           <Text style={styles.to}>
             {manager === undefined
-              ? 'Finding your manager…'
+              ? 'Finding your BDM…'
               : manager
-                ? `Goes to ${manager.name} in Durar Messenger`
-                : 'No manager set in ERP (Employee > Reports To)'}
+                ? 'Will be sent to BDM'
+                : 'No BDM set in ERP (Employee > Reports To)'}
           </Text>
           <View style={styles.row}>
             <Pressable style={[styles.secondary, styles.flex]} onPress={retake} disabled={stage === 'sending'}>
