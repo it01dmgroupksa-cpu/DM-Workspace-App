@@ -1851,6 +1851,24 @@ export function createMessenger(me: string, render: () => void) {
     }
     bump();
   }
+  // ---------- group action buttons ----------
+  // A private tap (nothing is posted in the chat): the button I pressed last fills with its time.
+  async function tapAction(id: string, button: string) {
+    const {tap} = await relay<{tap: {id: string; button: string; label: string; at: string}}>('actions.tap', {
+      conversationId: id,
+      button,
+    });
+    const c = convs.get(id);
+    if (c) convs.set(id, {...c, lastTap: {id: tap.id, button: tap.button, at: tap.at}});
+    bump();
+    return tap;
+  }
+  async function undoTap(id: string, tapId: string, before: Conversation['lastTap']) {
+    await relay('actions.undo', {tapId});
+    const c = convs.get(id);
+    if (c && c.lastTap?.id === tapId) convs.set(id, {...c, lastTap: before || null});
+    bump();
+  }
   // ---------- blocking ----------
   const isBlocked = (user?: string | null) => !!user && blocked.has(user);
   // Direct chats with blocked people: CallKit ends their calls without ringing.
@@ -2009,6 +2027,8 @@ export function createMessenger(me: string, render: () => void) {
     createGroup,
     groupAction,
     settings,
+    tapAction,
+    undoTap,
     markRead,
     markChatRead,
     sendTyping,

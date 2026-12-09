@@ -1,0 +1,72 @@
+import {describe, expect, it, jest} from '@jest/globals';
+import React from 'react';
+import {act, create} from 'react-test-renderer';
+import {Text} from 'react-native';
+import {ActionBar} from '../src/messenger/components/ActionBar';
+import type {Conversation} from '../src/messenger/types';
+
+jest.mock('../src/messenger/api', () => ({relay: jest.fn()}));
+
+// The floating group action buttons: four buttons for every member, the logs icon for admins only, my
+// last tap today filled with its time, and Undo after a tap.
+const BUTTONS: Conversation['buttons'] = [
+  {id: 'check_in', label: 'Check in', labelAr: 'x', icon: 'in', tone: 'work'},
+  {id: 'check_out', label: 'Check out', labelAr: 'x', icon: 'out', tone: 'work'},
+  {id: 'prayer_out', label: 'Prayer out', labelAr: 'x', icon: 'prayer_out', tone: 'prayer'},
+  {id: 'prayer_in', label: 'Prayer in', labelAr: 'x', icon: 'prayer_in', tone: 'prayer'},
+];
+const conv = (extra: Partial<Conversation> = {}) =>
+  ({id: 'g1', kind: 'group', title: 'India Office', role: 'member', buttons: BUTTONS, lastTap: null, ...extra}) as Conversation;
+// Icon fonts render their glyphs as Text (private-use characters): only the words count here.
+const texts = (r: ReturnType<typeof create>) =>
+  r.root
+    .findAllByType(Text)
+    .map(x => [].concat(x.props.children).join(''))
+    .filter(x => x && !/^[\uE000-\uF8FF\u{F0000}-\u{10FFFD}]+$/u.test(x));
+const noop = async () => {};
+// A pressable element (Pressable may render as a host component in tests): the first with onPress that matches.
+const pressable = (r: ReturnType<typeof create>, match: (x: any) => boolean) =>
+  r.root.findAll(x => typeof x.props.onPress === 'function' && match(x))[0];
+async function render(el: React.ReactElement) {
+  let r!: ReturnType<typeof create>;
+  await act(async () => {
+    r = create(el);
+  });
+  return r;
+}
+
+describe('ActionBar', () => {
+  it('members get the four buttons and no logs icon; admins get Logs; no buttons or left: nothing', async () => {
+    let r = await render(<ActionBar conv={conv()} onTap={async () => ({id: 't', at: ''})} onUndo={noop} onLogs={() => {}} onError={() => {}} />);
+    expect(texts(r)).toEqual(['Check in', 'Check out', 'Prayer out', 'Prayer in']);
+    r = await render(<ActionBar conv={conv({role: 'admin'})} onTap={async () => ({id: 't', at: ''})} onUndo={noop} onLogs={() => {}} onError={() => {}} />);
+    expect(texts(r)).toContain('Logs');
+    r = await render(<ActionBar conv={conv({buttons: null})} onTap={async () => ({id: 't', at: ''})} onUndo={noop} onLogs={() => {}} onError={() => {}} />);
+    expect(r.toJSON()).toBeNull();
+    r = await render(<ActionBar conv={conv({left: true})} onTap={async () => ({id: 't', at: ''})} onUndo={noop} onLogs={() => {}} onError={() => {}} />);
+    expect(r.toJSON()).toBeNull();
+  });
+
+  it("today's last tap shows its time; a tap offers Undo, which undoes that tap", async () => {
+    const at = new Date();
+    at.setHours(9, 2, 0, 0);
+    const onTap = jest.fn(async () => ({id: 'tap-9', at: at.toISOString()}));
+    const onUndo = jest.fn(noop);
+    const r = await render(
+      <ActionBar conv={conv({lastTap: {id: 'old', button: 'check_in', at: at.toISOString()}})} onTap={onTap} onUndo={onUndo} onLogs={() => {}} onError={() => {}} />,
+    );
+    expect(texts(r)).toContain('09:02');
+    await act(async () => {
+      pressable(r, x => x.props.accessibilityLabel === 'Prayer out').props.onPress();
+    });
+    expect(onTap).toHaveBeenCalledWith('prayer_out');
+    expect(texts(r).some(x => x.includes('Prayer out at 09:02'))).toBe(true);
+    const undo = pressable(r, x => x.findAllByType(Text).some((y: any) => y.props.children === 'Undo'));
+    await act(async () => {
+      undo.props.onPress();
+    });
+    expect(onUndo).toHaveBeenCalledWith('tap-9', {id: 'old', button: 'check_in', at: at.toISOString()});
+    expect(texts(r).some(x => x.includes('Undo'))).toBe(false);
+    await act(async () => r.unmount());
+  });
+});

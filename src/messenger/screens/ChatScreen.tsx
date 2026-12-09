@@ -56,6 +56,8 @@ import {ReportModal, type ReportTarget} from '../components/ReportModal';
 import {ReactionsSheet} from '../components/ReactionsSheet';
 import {EmojiPicker} from '../components/EmojiPicker';
 import {useToast} from '../components/Toast';
+import {ActionBar} from '../components/ActionBar';
+import {TapLogs} from '../components/TapLogs';
 import {
   canDeleteForEveryone,
   canEdit,
@@ -121,6 +123,8 @@ export function ChatScreen({
   const [chosen, setChosen] = useState<ReadonlySet<string>>(NONE);
   const [strip, setStrip] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  // Group action buttons: the admin logs.
+  const [tapLogsOpen, setTapLogsOpen] = useState(false);
   const clearSelection = useCallback(() => {
     setChosen(NONE);
     setStrip(false);
@@ -1067,6 +1071,15 @@ export function ChatScreen({
         {/* Swipe to reply needs this around the list (the app has none at its root). */}
         <GestureHandlerRootView style={styles.chat}>
           <ChatPattern />
+          {c.buttons?.length ? (
+            <ActionBar
+              conv={c}
+              onTap={button => messenger.tapAction(id, button)}
+              onUndo={(tapId, before) => messenger.undoTap(id, tapId, before)}
+              onLogs={() => setTapLogsOpen(true)}
+              onError={error => Alert.alert(t('app.name'), error instanceof Error ? error.message : String(error))}
+            />
+          ) : null}
           {!th.loaded && th.loading ? (
             <ActivityIndicator style={{marginTop: 30}} color={BRAND.navy} />
           ) : null}
@@ -1102,9 +1115,13 @@ export function ChatScreen({
             scrollEventThrottle={100}
             onScrollToIndexFailed={onScrollToIndexFailed}
             ListFooterComponent={
-              th.loading && th.loaded ? (
-                <ActivityIndicator style={{margin: 12}} color={BRAND.navy} />
-              ) : null
+              <>
+                {th.loading && th.loaded ? (
+                  <ActivityIndicator style={{margin: 12}} color={BRAND.navy} />
+                ) : null}
+                {/* Room above the oldest message for the floating action buttons. */}
+                {c.buttons?.length && !c.left ? <View style={{height: 72}} /> : null}
+              </>
             }
             renderItem={renderItem}
           />
@@ -1160,6 +1177,15 @@ export function ChatScreen({
                 <Text style={styles.downBadge}>{c.unread}</Text>
               ) : null}
             </Pressable>
+          ) : null}
+          {c.buttons?.length && c.role === 'admin' ? (
+            <TapLogs
+              visible={tapLogsOpen}
+              conversationId={id}
+              title={c.title}
+              people={people}
+              onClose={() => setTapLogsOpen(false)}
+            />
           ) : null}
         </GestureHandlerRootView>
         <SafeAreaView edges={['bottom']} style={{backgroundColor: '#f0f2f5'}}>
