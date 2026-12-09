@@ -26,6 +26,10 @@ import {clampMessage} from './length';
 //   next opened (if Android still holds it). Reply opens the app into the chat and sends
 //   from there, so a typed reply is never stranded in a closed app. Background replies
 //   for a closed Android app need expo-task-manager (a native module, next store build).
+// - Android from versionCode 4 ("1.3"): while the app is not on screen, the app's native code shows
+//   each chat as a conversation notification (android/.../ChatNotifications.kt) whose Reply
+//   and Mark as read go straight to the panel with signed links from the push, app closed
+//   or not. These buttons then only serve pushes Expo shows (the app open, older panels).
 export const MESSAGE_CATEGORY = 'message';
 export const REPLY = 'reply';
 export const MARK_READ = 'read';

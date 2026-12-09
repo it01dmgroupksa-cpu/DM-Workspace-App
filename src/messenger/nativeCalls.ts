@@ -48,6 +48,8 @@ type Native = {
   setClockOffset?(ms: number): void;
   setMuted?(callId: string, muted: boolean): void;
   watchProximity?(on: boolean): void;
+  // From versionCode 4 builds made after 2026-12-10: chat notifications drawn by the app itself (ChatNotifications.kt).
+  signedOut?(): void;
   sealText?(text: string): Promise<string | null>;
   openText?(stored: string): Promise<string | null>;
 };
@@ -179,6 +181,8 @@ export const nativeCalls = {
     if (callKit.available) callKit.setProximity(on);
     else safely(n => n.watchProximity?.(on));
   },
+  // Signed out: the app's own chat notifications and the chats' shortcuts go too.
+  signedOut: () => safely(n => n.signedOut?.()),
   // The server's clock minus this phone's: late call rings are judged by it.
   setClockOffset: (ms: number) => {
     safely(n => n.setClockOffset?.(ms));
