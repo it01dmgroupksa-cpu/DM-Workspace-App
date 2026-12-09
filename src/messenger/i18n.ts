@@ -1044,6 +1044,19 @@ const S = {
   'update.download.failed': ['The update download failed ({status}).', 'فشل تنزيل التحديث ({status}).'],
   'update.damaged': ['The downloaded update is damaged. It will download again.', 'التحديث الذي تم تنزيله تالف. سيُنزَّل من جديد.'],
 
+  // ---- silent (EAS) updates (SilentUpdateNotice) ----
+  'ota.title': ['New update downloaded', 'تم تنزيل تحديث جديد'],
+  'ota.body': [
+    'The latest update has been downloaded to your app. To see the changes, restart the app.',
+    'تم تنزيل آخر تحديث إلى تطبيقك. لرؤية التغييرات، أعد تشغيل التطبيق.',
+  ],
+  'ota.steps': [
+    "1. Close the app.\n2. Remove it from recent apps (swipe it away).\n3. Open the app again. If you don't see the changes, repeat once or twice.",
+    '١. أغلق التطبيق.\n٢. أزله من التطبيقات الأخيرة (اسحبه بعيداً).\n٣. افتح التطبيق مرة أخرى. إذا لم تظهر التغييرات، كرر ذلك مرة أو مرتين.',
+  ],
+  'ota.ok': ['OK', 'حسناً'],
+  'ota.restart': ['Restart now', 'إعادة التشغيل الآن'],
+
   // ---- files (downloads.ts, upload.ts, whatsapp.ts, api.ts) ----
   'file.not.ready': ['This file is not ready yet.', 'هذا الملف غير جاهز بعد.'],
   'download.failed': ['The file could not be downloaded. Try again.', 'تعذّر تنزيل الملف. حاول مرة أخرى.'],

@@ -8,6 +8,7 @@ import {CallProvider} from './calls';
 import {PushBridge} from './push';
 import {ShareBridge} from './share/ShareBridge';
 import {AppUpdatePrompt} from './components/AppUpdatePrompt';
+import {SilentUpdateNotice} from './components/SilentUpdateNotice';
 import {ChatSessionProvider, useChatSession} from './session';
 import {StandaloneContext, type MessengerStack} from './navigation';
 import {ChatsScreen} from './screens/ChatsScreen';
@@ -69,6 +70,7 @@ export function MessengerRoot({children}: {children: React.ReactNode}) {
     <SafeAreaProvider>
       <ChatSessionProvider>
         <Signed>{children}</Signed>
+        <SilentUpdateNotice />
       </ChatSessionProvider>
     </SafeAreaProvider>
   );
