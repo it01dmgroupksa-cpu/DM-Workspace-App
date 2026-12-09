@@ -283,3 +283,14 @@ export const DashboardIcon = (props) => (
     <Rect width="7" height="5" x="3" y="16" rx="1" />
   </Svg>
 );
+
+// Customer Visit Photo Icon (a camera with a location pin)
+export const VisitPhotoIcon = (props) => (
+  <Svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <Path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h7" />
+    <Path d="M22 10.5V9a2 2 0 0 0-2-2h-3l-2.5-3" />
+    <Circle cx="10" cy="13" r="3" />
+    <Path d="M18 22s-3.5-3.2-3.5-6a3.5 3.5 0 0 1 7 0c0 2.8-3.5 6-3.5 6Z" />
+    <Circle cx="18" cy="16" r="1" />
+  </Svg>
+);
