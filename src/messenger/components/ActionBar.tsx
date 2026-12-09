@@ -14,8 +14,8 @@ import type {ActionButton, Conversation} from '../types';
 
 // Group action buttons, floating under the chat's header: every member sees them; a tap is private (no chat
 // message) and shows "Checked in at 09:02 · Undo" for 5 seconds under the row. A line on top says where I am
-// (In office since 09:02 · At prayer since 12:14 · Checked out at 18:05), and the buttons that don't fit
-// that are greyed out. Admins get the logs icon at the end.
+// (In office since 09:02 · At prayer since 12:14 · Checked out at 18:05; just "In office" before the first
+// tap, since people using them are already in the office), and the buttons that don't fit are greyed out. Admins get the logs icon at the end.
 export const PRAYER = '#0b6e5f';
 const PRAYER_SOFT = '#e6f4f1';
 const WORK_SOFT = '#e8eefc';
