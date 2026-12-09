@@ -2,6 +2,7 @@ import {Linking, Platform} from 'react-native';
 import * as Location from 'expo-location';
 import type {MessageLocation} from './types';
 import {t} from './i18n';
+import {appName} from '../appName';
 
 // Sharing where I am, as WhatsApp's "Send your current location": one fix from the phone
 // (balanced accuracy: quick, and good to tens of metres), the address the phone's own
@@ -97,7 +98,7 @@ export async function currentFix(): Promise<Fix> {
     throw new Error(t('loc.permission.failed'));
   }
   if (status !== 'granted')
-    throw new Error(t('loc.permission.denied', {app: 'DM Workspace'}));
+    throw new Error(t('loc.permission.denied', {app: appName()}));
   let position: Location.LocationObject;
   try {
     position = await Location.getCurrentPositionAsync({accuracy: Location.Accuracy.Balanced});

@@ -100,7 +100,7 @@ final class CallKitCenter: NSObject, PKPushRegistryDelegate, CXProviderDelegate 
     let data = payload.dictionaryPayload
     let callId = data["callId"] as? String ?? ""
     let uuid = UUID(uuidString: callId) ?? UUID()
-    let caller = data["caller"] as? String ?? "DM Workspace"
+    let caller = data["caller"] as? String ?? "Durar"
     let video = data["video"] as? Bool ?? false
     let conversationId = data["conversationId"] as? String ?? ""
     let update = CXCallUpdate()
