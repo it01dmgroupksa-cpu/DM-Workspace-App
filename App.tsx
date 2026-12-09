@@ -16,7 +16,8 @@ import {
   UserIcon,
   TripIcon,
   WebviewIcon,
-  DashboardIcon
+  DashboardIcon,
+  VisitPhotoIcon
 } from './src/components/icons';
 import AttendanceManagement from './src/components/AttendanceManagement';
 import LeaveManagement from './src/components/LeaveManagement';
@@ -35,6 +36,9 @@ import DeliveryTrip from './src/components/DeliveryTrip';
 import DMWebView from './src/components/DMWebViewScreen';
 import CEOCommandCentre from './src/components/CEOCommandCentreScreen';
 import { canSeeCEO } from './src/ceo/ceoCommandCentre';
+import CustomerVisit from './src/components/CustomerVisitScreen';
+import { canSeeVisits } from './src/visits/visitStamp';
+import { getMyRoles } from './api';
 import { EmployeeProvider, EmployeeContext } from './src/context/EmployeeContext';
 import {
   MessengerRoot,
@@ -59,6 +63,7 @@ interface Flags {
   showChat: boolean;
   showDelivery: boolean;
   showCEO: boolean;
+  showVisits: boolean;
 }
 
 type Page = MenuItem & { component: React.ComponentType<any> };
@@ -75,6 +80,7 @@ function pagesFor(flags: Flags): Page[] {
     { name: 'Directory', label: 'Directory', Icon: DirectoryIcon, component: EmployeeDirectory },
     flags.showDelivery && { name: 'Delivery', label: 'Delivery', Icon: TripIcon, component: DeliveryTrip, section: 'Work' },
     flags.showSales && { name: 'Sales RFQ', label: 'Sales RFQ', Icon: SalesRFQIcon, component: SalesPersonRFQ, section: 'Sales' },
+    flags.showVisits && { name: 'CustomerVisit', label: 'Customer Visit Photo', Icon: VisitPhotoIcon, component: CustomerVisit, section: 'Sales' },
     flags.showSales && { name: 'Items Stock', label: 'Items Stock', Icon: ItemStockIcon, component: ItemsStock, section: 'Sales' },
     flags.showSales && { name: 'Sales Outstanding', label: 'Sales Outstanding', Icon: OutstandingSalesIcon, component: SalesOutstanding, section: 'Sales' },
     flags.showPurchaseRFQ && { name: 'Purchase RFQ', label: 'Purchase RFQ', Icon: RFQIcon, component: RFQ, section: 'Purchase' },
@@ -97,6 +103,17 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
   const unread = useUnread();
   const chatSession = useChatSession();
   const [active, setActive] = useState('Attendance');
+  // ERP roles decide Customer Visit Photo (the Salesman role); asked once per sign-in.
+  const [roles, setRoles] = useState<string[] | null>(null);
+  const userId = employeeDetails?.user_id;
+  useEffect(() => {
+    if (!userId) return;
+    let live = true;
+    getMyRoles(userId).then(r => live && setRoles(r), () => {});
+    return () => {
+      live = false;
+    };
+  }, [userId]);
 
   const flags: Flags = {
     showSales: employeeDetails?.custom_allow_sales_rfq || false,
@@ -104,11 +121,12 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
     showChat: employeeDetails?.custom_allow_chat_module || false,
     showDelivery: employeeDetails?.custom_delivery_trip || false,
     showCEO: canSeeCEO(employeeDetails?.user_id),
+    showVisits: canSeeVisits(employeeDetails?.user_id, roles),
   };
   const pages = useMemo(
     () => pagesFor(flags),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [flags.showSales, flags.showPurchaseRFQ, flags.showDelivery, flags.showCEO],
+    [flags.showSales, flags.showPurchaseRFQ, flags.showDelivery, flags.showCEO, flags.showVisits],
   );
 
   return (

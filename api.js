@@ -2269,3 +2269,75 @@ export const getEmployeeByIdDir = async (employeeId) => {
     throw error;
   }
 };
+
+// ---- Customer visit photo (src/components/CustomerVisitScreen.tsx) ----
+
+// The signed-in user's ERP roles (who sees the page).
+export const getMyRoles = async uid => {
+  const response = await api.get('/frappe.core.doctype.user.user.get_roles', {params: {uid}});
+  return response.data.message || [];
+};
+
+// The Sales Person record of an employee (its name is what Customer.custom_sales_person holds).
+export const getSalesPersonOf = async employeeID => {
+  const response = await api.get('/frappe.client.get_list', {
+    params: {
+      doctype: 'Sales Person',
+      filters: JSON.stringify([['employee', '=', employeeID], ['enabled', '=', 1]]),
+      fields: JSON.stringify(['name']),
+      limit_page_length: 1,
+    },
+  });
+  return response.data.message?.[0]?.name || null;
+};
+
+// The salesman's own customers; with `search`, any customer whose name matches (for staff
+// without a Sales Person record).
+export const getVisitCustomers = async ({salesPerson = null, search = ''} = {}) => {
+  const filters = [['disabled', '=', 0]];
+  if (salesPerson) filters.push(['custom_sales_person', '=', salesPerson]);
+  if (search) filters.push(['customer_name', 'like', `%${search}%`]);
+  const response = await api.get('/frappe.client.get_list', {
+    params: {
+      doctype: 'Customer',
+      filters: JSON.stringify(filters),
+      fields: JSON.stringify(['name', 'customer_name']),
+      order_by: 'customer_name asc',
+      limit_page_length: salesPerson ? 'None' : 40,
+    },
+    timeout: 30000,
+  });
+  return response.data.message || [];
+};
+
+// The ERP user of an employee (the manager the visit goes to), when Messenger doesn't know.
+export const getEmployeeUser = async employeeID => {
+  const response = await api.get('/frappe.client.get_value', {
+    params: {doctype: 'Employee', fieldname: 'user_id', filters: JSON.stringify({name: employeeID})},
+  });
+  return response.data.message?.user_id || null;
+};
+
+// The visit's entry in ERP (doctype "Customer Visit Image") with the stamped photo attached.
+export const saveCustomerVisit = async (visit, photoBase64, fileName) => {
+  const {data} = await api.post(
+    '/frappe.client.insert',
+    {doc: {doctype: 'Customer Visit Image', ...visit}},
+    {timeout: 30000},
+  );
+  const name = data.message.name;
+  await api.post(
+    '/frappe.client.attach_file',
+    {
+      filename: fileName,
+      filedata: photoBase64,
+      doctype: 'Customer Visit Image',
+      docname: name,
+      docfield: 'image',
+      is_private: 1,
+      decode_base64: 1,
+    },
+    {timeout: 120000},
+  );
+  return name;
+};
