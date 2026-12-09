@@ -90,7 +90,7 @@ export function stampLines(fix: Fix, at: Date, heading?: number | null, address?
 // The map in the corner: OpenStreetMap tiles around the point. Tile numbers and where each
 // tile goes in a box of `size` map pixels centred on the point (3 x 3 tiles cover any box up
 // to 512 px).
-export const MAP_ZOOM = 16;
+export const MAP_ZOOM = 15; // about 1.2 km across the stamped map
 export const TILE = 256;
 export type TilePlace = {x: number; y: number; z: number; left: number; top: number};
 export function tileGrid(lat: number, lng: number, size = TILE, z = MAP_ZOOM): TilePlace[] {

@@ -34,12 +34,12 @@ export const STAMP_HTML = `<!DOCTYPE html>
     var S=Math.min(W,H), pad=Math.round(S*0.025);
 
     // The map, top left, faded.
-    var box=Math.round(S*0.30);
+    var box=Math.round(S*0.40);
     if(m.tiles && m.tiles.length){
       var s=box/TILE;
       g.save();
       g.beginPath(); g.rect(pad,pad,box,box); g.clip();
-      g.globalAlpha=0.6;
+      g.globalAlpha=0.45;
       g.fillStyle='#e8e8e8'; g.fillRect(pad,pad,box,box);
       for(var i=0;i<m.tiles.length;i++){
         try{ var t=m.tiles[i]; var ti=await load(t.src); g.drawImage(ti,pad+t.left*s,pad+t.top*s,TILE*s,TILE*s); }catch(e){}
@@ -56,13 +56,15 @@ export const STAMP_HTML = `<!DOCTYPE html>
     }
 
     // The lines, top right, white with a shadow.
-    var fs=Math.max(14,Math.round(S*0.042));
+    var fs=Math.max(14,Math.round(S*0.038));
     g.save();
     g.font='600 '+fs+'px sans-serif'; g.textAlign='right'; g.textBaseline='top';
     g.fillStyle='#fff'; g.shadowColor='rgba(0,0,0,0.85)'; g.shadowBlur=Math.round(fs*0.35); g.shadowOffsetX=1; g.shadowOffsetY=1;
-    var maxW=W-box-pad*3, y=pad;
+    // Beside the map the lines are narrower; below it they have the whole width.
+    var step=Math.round(fs*1.22), y=pad;
+    function widthAt(y){ return y+step>pad+box ? W-pad*2 : W-box-pad*3; }
     (m.lines||[]).forEach(function(line){
-      wrap(g,line,maxW).slice(0,3).forEach(function(part){ g.fillText(part,W-pad,y); y+=Math.round(fs*1.22); });
+      wrap(g,line,widthAt(y)).slice(0,3).forEach(function(part){ g.fillText(part,W-pad,y); y+=step; });
     });
     g.restore();
 

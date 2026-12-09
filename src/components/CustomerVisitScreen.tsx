@@ -20,6 +20,7 @@ import {WebView} from 'react-native-webview';
 import RNBlobUtil from 'react-native-blob-util';
 import Svg, {Circle, G, Path, Text as SvgText} from 'react-native-svg';
 import {useIsFocused, useNavigation} from '@react-navigation/native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {EmployeeContext} from '../context/EmployeeContext';
 import {useMaybeMessenger} from '../messenger/store';
 import {addressOf} from '../messenger/location';
@@ -58,7 +59,7 @@ type Shot = {
   address: string;
 };
 
-const PREVIEW_MAP = 110;
+const PREVIEW_MAP = 170;
 const pad = (n: number) => String(n).padStart(2, '0');
 const erpTime = (d: Date) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(
@@ -548,6 +549,7 @@ function CustomerPicker({
   const [found, setFound] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(false);
   const own = !!salesPerson;
+  const insets = useSafeAreaInsets();
 
   // Staff without a Sales Person record search all customers.
   useEffect(() => {
@@ -575,8 +577,8 @@ function CustomerPicker({
   }, [own, found, customers, query]);
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={styles.pickerScreen}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <View style={[styles.pickerScreen, {paddingTop: insets.top + 12, paddingBottom: insets.bottom}]}>
         <View style={styles.pickerTop}>
           <Text style={styles.pickerTitle}>{own ? 'Your customers' : 'Find customer'}</Text>
           <Pressable onPress={onClose} hitSlop={10}>
@@ -628,7 +630,7 @@ const styles = StyleSheet.create({
     width: PREVIEW_MAP,
     height: PREVIEW_MAP,
     overflow: 'hidden',
-    opacity: 0.6,
+    opacity: 0.45,
     backgroundColor: '#e8e8e8',
   },
   dotHalo: {
@@ -654,7 +656,7 @@ const styles = StyleSheet.create({
   tile: {position: 'absolute', width: 256, height: 256},
   osm: {position: 'absolute', left: 3, bottom: 1, fontSize: 7, color: 'rgba(0,0,0,0.7)'},
   lines: {position: 'absolute', top: 10, right: 10, left: PREVIEW_MAP + 20, alignItems: 'flex-end'},
-  line: {color: '#fff', fontSize: 14, fontWeight: '600', textAlign: 'right', ...shadow},
+  line: {color: '#fff', fontSize: 13, fontWeight: '600', textAlign: 'right', ...shadow},
   compass: {position: 'absolute', left: 12, bottom: 24},
   shutterBar: {position: 'absolute', bottom: 24, left: 0, right: 0, alignItems: 'center'},
   shutter: {
@@ -690,10 +692,10 @@ const styles = StyleSheet.create({
   primaryText: {color: '#fff', fontSize: 16, fontWeight: '700'},
   secondary: {borderWidth: 1, borderColor: BRAND_BLUE, borderRadius: 8, paddingVertical: 14, alignItems: 'center'},
   secondaryText: {color: BRAND_BLUE, fontSize: 16, fontWeight: '700'},
-  pickerScreen: {flex: 1, backgroundColor: '#fff', paddingTop: Platform.OS === 'ios' ? 50 : 16},
+  pickerScreen: {flex: 1, backgroundColor: '#fff'},
   pickerTop: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16},
   pickerTitle: {fontSize: 18, fontWeight: '700', color: '#111'},
-  close: {fontSize: 16, color: BRAND_BLUE, fontWeight: '600'},
+  close: {fontSize: 16, color: BRAND_BLUE, fontWeight: '600', paddingVertical: 6, paddingLeft: 12},
   search: {margin: 16, borderWidth: 1, borderColor: '#ccc', borderRadius: 8, padding: 12, fontSize: 16, color: '#111'},
   pad: {margin: 12},
   customer: {paddingVertical: 14, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#ddd'},
