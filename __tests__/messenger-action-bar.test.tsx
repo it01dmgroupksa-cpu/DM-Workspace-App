@@ -7,8 +7,8 @@ import type {Conversation} from '../src/messenger/types';
 
 jest.mock('../src/messenger/api', () => ({relay: jest.fn()}));
 
-// The floating group action buttons: four buttons for every member, the logs icon for admins only, my
-// last tap today filled with its time, and Undo after a tap.
+// The floating group action buttons: four buttons for every member, the logs icon for admins only, a line
+// saying where I am, only the next step pressable, and Undo after a tap.
 const BUTTONS: Conversation['buttons'] = [
   {id: 'check_in', label: 'Check in', labelAr: 'x', icon: 'in', tone: 'work'},
   {id: 'check_out', label: 'Check out', labelAr: 'x', icon: 'out', tone: 'work'},
@@ -47,20 +47,38 @@ describe('ActionBar', () => {
     expect(r.toJSON()).toBeNull();
   });
 
-  it("today's last tap shows its time; a tap offers Undo, which undoes that tap", async () => {
+  it('says where I am and greys out the buttons that do not fit', async () => {
     const at = new Date();
-    at.setHours(9, 2, 0, 0);
+    at.setHours(at.getHours() - 1, 2, 0, 0);
+    const onTap = jest.fn(async () => ({id: 't', at: ''}));
+    const r = await render(
+      <ActionBar conv={conv({lastTap: {id: 'x', button: 'prayer_out', at: at.toISOString()}})} onTap={onTap} onUndo={noop} onLogs={() => {}} onError={() => {}} />,
+    );
+    expect(texts(r).some(x => /^At prayer since \d\d:02$/.test(x))).toBe(true);
+    const disabled = r.root
+      .findAll(x => typeof x.props.onPress === 'function' && x.props.accessibilityState?.disabled === true)
+      .map(x => x.props.accessibilityLabel);
+    expect([...new Set(disabled)]).toEqual(['Check in', 'Check out', 'Prayer out']);
+    await act(async () => {
+      pressable(r, x => x.props.accessibilityLabel === 'Check out').props.onPress();
+    });
+    expect(onTap).not.toHaveBeenCalled();
+    const none = await render(<ActionBar conv={conv()} onTap={onTap} onUndo={noop} onLogs={() => {}} onError={() => {}} />);
+    expect(texts(none).some(x => /since|Checked out at/.test(x))).toBe(false);
+  });
+
+  it('a tap offers Undo, which undoes that tap', async () => {
+    const at = new Date(Date.now() - 3600_000);
     const onTap = jest.fn(async () => ({id: 'tap-9', at: at.toISOString()}));
     const onUndo = jest.fn(noop);
     const r = await render(
       <ActionBar conv={conv({lastTap: {id: 'old', button: 'check_in', at: at.toISOString()}})} onTap={onTap} onUndo={onUndo} onLogs={() => {}} onError={() => {}} />,
     );
-    expect(texts(r)).toContain('09:02');
     await act(async () => {
       pressable(r, x => x.props.accessibilityLabel === 'Prayer out').props.onPress();
     });
     expect(onTap).toHaveBeenCalledWith('prayer_out');
-    expect(texts(r).some(x => x.includes('Prayer out at 09:02'))).toBe(true);
+    expect(texts(r).some(x => /^Prayer out at \d\d:\d\d$/.test(x))).toBe(true);
     const undo = pressable(r, x => x.findAllByType(Text).some((y: any) => y.props.children === 'Undo'));
     await act(async () => {
       undo.props.onPress();
