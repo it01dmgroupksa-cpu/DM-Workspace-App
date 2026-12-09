@@ -3,15 +3,19 @@
 // caption the manager reads in Messenger, and who sees the page. The screen is
 // src/components/CustomerVisitScreen.tsx; the drawing happens in stampHtml.ts.
 
-// Who sees "Customer Visit Photo" in the sidebar: everyone with ERP's Salesman role, plus
-// these accounts while it is being tried out.
+// Who sees "Customer Visit Photo" in the sidebar: every salesman, meaning ERP's Salesman role
+// or an enabled Sales Person record (11 salesmen have only the record), plus these accounts.
 export const VISIT_TESTERS = ['emarketing@royal-consultant.com']; // Nuzair
 export const VISIT_ROLE = 'Salesman';
 
-export function canSeeVisits(user?: string | null, roles?: string[] | null): boolean {
+export function canSeeVisits(
+  user?: string | null,
+  roles?: string[] | null,
+  isSalesPerson = false,
+): boolean {
   const me = (user || '').trim().toLowerCase();
   if (me && VISIT_TESTERS.includes(me)) return true;
-  return !!roles?.includes(VISIT_ROLE);
+  return isSalesPerson || !!roles?.includes(VISIT_ROLE);
 }
 
 // 24.643684 -> N 24° 38' 37.264"

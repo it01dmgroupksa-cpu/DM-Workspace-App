@@ -38,7 +38,7 @@ import CEOCommandCentre from './src/components/CEOCommandCentreScreen';
 import { canSeeCEO } from './src/ceo/ceoCommandCentre';
 import CustomerVisit from './src/components/CustomerVisitScreen';
 import { canSeeVisits } from './src/visits/visitStamp';
-import { getMyRoles } from './api';
+import { getMyRoles, getSalesPersonOf } from './api';
 import { EmployeeProvider, EmployeeContext } from './src/context/EmployeeContext';
 import {
   MessengerRoot,
@@ -103,17 +103,22 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
   const unread = useUnread();
   const chatSession = useChatSession();
   const [active, setActive] = useState('Attendance');
-  // ERP roles decide Customer Visit Photo (the Salesman role); asked once per sign-in.
+  // Customer Visit Photo is for every salesman: the Salesman role or a Sales Person record
+  // in ERP. Asked once per sign-in.
   const [roles, setRoles] = useState<string[] | null>(null);
+  const [isSalesPerson, setIsSalesPerson] = useState(false);
   const userId = employeeDetails?.user_id;
+  const employeeId = employeeDetails?.name;
   useEffect(() => {
     if (!userId) return;
     let live = true;
     getMyRoles(userId).then(r => live && setRoles(r), () => {});
+    if (employeeId)
+      getSalesPersonOf(employeeId).then(sp => live && setIsSalesPerson(!!sp), () => {});
     return () => {
       live = false;
     };
-  }, [userId]);
+  }, [userId, employeeId]);
 
   const flags: Flags = {
     showSales: employeeDetails?.custom_allow_sales_rfq || false,
@@ -121,7 +126,7 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
     showChat: employeeDetails?.custom_allow_chat_module || false,
     showDelivery: employeeDetails?.custom_delivery_trip || false,
     showCEO: canSeeCEO(employeeDetails?.user_id),
-    showVisits: canSeeVisits(employeeDetails?.user_id, roles),
+    showVisits: canSeeVisits(employeeDetails?.user_id, roles, isSalesPerson),
   };
   const pages = useMemo(
     () => pagesFor(flags),
