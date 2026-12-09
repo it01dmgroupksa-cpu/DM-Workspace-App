@@ -89,6 +89,13 @@ export type Message = {
     voice: boolean;
   };
 };
+export type ActionButton = {
+  id: string;
+  label: string;
+  labelAr: string;
+  icon: 'in' | 'out' | 'prayer_out' | 'prayer_in';
+  tone: 'work' | 'prayer';
+};
 export type Conversation = {
   id: string;
   kind: 'direct' | 'group';
@@ -119,6 +126,10 @@ export type Conversation = {
   othersReadAt?: string | null;
   othersDeliveredAt?: string | null;
   createdAt: string;
+  // Group action buttons (Check in / Check out / Prayer out / Prayer in), set on the panel's Groups page.
+  // Missing or null: none. lastTap: my newest tap in this chat (the panel's lib/messenger/action-buttons.ts).
+  buttons?: ActionButton[] | null;
+  lastTap?: {id: string; button: string; at: string} | null;
   last?: {
     id: string;
     sender: string;
