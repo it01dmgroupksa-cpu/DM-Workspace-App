@@ -38,7 +38,7 @@ async function render(el: React.ReactElement) {
 describe('ActionBar', () => {
   it('members get the four buttons and no logs icon; admins get Logs; no buttons or left: nothing', async () => {
     let r = await render(<ActionBar conv={conv()} onTap={async () => ({id: 't', at: ''})} onUndo={noop} onLogs={() => {}} onError={() => {}} />);
-    expect(texts(r)).toEqual(['Check in', 'Check out', 'Prayer out', 'Prayer in']);
+    expect(texts(r)).toEqual(['In office', 'Check in', 'Check out', 'Prayer out', 'Prayer in']);
     r = await render(<ActionBar conv={conv({role: 'admin'})} onTap={async () => ({id: 't', at: ''})} onUndo={noop} onLogs={() => {}} onError={() => {}} />);
     expect(texts(r)).toContain('Logs');
     r = await render(<ActionBar conv={conv({buttons: null})} onTap={async () => ({id: 't', at: ''})} onUndo={noop} onLogs={() => {}} onError={() => {}} />);
@@ -63,8 +63,13 @@ describe('ActionBar', () => {
       pressable(r, x => x.props.accessibilityLabel === 'Check out').props.onPress();
     });
     expect(onTap).not.toHaveBeenCalled();
-    const none = await render(<ActionBar conv={conv()} onTap={onTap} onUndo={noop} onLogs={() => {}} onError={() => {}} />);
-    expect(texts(none).some(x => /since|Checked out at/.test(x))).toBe(false);
+    // No tap yet: already in the office, so Check out and Prayer out work.
+    const fresh = await render(<ActionBar conv={conv()} onTap={onTap} onUndo={noop} onLogs={() => {}} onError={() => {}} />);
+    expect(texts(fresh)).toContain('In office');
+    const off = fresh.root
+      .findAll(x => typeof x.props.onPress === 'function' && x.props.accessibilityState?.disabled === true)
+      .map(x => x.props.accessibilityLabel);
+    expect([...new Set(off)]).toEqual(['Check in', 'Prayer in']);
   });
 
   it('a tap offers Undo, which undoes that tap', async () => {
