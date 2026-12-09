@@ -256,6 +256,7 @@ export async function unregisterPush() {
   if (Device.isDevice)
     await Notifications.unregisterForNotificationsAsync().catch(() => {});
   await Notifications.dismissAllNotificationsAsync().catch(() => {});
+  nativeCalls.signedOut();
   setBadge(0);
 }
 

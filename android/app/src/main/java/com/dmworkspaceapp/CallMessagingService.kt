@@ -28,7 +28,7 @@ class CallMessagingService : ExpoFirebaseMessagingService() {
     } catch (e: Exception) {
       Telemetry.problem("unreadable push", e)
       null
-    } ?: return super.onMessageReceived(remoteMessage) // not about a call
+    } ?: return message(remoteMessage) // not about a call
     Telemetry.event(
       "native_push_received ${push.type} ${push.callId} via ${push.route}" +
         " priority=${remoteMessage.priority}/${remoteMessage.originalPriority}" +
@@ -48,6 +48,24 @@ class CallMessagingService : ExpoFirebaseMessagingService() {
         if (push.route == "expo") super.onMessageReceived(remoteMessage)
       }
       else -> ring(push)
+    }
+  }
+
+  // A chat message while the app is not on screen: a conversation notification with Reply and
+  // Mark as read that work without the app (ChatNotifications). Anything else, or the app open
+  // (it decides what to show), goes to Expo as before.
+  private fun message(remoteMessage: RemoteMessage) {
+    val chat = try {
+      ChatNotifications.parse(remoteMessage.data)?.takeUnless { ChatNotifications.appInFront() }
+    } catch (e: Exception) {
+      Telemetry.problem("unreadable message push", e)
+      null
+    } ?: return super.onMessageReceived(remoteMessage)
+    try {
+      ChatNotifications.show(this, chat, remoteMessage)
+    } catch (e: Exception) {
+      Telemetry.problem("chat notification failed: shown by Expo instead", e)
+      super.onMessageReceived(remoteMessage)
     }
   }
 

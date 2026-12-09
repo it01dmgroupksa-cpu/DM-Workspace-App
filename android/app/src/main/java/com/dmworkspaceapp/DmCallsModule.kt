@@ -193,6 +193,12 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
     promise.resolve(SecureBox.open(stored))
   }
 
+  // Signing out: chat notifications and the chats' shortcuts go (ChatNotifications).
+  @ReactMethod
+  fun signedOut() {
+    ChatNotifications.signedOut(context)
+  }
+
   // Video calls shrink into a floating window when the person leaves the app.
   @ReactMethod
   fun setPip(on: Boolean) {
