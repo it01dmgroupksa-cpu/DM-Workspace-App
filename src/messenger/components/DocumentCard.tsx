@@ -17,9 +17,14 @@ import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {currentSession} from '../session';
 import {
+  AGEING,
   costSheetUrl,
+  customerOf,
   decideDocument,
   docCostSheets,
+  docPayments,
+  docReceivable,
+  receivableUrl,
   docActions,
   docFace,
   docPdfUrl,
@@ -249,6 +254,8 @@ function PopupBody({kind, a, lang}: {kind: DocPopup; a: DocumentApproval; lang: 
     );
   }
   if (kind === 'cost') return <CostSheets a={a} lang={lang} />;
+  if (kind === 'receivable') return <ReceivableSheet a={a} lang={lang} />;
+  if (kind === 'payments') return <PaymentsSheet a={a} lang={lang} />;
   if (kind === 'history')
     return (
       <View>
@@ -304,6 +311,110 @@ function CostSheets({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
   );
 }
 
+// A popup looked up in ERP when it opens: a spinner, then the answer or ERP's error.
+function useErpLookup<T>(load: () => Promise<T>, tryAgain: string) {
+  const [found, setFound] = useState<{value: T} | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    load().then(
+      value => live && setFound({value}),
+      (e: any) => live && setError(e?.message || tryAgain),
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return {found, error};
+}
+const year = (iso?: string | null) => (iso ? `${day(iso)} ${iso.slice(0, 4)}` : '');
+
+// Receivable: ERP's Accounts Receivable for the card's customer (see docReceivable).
+function ReceivableSheet({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
+  const t = documentText(lang);
+  const dir = lang === 'ar' ? styles.rtlText : null;
+  const {found, error} = useErpLookup(() => docReceivable(a), t.tryAgain);
+  if (error) return <Text style={[styles.red, dir]}>{error}</Text>;
+  if (!found) return <ActivityIndicator color={BRAND.accent} />;
+  const v = found.value;
+  if (!v) return <Text style={dir}>{t.noCustomer}</Text>;
+  return (
+    <View>
+      <Text style={[styles.big, dir]}>{money(v.total, v.currency)}</Text>
+      <Text style={[styles.lineMeta, dir]}>{t.outstandingFrom(customerOf(a), day(v.today))}</Text>
+      <View style={styles.ageing}>
+        {AGEING.map((label, i) => (
+          <View key={label} style={styles.ageCell}>
+            <Text style={styles.ageLabel}>{label}</Text>
+            <Text style={[styles.ageValue, v.buckets[i] > 0 && i >= 2 && styles.red]} numberOfLines={1} adjustsFontSizeToFit>
+              {num(v.buckets[i])}
+            </Text>
+          </View>
+        ))}
+      </View>
+      {v.rows.length ? (
+        v.rows.map(r => (
+          <View key={r.name} style={styles.line}>
+            <View style={styles.lineHead}>
+              <Text style={[styles.lineName, dir]}>{r.name}</Text>
+              <Text style={styles.amount}>{num(r.outstanding)}</Text>
+            </View>
+            <Text style={[styles.lineMeta, dir, r.age > 60 && r.outstanding > 0 && styles.red]}>
+              {r.outstanding < 0
+                ? `${t.notAllocated(r.type)} · ${t.days(r.age)}`
+                : [day(r.date), r.due && `${t.due} ${day(r.due)}`, t.days(r.age), `${t.invoiced} ${num(r.invoiced)}`].filter(Boolean).join(' · ')}
+            </Text>
+          </View>
+        ))
+      ) : (
+        <Text style={[styles.hint, dir]}>{t.nothingOutstanding}</Text>
+      )}
+      <Text style={[styles.hint, dir]}>{t.arHint}</Text>
+      <Pressable style={[styles.chip, styles.linkChip]} onPress={() => Linking.openURL(receivableUrl(a, v.today)).catch(() => {})}>
+        <Text style={styles.chipText}>{t.openReport}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+// Payments: the customer's receipts, newest first, and the average days from invoice to payment (see docPayments).
+function PaymentsSheet({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
+  const t = documentText(lang);
+  const dir = lang === 'ar' ? styles.rtlText : null;
+  const {found, error} = useErpLookup(() => docPayments(a), t.tryAgain);
+  if (error) return <Text style={[styles.red, dir]}>{error}</Text>;
+  if (!found) return <ActivityIndicator color={BRAND.accent} />;
+  const v = found.value;
+  if (!v) return <Text style={dir}>{t.noCustomer}</Text>;
+  return (
+    <View>
+      <Text style={[styles.big, dir]}>{v.avgDays == null ? t.noAverage : t.paysIn(v.avgDays)}</Text>
+      <Text style={[styles.lineMeta, dir]}>{v.avgDays == null ? t.noAverageWhy : t.avgBasis(v.invoices, year(v.since))}</Text>
+      <View style={styles.gap} />
+      {v.payments.length ? (
+        v.payments.map(p => (
+          <View key={p.name} style={styles.line}>
+            <View style={styles.lineHead}>
+              <Text style={[styles.lineName, dir]}>{[year(p.date), p.mode].filter(Boolean).join(' · ')}</Text>
+              <Text style={styles.amount}>{money(p.amount, 'SAR')}</Text>
+            </View>
+            <Text style={[styles.lineMeta, dir]}>{`${p.name} · ${t.forRefs(p.refs)}`}</Text>
+          </View>
+        ))
+      ) : (
+        <Text style={[styles.hint, dir]}>{t.noPayments}</Text>
+      )}
+      {v.more ? <Text style={[styles.hint, dir]}>{t.latest30}</Text> : null}
+      {a.account ? (
+        <Pressable style={[styles.chip, styles.linkChip]} onPress={() => Linking.openURL(paymentHistoryUrl(a.account!)).catch(() => {})}>
+          <Text style={styles.chipText}>{t.paymentHistory}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   card: {
     backgroundColor: BRAND.card,
@@ -334,6 +445,13 @@ const styles = StyleSheet.create({
   chipText: {color: BRAND.text, fontSize: 12, fontWeight: '600'},
   linkChip: {alignSelf: 'flex-start', marginTop: 12},
   link: {color: BRAND.accent},
+  big: {color: BRAND.text, fontWeight: '700', fontSize: 18},
+  gap: {height: 6},
+  amount: {color: BRAND.text, fontWeight: '700', fontSize: 13},
+  ageing: {flexDirection: 'row', gap: 4, marginTop: 10, marginBottom: 6, direction: 'ltr'},
+  ageCell: {flex: 1, backgroundColor: BRAND.bg, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 4, alignItems: 'center'},
+  ageLabel: {color: BRAND.muted, fontSize: 11},
+  ageValue: {color: BRAND.text, fontSize: 12, fontWeight: '600'},
   actions: {flexDirection: 'row', gap: 8, marginTop: 10},
   button: {backgroundColor: BRAND.accent, borderRadius: 18, paddingHorizontal: 18, paddingVertical: 8},
   buttonText: {color: '#fff', fontWeight: '600'},
