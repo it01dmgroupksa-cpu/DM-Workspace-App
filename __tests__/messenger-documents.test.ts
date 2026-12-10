@@ -12,9 +12,14 @@ import {
   docActions,
   docFace,
   docPdfUrl,
+  docPayments,
   docPopups,
+  docReceivable,
   docState,
   isDocumentApproval,
+  paymentView,
+  receivableUrl,
+  receivableView,
   receiptUrl,
   type DocumentApproval,
 } from '../src/messenger/documents';
@@ -147,10 +152,91 @@ describe('document approval cards', () => {
     expect(costSheetUrl('QCC-26-00286')).toBe('https://dmgroup.frappe.cloud/app/quotation-cost-calculator/QCC-26-00286');
   });
 
-  it('offers the cost calculator on sales orders and quotations only', () => {
-    expect(docPopups(order())).toEqual(['items', 'account', 'pdf', 'cost', 'history']);
-    expect(docPopups(order({doctype: 'Quotation'}))).toEqual(['items', 'account', 'pdf', 'cost', 'history']);
+  it('offers the cost calculator, receivable and payments on sales orders and quotations only', () => {
+    expect(docPopups(order())).toEqual(['items', 'receivable', 'pdf', 'cost', 'payments']);
+    expect(docPopups(order({doctype: 'Quotation'}))).toEqual(['items', 'receivable', 'pdf', 'cost', 'payments']);
     expect(docPopups(order({doctype: 'Purchase Order'}))).toEqual(['items', 'account', 'pdf', 'history']);
+  });
+
+  it("receivable runs ERP's Accounts Receivable for the card's customer only, directly", async () => {
+    const row = (over: Record<string, unknown>) => ({
+      posting_date: '2026-10-01', voucher_type: 'Sales Invoice', voucher_no: 'SINV-1', due_date: '2026-10-31', invoiced: 1000, outstanding: 1000, age: 70,
+      range1: 0, range2: 0, range3: 1000, range4: 0, range5: 0, currency: 'SAR', ...over,
+    });
+    mockErpCall.mockReset();
+    mockErpCall.mockResolvedValueOnce({
+      message: {
+        result: [
+          row({}),
+          row({voucher_no: 'SINV-2', posting_date: '2026-12-01', age: 9, range1: 500, range3: 0, invoiced: 500, outstanding: 500}),
+          row({voucher_type: 'Payment Entry', voucher_no: 'RV-9', invoiced: 0, outstanding: -200, age: 38, range2: -200, range3: 0}),
+          ['', '', 1300], // ERP's total row
+        ],
+      },
+    });
+    const a = order({company: 'Durar Masagh Trading Company'});
+    const v = await docReceivable(a, '2026-12-10');
+    expect(mockErpCall.mock.calls).toEqual([
+      [
+        'frappe.desk.query_report.run',
+        {
+          report_name: 'Accounts Receivable',
+          ignore_prepared_report: 1,
+          filters: {company: 'Durar Masagh Trading Company', report_date: '2026-12-10', party_type: 'Customer', party: ['CUST-1'], ageing_based_on: 'Posting Date', range1: 30, range2: 60, range3: 90, range4: 120},
+        },
+        's1',
+      ],
+    ]);
+    expect(v?.total).toBe(1300);
+    expect(v?.buckets).toEqual([500, -200, 1000, 0, 0]);
+    expect(v?.rows.map(r => r.name)).toEqual(['SINV-1', 'RV-9', 'SINV-2']); // oldest first
+    expect(receivableUrl(a, '2026-12-10')).toBe(
+      'https://dmgroup.frappe.cloud/app/query-report/Accounts%20Receivable?company=Durar%20Masagh%20Trading%20Company&report_date=2026-12-10&party_type=Customer&party=CUST-1&ageing_based_on=Posting%20Date&range1=30&range2=60&range3=90&range4=120',
+    );
+    expect(receivableView([], '2026-12-10')).toEqual({today: '2026-12-10', currency: 'SAR', total: 0, buckets: [0, 0, 0, 0, 0], rows: []});
+    mockErpCall.mockReset();
+    await expect(docReceivable(order({account: null}))).resolves.toBeNull(); // no customer: ERP is not asked
+    expect(mockErpCall).not.toHaveBeenCalled();
+  });
+
+  it('payments list the receipts and how many days after the invoice the customer pays on average', async () => {
+    const pe = [
+      {name: 'RV-3', posting_date: '2026-11-02', paid_amount: 5000, mode_of_payment: 'Bank Transfer', ref_doctype: 'Sales Invoice', ref_name: 'SINV-A', allocated: 3000},
+      {name: 'RV-3', posting_date: '2026-11-02', paid_amount: 5000, mode_of_payment: 'Bank Transfer', ref_doctype: 'Sales Invoice', ref_name: 'SINV-B', allocated: 1000},
+      {name: 'RV-2', posting_date: '2026-10-01', paid_amount: 800, mode_of_payment: null, ref_doctype: null, ref_name: null, allocated: null},
+      {name: 'RV-1', posting_date: '2025-06-01', paid_amount: 9999, mode_of_payment: 'Cash', ref_doctype: 'Sales Invoice', ref_name: 'SINV-OLD', allocated: 9999},
+    ];
+    mockErpCall.mockReset();
+    mockErpCall.mockResolvedValueOnce({message: pe}).mockResolvedValueOnce({
+      message: [
+        {name: 'SINV-A', posting_date: '2026-10-03'},
+        {name: 'SINV-B', posting_date: '2026-11-12'},
+      ],
+    });
+    const v = await docPayments(order({company: 'DM'}), '2026-12-10');
+    expect(mockErpCall.mock.calls[0][1].filters).toEqual([
+      ['party_type', '=', 'Customer'],
+      ['party', '=', 'CUST-1'],
+      ['docstatus', '=', 1],
+      ['payment_type', '=', 'Receive'],
+      ['company', '=', 'DM'],
+    ]);
+    // Only invoices paid in the last 12 months are looked up.
+    expect(mockErpCall.mock.calls[1]).toEqual([
+      'frappe.client.get_list',
+      {doctype: 'Sales Invoice', filters: [['name', 'in', ['SINV-A', 'SINV-B']]], fields: ['name', 'posting_date'], limit_page_length: 0},
+      's1',
+    ]);
+    // SINV-A paid 30 days after its date (3000); SINV-B paid before its date counts 0 (1000): 90000 / 4000 = 22.5 → 23.
+    expect(v).toMatchObject({avgDays: 23, invoices: 2, since: '2025-12-10', more: false});
+    expect(v?.payments.map(p => [p.name, p.amount, p.refs])).toEqual([
+      ['RV-3', 5000, ['SINV-A', 'SINV-B']],
+      ['RV-2', 800, []],
+      ['RV-1', 9999, ['SINV-OLD']],
+    ]);
+    expect(paymentView([pe[3]], [], '2026-12-10').avgDays).toBeNull();
+    const many = paymentView(Array.from({length: 35}, (_, i) => ({name: `RV-${i}`, posting_date: '2026-01-01', paid_amount: 1})), [], '2026-12-10');
+    expect([many.payments.length, many.more]).toEqual([30, true]);
   });
 
   it("passes ERP's refusal on with its status", async () => {
