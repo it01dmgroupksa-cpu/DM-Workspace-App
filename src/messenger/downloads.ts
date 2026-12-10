@@ -1,3 +1,4 @@
+import {useSyncExternalStore} from 'react';
 import {Alert, Platform, Share} from 'react-native';
 import RNBlobUtil from 'react-native-blob-util';
 import type {FileInfo} from './types';
@@ -55,15 +56,65 @@ async function shareSheet(path: string, file: FileInfo) {
   await Share.share({url: 'file://' + path, title: file.name});
 }
 
-// "Save" / "Download".
-export async function saveFile(file: FileInfo) {
-  refused(file);
-  if (Platform.OS === 'ios') return shareSheet(await fetchToCache(file), file);
-  const path = await saveAndroid(file);
-  Alert.alert(t('download.saved'), file.name, [
-    {text: t('ok'), style: 'cancel'},
-    {text: t('open'), onPress: () => openWithApp(path, file).catch(() => {})},
-  ]);
+/* One download per file at a time. The Download Manager takes minutes over a big file (an APK
+   is 100 MB) and the chat showed nothing meanwhile, so people tapped again and got "app-1.apk",
+   "app-2.apk"… A tap during a download now joins it, the bubble shows a spinner (isSaving /
+   watchSaving), and a file saved already (this app run, still in Downloads) asks first. */
+const fileKey = (file: FileInfo) => file.id || `${file.name}-${file.size}`;
+const saving = new Map<string, Promise<void>>();
+const saved = new Map<string, string>(); // file → where it went in Downloads
+const savingWatchers = new Set<() => void>();
+const savingChanged = () => savingWatchers.forEach(w => w());
+export const isSaving = (file: FileInfo) => saving.has(fileKey(file));
+export function watchSaving(fn: () => void): () => void {
+  savingWatchers.add(fn);
+  return () => {
+    savingWatchers.delete(fn);
+  };
+}
+
+// True while this file downloads (re-renders when that changes).
+export const useSaving = (file: FileInfo) =>
+  useSyncExternalStore(watchSaving, () => isSaving(file));
+
+// "Save" / "Download". fresh: renews an expired link first (the bubble's freshFile); the file
+// counts as downloading from the tap, so a tap while the link renews doesn't start another.
+export function saveFile(file: FileInfo, fresh?: () => Promise<FileInfo>): Promise<void> {
+  const key = fileKey(file);
+  const running = saving.get(key);
+  if (running) return running;
+  const job = (async () => {
+    const f = fresh ? await fresh() : file;
+    refused(f);
+    if (Platform.OS === 'ios') return shareSheet(await fetchToCache(f), f);
+    const before = saved.get(key);
+    if (before && (await RNBlobUtil.fs.exists(before).catch(() => false))) {
+      Alert.alert(t('download.already'), f.name, [
+        {text: t('cancel'), style: 'cancel'},
+        {
+          text: t('download.again'),
+          onPress: () => {
+            saved.delete(key);
+            saveFile(f).catch(error => Alert.alert(t('download'), error.message));
+          },
+        },
+        {text: t('open'), onPress: () => openWithApp(before, f).catch(() => {})},
+      ]);
+      return;
+    }
+    const path = await saveAndroid(f);
+    saved.set(key, path);
+    Alert.alert(t('download.saved'), f.name, [
+      {text: t('ok'), style: 'cancel'},
+      {text: t('open'), onPress: () => openWithApp(path, f).catch(() => {})},
+    ]);
+  })().finally(() => {
+    saving.delete(key);
+    savingChanged();
+  });
+  saving.set(key, job);
+  savingChanged();
+  return job;
 }
 
 // "Print": on iPhone the share sheet has Print; on Android the file opens in an app that prints.
