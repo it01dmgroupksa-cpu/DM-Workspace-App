@@ -25,7 +25,7 @@ import {DocumentCard} from './DocumentCard';
 import {isDocumentApproval} from '../documents';
 import {PollCard} from './Poll';
 import {LocationCard} from './LocationCard';
-import {saveFile} from '../downloads';
+import {saveFile, useSaving} from '../downloads';
 import {useMessengerActions} from '../store';
 import {mirror, t} from '../i18n';
 import {ChatImage, mediaLength} from './ChatImage';
@@ -560,9 +560,9 @@ const BubbleContent = memo(function BubbleContent({
                   f.mime === 'application/pdf'
                     ? onView(m)
                     : f.canDownload !== false
-                    ? (actions ? actions.freshFile(m) : Promise.resolve(f))
-                        .then(saveFile)
-                        .catch(error => Alert.alert(t('download'), error.message))
+                    ? saveFile(f, actions ? () => actions.freshFile(m) : undefined).catch(error =>
+                        Alert.alert(t('download'), error.message),
+                      )
                     : Alert.alert(t('downloads.not.permitted'))
                 }>
                 <Ionicons name="document-text" size={26} color={BRAND.accent} />
@@ -570,15 +570,12 @@ const BubbleContent = memo(function BubbleContent({
                   <Text numberOfLines={1} style={styles.fileName}>
                     <Highlight text={f.name} match={match} />
                   </Text>
-                  <Text style={styles.fileSize}>
-                    {f.mime === 'application/pdf' ? 'PDF · ' : ''}
-                    {fileSize(f.size)}
-                  </Text>
+                  <FileSizeLine file={f} />
                 </View>
                 {f.mime === 'application/pdf' ? (
                   <Ionicons name="eye-outline" size={20} color={BRAND.sub} />
                 ) : f.canDownload !== false ? (
-                  <Ionicons name="download-outline" size={20} color={BRAND.sub} />
+                  <FileSaveIcon file={f} />
                 ) : null}
               </Pressable>
             ) : null}
@@ -644,6 +641,25 @@ const BubbleContent = memo(function BubbleContent({
     </Pressable>
   );
 });
+
+// A file's size line; "Downloading…" while it saves, so nobody taps it again (downloads.ts).
+function FileSizeLine({file}: {file: FileInfo}) {
+  const busy = useSaving(file);
+  return (
+    <Text style={[styles.fileSize, busy && styles.fileBusy]}>
+      {file.mime === 'application/pdf' ? 'PDF · ' : ''}
+      {fileSize(file.size)}
+      {busy ? ` · ${t('download.busy')}` : ''}
+    </Text>
+  );
+}
+function FileSaveIcon({file}: {file: FileInfo}) {
+  return useSaving(file) ? (
+    <ActivityIndicator size="small" color={BRAND.accent} accessibilityLabel={t('download.busy')} />
+  ) : (
+    <Ionicons name="download-outline" size={20} color={BRAND.sub} />
+  );
+}
 
 const styles = StyleSheet.create({
   grow: {flex: 1},
@@ -747,6 +763,7 @@ const styles = StyleSheet.create({
   },
   fileName: {color: BRAND.text, fontWeight: '600', flexShrink: 1},
   fileSize: {color: BRAND.muted, fontSize: 12},
+  fileBusy: {color: BRAND.accent},
   meta: {
     flexDirection: 'row',
     alignItems: 'center',
