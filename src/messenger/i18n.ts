@@ -638,6 +638,7 @@ const S = {
   'signin.show.password': ['Show password', 'إظهار كلمة المرور'],
   'signin.hide.password': ['Hide password', 'إخفاء كلمة المرور'],
   'signin.button': ['Sign in to Messenger', 'تسجيل الدخول إلى مراسلة درر'],
+  'signin.stays': ['Stays signed in for {days} days', 'يبقى تسجيل الدخول لمدة {days} يومًا'],
   'signin.with': ['Sign in with {method}', 'تسجيل الدخول باستخدام {method}'],
   'signin.enter': ['Enter your username and password.', 'أدخل اسم المستخدم وكلمة المرور.'],
   'signin.failed': ['Sign-in failed. Try again.', 'تعذّر تسجيل الدخول. حاول مرة أخرى.'],
