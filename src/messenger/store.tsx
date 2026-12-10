@@ -77,6 +77,9 @@ const QUIET_RECONNECT = 4_000;
 // leaves the old connection hanging): it is replaced.
 const STALE_AFTER = 45_000;
 const WATCH_EVERY = 10_000;
+// The panel's stream tickets last 2 minutes and may be used more than once. One younger than
+// this opens the stream straight away, so coming back to the app skips asking for a ticket.
+const TICKET_FRESH = 90_000;
 // Without a way to see the heartbeat: a catch-up this often while the app is open.
 const CHECK_EVERY = 30_000;
 // The directory is asked for again when the copy on the phone is older than this, or when
@@ -515,6 +518,16 @@ export function createMessenger(me: string, render: () => void) {
   }
   let attempt = 0;
   let lastEnd = 'start';
+  // The last stream ticket and when it came. Dropped when a stream opened with it never
+  // answered (an expired or refused ticket is never tried twice).
+  let ticket: {url: string; at: number} | null = null;
+  async function streamTicket(fresh = false) {
+    if (!fresh && ticket && Date.now() - ticket.at < TICKET_FRESH) return ticket.url;
+    const at = Date.now();
+    const url = (await relay<{url: string}>('stream.ticket')).url;
+    ticket = {url, at};
+    return url;
+  }
   async function connect() {
     if (closed || !state.foreground) return;
     // Only the latest connect opens a stream; a reconnect still waiting is not needed.
@@ -524,7 +537,7 @@ export function createMessenger(me: string, render: () => void) {
     endStream();
     let url: string;
     try {
-      url = (await relay<{url: string}>('stream.ticket')).url;
+      url = await streamTicket();
       // Why the last stream ended, for the proxy log (the panel ignores it).
       url += `${url.includes('?') ? '&' : '?'}why=${encodeURIComponent(lastEnd)}`;
     } catch {
@@ -545,6 +558,7 @@ export function createMessenger(me: string, render: () => void) {
       timeoutBeforeConnection: 0,
     });
     stream = source;
+    let answered = false;
     watch(source);
     const data = (e: any) => {
       try {
@@ -554,6 +568,7 @@ export function createMessenger(me: string, render: () => void) {
       }
     };
     source.addEventListener('ready', () => {
+      answered = true;
       // Healthy only once it has stayed up a while: a stream that drops right after
       // "ready" must back off (up to 30 s), not retry every second or two forever.
       if (healthy) clearTimeout(healthy);
@@ -589,6 +604,7 @@ export function createMessenger(me: string, render: () => void) {
     const drop = (e?: {type?: string; xhrStatus?: number}) => {
       if (stream !== source) return;
       lastEnd = `${e?.type || 'drop'}${e?.xhrStatus != null ? `-${e.xhrStatus}` : ''}`;
+      if (!answered) ticket = null;
       source.removeAllEventListeners();
       source.close();
       stream = null;
@@ -688,12 +704,18 @@ export function createMessenger(me: string, render: () => void) {
   }
   // In the background the stream closes, so the panel sends push notifications instead.
   const appState = AppState.addEventListener('change', next => {
+    // iPhone: "inactive" is a moment between (Control Centre, the app switcher, a call
+    // banner); the app is still there. Leaving for real is "background".
+    if (next === 'inactive') return;
     const foreground = next === 'active';
     if (foreground === state.foreground) return;
     state.foreground = foreground;
     if (foreground) {
       resetBackoff();
       connect();
+      // What came while the app was away, without waiting for the live stream to answer
+      // first (the stream's own catch-up then covers the moments in between).
+      if (state.ready) resync();
       if (state.ready && !state.cached) loadDirectory(); // only when the saved copy is old
       if (!state.agent) loadAgent();
       delivered();
@@ -703,6 +725,9 @@ export function createMessenger(me: string, render: () => void) {
     } else {
       flushSave();
       endStream('background');
+      // A ticket for coming back: the stream then opens without asking for one first.
+      if (state.ready && (!ticket || Date.now() - ticket.at > 30_000))
+        streamTicket(true).catch(() => {});
       if (grace) clearTimeout(grace);
       grace = null;
       streamUp = false;
