@@ -5,7 +5,8 @@ import type {Lang} from '../twoFactor';
 
 // Document approval cards: a Sales Order, Quotation, Purchase Order or Vehicle Expense Request
 // in its approvals group. The panel keeps the snapshot current from ERP. The face stays short;
-// Items, Account, PDF and History (Details and Receipt for a vehicle) open in a sheet. Only the
+// Items, Account, PDF and History (Details and Receipt for a vehicle) open in a sheet; a sales order or
+// quotation has Receivable and Payments (looked up in ERP) instead of Account and History. Only the
 // people ERP names in `actors` get buttons, and each runs ERP's durar_doc_approval_decide with
 // Messenger's own ERP session, so ERP checks the role, the limit and the reason.
 export type DocLine = {
@@ -24,6 +25,7 @@ export type DocumentApproval = {
   doctype: 'Sales Order' | 'Quotation' | 'Purchase Order' | 'Vehicle Expense Request';
   name: string;
   state: string;
+  company?: string | null;
   date?: string | null;
   currency?: string | null;
   total: number;
@@ -62,7 +64,7 @@ export type DocumentApproval = {
   vehicle?: {plate: string; category?: string | null; details?: string | null; invoiceNo?: string | null; receipt?: string | null} | null;
 };
 export type DocAction = 'Approve' | 'Reject' | 'CEO Reject';
-export type DocPopup = 'items' | 'account' | 'pdf' | 'cost' | 'history' | 'details' | 'receipt';
+export type DocPopup = 'items' | 'account' | 'receivable' | 'pdf' | 'cost' | 'payments' | 'history' | 'details' | 'receipt';
 export const isDocumentApproval = (a: unknown): a is DocumentApproval =>
   !!a && typeof a === 'object' && (a as {kind?: unknown}).kind === 'document';
 
@@ -85,7 +87,22 @@ const T = {
     ceo: 'CEO', rejectedBy: 'Rejected by', reason: 'Reason', reject: 'Reject',
     sentBackBy: 'Sent back by', now: 'Now', waitingAgain: (name: string) => `${name}, waiting for approval again`, replaces: 'Replaces',
     blocked: (why: string) => `Not possible any more: already ${why}`,
-    popups: {items: 'Items', account: 'Account', pdf: 'PDF', cost: 'Cost calculator', history: 'History', details: 'Details', receipt: 'Receipt'} as Record<DocPopup, string>,
+    popups: {items: 'Items', account: 'Account', receivable: 'Receivable', pdf: 'PDF', cost: 'Cost calculator', payments: 'Payments', history: 'History', details: 'Details', receipt: 'Receipt'} as Record<DocPopup, string>,
+    noCustomer: 'No customer on this card.',
+    outstandingFrom: (party: string, asOf: string) => `outstanding from ${party} · as of ${asOf}`,
+    nothingOutstanding: 'Nothing outstanding.',
+    days: (n: number) => `${n} days`,
+    invoiced: 'invoiced',
+    notAllocated: (type?: string | null) => `${type || 'Payment'} not allocated to an invoice`,
+    arHint: "ERP's Accounts Receivable for this customer, ageing by posting date (days).",
+    openReport: 'Open the report in ERP',
+    paysIn: (n: number) => `Pays in ${n} days on average`,
+    avgBasis: (n: number, since: string) => `From invoice date to payment, weighted by amount · ${n} invoice${n === 1 ? '' : 's'} paid since ${since}`,
+    noAverage: 'No average yet',
+    noAverageWhy: 'No invoice was paid in the last 12 months.',
+    noPayments: 'No payments received from this customer yet.',
+    forRefs: (refs: string[]) => (refs.length ? `for ${refs.join(', ')}` : 'not allocated to an invoice'),
+    latest30: 'Showing the latest 30 payments; the rest are in ERP.',
     noQuotation: 'This sales order was not made from a quotation.',
     noCost: (quotations: string) => `No cost calculator for ${quotations}.`,
     costFor: (quotation: string, updated: string) => `for ${quotation} · updated ${updated}`,
@@ -118,7 +135,22 @@ const T = {
     ceo: 'الرئيس التنفيذي', rejectedBy: 'رفضه', reason: 'السبب', reject: 'الرفض',
     sentBackBy: 'أعاده', now: 'الآن', waitingAgain: (name: string) => `${name} بانتظار الموافقة مجدداً`, replaces: 'بدلاً من',
     blocked: (why: string) => `لم يعد ممكناً: تم ${why}`,
-    popups: {items: 'البنود', account: 'الحساب', pdf: 'PDF', cost: 'حاسبة التكلفة', history: 'السجل', details: 'التفاصيل', receipt: 'الإيصال'} as Record<DocPopup, string>,
+    popups: {items: 'البنود', account: 'الحساب', receivable: 'الذمم المدينة', pdf: 'PDF', cost: 'حاسبة التكلفة', payments: 'الدفعات', history: 'السجل', details: 'التفاصيل', receipt: 'الإيصال'} as Record<DocPopup, string>,
+    noCustomer: 'لا يوجد عميل في هذه البطاقة.',
+    outstandingFrom: (party: string, asOf: string) => `مستحق على ${party} · حتى ${asOf}`,
+    nothingOutstanding: 'لا يوجد مستحق.',
+    days: (n: number) => `${n} يوم`,
+    invoiced: 'المفوتر',
+    notAllocated: (type?: string | null) => `${type || 'دفعة'} غير مخصصة لفاتورة`,
+    arHint: 'تقرير الذمم المدينة في ERP لهذا العميل، الأعمار حسب تاريخ القيد (بالأيام).',
+    openReport: 'فتح التقرير في ERP',
+    paysIn: (n: number) => `يسدد خلال ${n} يوماً في المتوسط`,
+    avgBasis: (n: number, since: string) => `من تاريخ الفاتورة إلى الدفع، مرجّح بالمبلغ · ${n} فاتورة مسددة منذ ${since}`,
+    noAverage: 'لا يوجد متوسط بعد',
+    noAverageWhy: 'لم تُسدَّد أي فاتورة خلال آخر 12 شهراً.',
+    noPayments: 'لم تُستلم أي دفعات من هذا العميل بعد.',
+    forRefs: (refs: string[]) => (refs.length ? `عن ${refs.join('، ')}` : 'غير مخصصة لفاتورة'),
+    latest30: 'عرض آخر 30 دفعة؛ البقية في ERP.',
     noQuotation: 'أمر البيع هذا لم يُنشأ من عرض سعر.',
     noCost: (quotations: string) => `لا توجد حاسبة تكلفة لـ ${quotations}.`,
     costFor: (quotation: string, updated: string) => `لـ ${quotation} · حُدّثت ${updated}`,
@@ -163,7 +195,7 @@ export const docPopups = (a: DocumentApproval): DocPopup[] =>
   a.vehicle
     ? (['details', 'receipt', 'history'] as DocPopup[]).filter(k => k !== 'receipt' || !!a.vehicle?.receipt)
     : COST_DOCTYPES.includes(a.doctype)
-      ? ['items', 'account', 'pdf', 'cost', 'history']
+      ? ['items', 'receivable', 'pdf', 'cost', 'payments'] // a customer's document: its receivable and payments
       : ['items', 'account', 'pdf', 'history'];
 
 // A Sales Order's or Quotation's Quotation Cost Calculator (QCC-…), looked up in ERP when the popup opens,
@@ -202,6 +234,142 @@ export async function docCostSheets(a: Pick<DocumentApproval, 'doctype' | 'name'
   return {quotations, sheets: sheets || []};
 }
 export const costSheetUrl = (name: string) => `${ERP_ORIGIN}/app/quotation-cost-calculator/${encodeURIComponent(name)}`;
+
+// A sales order's or quotation's customer, looked up in ERP when the popup opens, with the Messenger ERP
+// session (the viewer's own permissions; Accounts User), as the web Messenger's card does:
+// - Receivable: ERP's Accounts Receivable report for this customer only (company, today, ageing by posting date
+//   in 30/60/90/120 days). In the ERP desk it is a background report to generate first; for one customer it
+//   takes about a second, so it runs directly.
+// - Payments: the customer's received Payment Entries, newest first, and how many days after the invoice they
+//   pay on average: invoice date to payment, weighted by the amount paid, over the last 12 months.
+export const AGEING = ['0-30', '31-60', '61-90', '91-120', '121+'];
+export const docToday = (d = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const yearBefore = (iso: string) => `${Number(iso.slice(0, 4)) - 1}${iso.slice(4, 10)}`;
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(`${to.slice(0, 10)}T00:00:00Z`) - Date.parse(`${from.slice(0, 10)}T00:00:00Z`)) / 864e5);
+export const customerOf = (a: Pick<DocumentApproval, 'account'>) => (a.account?.partyType === 'Customer' && a.account.party) || '';
+const receivableFilters = (a: DocumentApproval, today: string) => ({
+  company: a.company,
+  report_date: today,
+  party_type: 'Customer',
+  party: [customerOf(a)],
+  ageing_based_on: 'Posting Date',
+  range1: 30,
+  range2: 60,
+  range3: 90,
+  range4: 120,
+});
+const n0 = (v: unknown) => Number(v) || 0;
+function sessionSid() {
+  const sid = currentSession()?.sid;
+  if (!sid) throw new Error('Sign in to Messenger.');
+  return sid;
+}
+
+export type ReceivableRow = {type?: string | null; name: string; date?: string | null; due?: string | null; invoiced: number; outstanding: number; age: number};
+export type Receivable = {today: string; currency: string; total: number; buckets: number[]; rows: ReceivableRow[]};
+export async function docReceivable(a: DocumentApproval, today = docToday()): Promise<Receivable | null> {
+  if (!customerOf(a)) return null;
+  const r = await erpCall(
+    'frappe.desk.query_report.run',
+    {report_name: 'Accounts Receivable', filters: receivableFilters(a, today), ignore_prepared_report: 1},
+    sessionSid(),
+  );
+  return receivableView((r.message as {result?: unknown[]} | undefined)?.result || [], today);
+}
+// The report's rows (its last row, the total, is a plain list) → total, the five ageing columns, the entries (oldest first).
+export function receivableView(result: unknown[], today: string): Receivable {
+  const rows = result.filter((r): r is Record<string, any> => !!r && typeof r === 'object' && !Array.isArray(r) && !!(r as any).voucher_no);
+  return {
+    today,
+    currency: rows.find(r => r.currency)?.currency || 'SAR',
+    total: rows.reduce((s, r) => s + n0(r.outstanding), 0),
+    buckets: [1, 2, 3, 4, 5].map(i => rows.reduce((s, r) => s + n0(r[`range${i}`]), 0)),
+    rows: rows
+      .map(r => ({type: r.voucher_type, name: r.voucher_no, date: r.posting_date, due: r.due_date, invoiced: n0(r.invoiced), outstanding: n0(r.outstanding), age: n0(r.age)}))
+      .sort((x, y) => y.age - x.age),
+  };
+}
+export const receivableUrl = (a: DocumentApproval, today: string) => {
+  const f = receivableFilters(a, today);
+  const q = Object.entries({...f, party: customerOf(a)})
+    .filter(([, v]) => v != null && v !== '')
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
+    .join('&');
+  return `${ERP_ORIGIN}/app/query-report/Accounts%20Receivable?${q}`;
+};
+
+export type Payment = {name: string; date?: string | null; amount: number; mode: string; refs: string[]};
+export type Payments = {avgDays: number | null; invoices: number; since: string; payments: Payment[]; more: boolean};
+type PaymentRow = {name: string; posting_date?: string | null; paid_amount?: number | null; mode_of_payment?: string | null; ref_doctype?: string | null; ref_name?: string | null; allocated?: number | null};
+export async function docPayments(a: DocumentApproval, today = docToday()): Promise<Payments | null> {
+  const party = customerOf(a);
+  if (!party) return null;
+  const sid = sessionSid();
+  const filters: unknown[][] = [['party_type', '=', 'Customer'], ['party', '=', party], ['docstatus', '=', 1], ['payment_type', '=', 'Receive']];
+  if (a.company) filters.push(['company', '=', a.company]);
+  const rows =
+    ((
+      await erpCall(
+        'frappe.client.get_list',
+        {
+          doctype: 'Payment Entry',
+          filters,
+          fields: [
+            'name',
+            'posting_date',
+            'paid_amount',
+            'mode_of_payment',
+            '`tabPayment Entry Reference`.reference_doctype as ref_doctype',
+            '`tabPayment Entry Reference`.reference_name as ref_name',
+            '`tabPayment Entry Reference`.allocated_amount as allocated',
+          ],
+          order_by: 'posting_date desc',
+          limit_page_length: 500,
+        },
+        sid,
+      )
+    ).message as PaymentRow[] | undefined) || [];
+  const since = yearBefore(today);
+  const names = [...new Set(rows.filter(r => r.ref_doctype === 'Sales Invoice' && r.ref_name && String(r.posting_date) >= since).map(r => r.ref_name as string))];
+  const invoices = names.length
+    ? ((
+        await erpCall(
+          'frappe.client.get_list',
+          {doctype: 'Sales Invoice', filters: [['name', 'in', names]], fields: ['name', 'posting_date'], limit_page_length: 0},
+          sid,
+        )
+      ).message as {name: string; posting_date: string}[] | undefined) || []
+    : [];
+  return paymentView(rows, invoices, today);
+}
+// One entry per payment (ERP gives a row per invoice it paid), and the average days from invoice to payment.
+export function paymentView(rows: PaymentRow[], invoices: {name: string; posting_date: string}[], today: string): Payments {
+  const posted = new Map(invoices.map(i => [i.name, i.posting_date]));
+  const since = yearBefore(today);
+  const payments: Payment[] = [];
+  const byName = new Map<string, Payment>();
+  const paid = new Set<string>();
+  let days = 0;
+  let weight = 0;
+  for (const r of rows) {
+    let p = byName.get(r.name);
+    if (!p) {
+      p = {name: r.name, date: r.posting_date, amount: n0(r.paid_amount), mode: r.mode_of_payment || '', refs: []};
+      byName.set(r.name, p);
+      payments.push(p);
+    }
+    if (r.ref_name && !p.refs.includes(r.ref_name)) p.refs.push(r.ref_name);
+    const invoiced = r.ref_doctype === 'Sales Invoice' && r.ref_name ? posted.get(r.ref_name) : undefined;
+    if (invoiced && String(r.posting_date) >= since && n0(r.allocated) > 0) {
+      days += Math.max(0, daysBetween(invoiced, String(r.posting_date))) * n0(r.allocated);
+      weight += n0(r.allocated);
+      paid.add(r.ref_name as string);
+    }
+  }
+  return {avgDays: weight ? Math.round(days / weight) : null, invoices: paid.size, since, payments: payments.slice(0, 30), more: payments.length > 30};
+}
 
 // The card's face: what the CEO needs at a glance. [label, value, red?]
 export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string, boolean?][] {
