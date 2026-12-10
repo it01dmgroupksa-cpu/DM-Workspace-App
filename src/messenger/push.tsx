@@ -450,6 +450,29 @@ export function PushBridge() {
     if (unread !== null) setBadge(unread);
   }, [unread]);
 
+  // Chats read on another device while this phone wasn't listening: their notifications go
+  // once the catch-up after (re)opening the app has the real unread counts. It waits for that
+  // moment rather than a fixed delay, which a slow reconnect used to miss.
+  const sweepPending = useRef(true);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', next => {
+      if (next === 'active') sweepPending.current = true;
+    });
+    return () => sub.remove();
+  }, []);
+  const caughtUp =
+    messenger.state.connection === 'online' &&
+    !messenger.state.cached &&
+    !messenger.state.syncing;
+  useEffect(() => {
+    if (!caughtUp || !sweepPending.current) return;
+    sweepPending.current = false;
+    dismissReadChats(id => {
+      const c = messenger.convs.get(id);
+      return c ? c.unread || (c.markedUnread ? 1 : 0) : null;
+    });
+  }, [caughtUp, messenger]);
+
   // A chat read here or on another device while the app runs: its notifications leave
   // the tray. Opening a chat counts as reading it.
   const unreadBefore = useRef(new Map<string, number>());

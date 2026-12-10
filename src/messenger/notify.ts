@@ -19,16 +19,34 @@ export async function dismissCallNotifications(
   }
 }
 
+// The chat a message notification belongs to, or null. Expo normally hands back the push's
+// data as it was sent ({type: 'message', conversationId}). When Android can't give Expo its
+// saved copy of a notification back, Expo reports the notification's raw extras instead, and
+// the push's data is then a JSON string under `body`. The app's own Android chat notifications
+// (ChatNotifications.kt) carry type and conversationId as plain extras.
+export function chatOf(n: Notifications.Notification): string | null {
+  const data: any = n.request.content.data || {};
+  let found: any = data;
+  if (data.type !== 'message' && typeof data.body === 'string') {
+    try {
+      found = JSON.parse(data.body);
+    } catch {
+      return null;
+    }
+  }
+  return found?.type === 'message' && typeof found.conversationId === 'string'
+    ? found.conversationId
+    : null;
+}
+
 // A chat's message notifications leave the tray once it is read: replied to or marked
 // read from a notification, opened here, or read on another device. Only message
 // notifications: a "reply not sent" notice stays until it is dealt with.
 export async function dismissChatNotifications(conversationId: string) {
   try {
-    for (const n of await Notifications.getPresentedNotificationsAsync()) {
-      const data: any = n.request.content.data || {};
-      if (data.type === 'message' && data.conversationId === conversationId)
+    for (const n of await Notifications.getPresentedNotificationsAsync())
+      if (chatOf(n) === conversationId)
         await Notifications.dismissNotificationAsync(n.request.identifier);
-    }
   } catch {
     /* best effort */
   }
@@ -38,8 +56,8 @@ export async function dismissChatNotifications(conversationId: string) {
 export async function dismissReadChats(unread: (conversationId: string) => number | null) {
   try {
     for (const n of await Notifications.getPresentedNotificationsAsync()) {
-      const data: any = n.request.content.data || {};
-      if (data.type === 'message' && unread(data.conversationId) === 0)
+      const chat = chatOf(n);
+      if (chat && unread(chat) === 0)
         await Notifications.dismissNotificationAsync(n.request.identifier);
     }
   } catch {

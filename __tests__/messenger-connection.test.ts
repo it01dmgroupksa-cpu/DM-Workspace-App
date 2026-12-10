@@ -317,13 +317,74 @@ describe('a stream that looks open but went silent', () => {
     netChange({isConnected: true, isInternetReachable: null, type: 'wifi'}); // same network
     await flush();
     expect(calls('stream.ticket')).toBe(0);
+    const opened = mockStreams.length;
     netChange({isConnected: true, isInternetReachable: true, type: 'cellular'});
     expect(m.state.connection).toBe('connecting');
     await flush();
     expect(first.closed).toBe(true);
-    expect(calls('stream.ticket')).toBe(1);
+    // The ticket from a moment ago still works: the new stream opens without asking again.
+    expect(mockStreams.length).toBe(opened + 1);
+    expect(calls('stream.ticket')).toBe(0);
     expect(calls('conversations.list')).toBeGreaterThanOrEqual(1);
     mockStreams.at(-1)!.emit('ready');
+    expect(m.state.connection).toBe('online');
+    m.stop();
+  });
+});
+
+describe('coming back to the app', () => {
+  it('opens the stream at once with a ticket kept from before, and catches up meanwhile', async () => {
+    const m = await ready();
+    appStateChange('background');
+    await flush();
+    await jest.advanceTimersByTimeAsync(60_000); // a minute in another app
+    mockRelay.mockClear();
+    const opened = mockStreams.length;
+    appStateChange('active');
+    await flush();
+    expect(calls('stream.ticket')).toBe(0);
+    expect(mockStreams.length).toBe(opened + 1);
+    // New messages are asked for before the stream has even answered.
+    expect(calls('conversations.list')).toBe(1);
+    mockStreams.at(-1)!.emit('ready');
+    await flush();
+    expect(m.state.connection).toBe('online');
+    m.stop();
+  });
+
+  it('asks for a new ticket after a longer absence', async () => {
+    const m = await ready();
+    appStateChange('background');
+    await flush();
+    await jest.advanceTimersByTimeAsync(5 * 60_000);
+    mockRelay.mockClear();
+    appStateChange('active');
+    await flush();
+    expect(calls('stream.ticket')).toBe(1);
+    m.stop();
+  });
+
+  it('never reuses a ticket whose stream did not answer', async () => {
+    const m = await ready();
+    appStateChange('background');
+    await flush();
+    appStateChange('active');
+    await flush();
+    mockRelay.mockClear();
+    mockStreams.at(-1)!.close(); // refused before "ready"
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(calls('stream.ticket')).toBe(1);
+    m.stop();
+  });
+
+  it('iPhone: Control Centre or the app switcher ("inactive") keeps the stream', async () => {
+    const m = await ready();
+    const live = mockStreams.at(-1)!;
+    appStateChange('inactive');
+    await flush();
+    appStateChange('active');
+    await flush();
+    expect(live.closed).toBe(false);
     expect(m.state.connection).toBe('online');
     m.stop();
   });
