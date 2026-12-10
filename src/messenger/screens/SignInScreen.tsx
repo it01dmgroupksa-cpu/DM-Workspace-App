@@ -173,7 +173,12 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
             {busy ? (
               <ActivityIndicator color="#fff" />
             ) : (
-              <Text style={styles.buttonText}>{t('signin.button')}</Text>
+              <>
+                <Text style={styles.buttonText}>{t('signin.button')}</Text>
+                <Text style={styles.buttonNote}>
+                  {t('signin.stays', {days: SESSION_DAYS})}
+                </Text>
+              </>
             )}
           </Pressable>
           {biometric.label && biometric.user ? (
@@ -249,4 +254,5 @@ const styles = StyleSheet.create({
   },
   bioText: {color: '#fff', fontSize: 16, fontWeight: '600'},
   buttonText: {color: '#fff', fontSize: 16, fontWeight: '700'},
+  buttonNote: {color: 'rgba(255,255,255,0.8)', fontSize: 12, marginTop: 2},
 });
