@@ -1207,6 +1207,10 @@ export const saveSeq = (user: string, seq: number) =>
 
 // Signing out of Messenger on purpose removes the employee's chats from the phone.
 export async function wipe(user: string) {
+  // A write already started (sealing takes a moment) lands first, then goes with the rest.
+  await Promise.all(
+    [...chains].filter(([key]) => key.startsWith(prefix(user))).map(([, p]) => p.catch(() => {})),
+  );
   try {
     const keys = (await AsyncStorage.getAllKeys()).filter(k =>
       k.startsWith(prefix(user)),

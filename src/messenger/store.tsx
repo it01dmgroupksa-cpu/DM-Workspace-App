@@ -1687,7 +1687,16 @@ export function createMessenger(me: string, render: () => void) {
         : undefined,
     };
   }
-  const saveQueue = () => saveOutbox(me, outbox);
+  // After the sign-out wipe nothing is written back: sends and uploads still running finish
+  // in memory only (user ids are handed over to replacements).
+  let wiped = false;
+  const saveQueue = () => (wiped ? Promise.resolve(false) : saveOutbox(me, outbox));
+  const saveDraftsNow = () => (wiped ? Promise.resolve(false) : saveDrafts(me, drafts));
+  async function keep(clientId: string, file: NonNullable<OutItem['file']>) {
+    const kept = await keepFile(clientId, file);
+    if (wiped) dropFile({file: kept} as OutItem);
+    return kept;
+  }
   function enqueue(item: OutItem) {
     outbox.push(item);
     saveQueue();
@@ -1920,7 +1929,7 @@ export function createMessenger(me: string, render: () => void) {
       conversationId,
       createdAt: new Date().toISOString(),
       body: '',
-      file: await keepFile(clientId, {...file, voice: false}),
+      file: await keep(clientId, {...file, voice: false}),
       sticker: true,
       stickerId: sticker.source === 'mine' ? sticker.id : undefined,
       replyTo: replyTo ? quoteOf(replyTo) : null,
@@ -2045,7 +2054,7 @@ export function createMessenger(me: string, render: () => void) {
     preparing.add(clientId);
     enqueue(item);
     try {
-      const kept = await keepFile(clientId, item.file!);
+      const kept = await keep(clientId, item.file!);
       if (outbox.includes(item)) {
         item.file = kept;
         saveQueue();
@@ -2092,7 +2101,7 @@ export function createMessenger(me: string, render: () => void) {
     if (text.trim()) drafts.set(id, text);
     else drafts.delete(id);
     if (draftTimer) clearTimeout(draftTimer);
-    draftTimer = setTimeout(() => saveDrafts(me, drafts), 600);
+    draftTimer = setTimeout(() => saveDraftsNow(), 600);
     render();
   }
   async function edit(m: Message, body: string, mentions?: string[]) {
@@ -2551,9 +2560,11 @@ export function createMessenger(me: string, render: () => void) {
   // Signing out on purpose wipes the employee's chats, drafts and queue from the
   // phone; an automatic sign-out (30 days, password changed) keeps them for next time.
   // A save waiting or running would write after the wipe (and user ids are handed over to
-  // replacements): nothing more is saved, the chat cache's running save finishes, then the wipe.
+  // replacements): nothing more is saved (the queue, drafts and copied files included), the
+  // chat cache's running save finishes, then the wipe.
   const offSignOut = onBeforeSignOut(async wipeAll => {
     if (!wipeAll) return;
+    wiped = true;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = null;
     if (draftTimer) clearTimeout(draftTimer);
@@ -2573,7 +2584,7 @@ export function createMessenger(me: string, render: () => void) {
     if (saveTimer) clearTimeout(saveTimer);
     if (draftTimer) {
       clearTimeout(draftTimer);
-      saveDrafts(me, drafts);
+      saveDraftsNow();
     }
     endStream('stop');
     if (grace) clearTimeout(grace);
