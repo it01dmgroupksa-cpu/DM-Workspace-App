@@ -9,6 +9,7 @@ import type {Conversation, FileInfo, Message, Person, Poll} from './types';
 // - a cache of the chat list and recent messages, so chats open offline
 // - the company directory (names, jobs, photo links), so names show at once on start
 // - when the Calls tab was last looked at (its missed-calls badge)
+// - the number of the panel's last change applied here (exact catch-up)
 // The server stays the source of truth: the cache is replaced as soon as it answers.
 
 export type OutItem = {
@@ -62,6 +63,7 @@ const THREAD = 'thread.';
 const DIRECTORY = 'directory';
 const DIRECTORY_AT = 'directoryAt';
 const CALLS_SEEN = 'callsSeenAt';
+const SEQ = 'seq';
 
 // Writes to one key never overlap, so a slow write can't overwrite a newer one.
 const chains = new Map<string, Promise<unknown>>();
@@ -293,6 +295,15 @@ export const loadCallsSeen = (user: string) =>
   );
 export const saveCallsSeen = (user: string, at: number) =>
   write(prefix(user) + CALLS_SEEN, JSON.stringify(at));
+
+// The panel's number of the last change this phone applied (0: none yet), so a catch-up asks
+// only for what came after it (changes.since, the stream's `after`).
+export const loadSeq = (user: string) =>
+  read<number>(prefix(user) + SEQ, 0).then(seq =>
+    typeof seq === 'number' && Number.isSafeInteger(seq) && seq > 0 ? seq : 0,
+  );
+export const saveSeq = (user: string, seq: number) =>
+  write(prefix(user) + SEQ, JSON.stringify(seq));
 
 // Signing out of Messenger on purpose removes the employee's chats from the phone.
 export async function wipe(user: string) {
