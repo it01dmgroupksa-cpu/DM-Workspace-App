@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, jest} from '@jest/globals';
 import {AppState} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // The live stream must not churn. react-native-sse's close() fires the 'close' event
 // synchronously, so replacing a stream used to run the old stream's drop handler, which
@@ -54,7 +55,8 @@ let tickets = 0;
 let seqNow: number | undefined;
 const calls = (op: string) =>
   mockRelay.mock.calls.filter(([name]) => name === op).map(([, data]) => data);
-beforeEach(() => {
+beforeEach(async () => {
+  await AsyncStorage.clear(); // a saved change number would carry over
   mockRelay.mockReset();
   seqNow = undefined;
   jest.useFakeTimers();
@@ -189,6 +191,98 @@ describe('resuming the stream after the last change number', () => {
     mockStreams[0].emit('reset');
     await run(1_000);
     expect(calls('conversations.list')).toHaveLength(1);
+    m.stop();
+  });
+});
+
+describe('numbered changes on the stream that name a chat', () => {
+  const OMAR = 'omar@dm.sa';
+  const chat = (id: string, kind: 'direct' | 'group') => ({
+    id, kind, title: id, role: 'member', pinned: false, archived: false, unread: 0,
+    memberCount: kind === 'group' ? 5 : 2, createdAt: '2026-11-01T00:00:00.000Z',
+  });
+  let chats: any[] = [];
+  let getFails = false;
+  beforeEach(() => {
+    seqNow = 42;
+    getFails = false;
+    chats = [chat('g1', 'group'), chat('d1', 'direct')];
+    const base = mockRelay.getMockImplementation()!;
+    mockRelay.mockImplementation(async (op, data) => {
+      switch (op) {
+        case 'bootstrap':
+          return {me: {user: ME, name: 'Sara'}, limits: {}, conversations: chats, calls: [], seq: seqNow};
+        case 'conversations.get': {
+          if (getFails) throw Object.assign(new Error('No connection.'), {status: 0});
+          const c = chats.find(x => x.id === data.conversationId);
+          if (!c) throw Object.assign(new Error('Not found.'), {status: 404});
+          return {conversation: c};
+        }
+        case 'messages.list':
+          return {messages: [], more: false, newer: false};
+        default:
+          return base(op, data);
+      }
+    });
+  });
+  async function online() {
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    mockRelay.mockClear();
+    return m;
+  }
+
+  it('a burst of replayed group read receipts makes one request', async () => {
+    const m = await online();
+    for (let n = 43; n <= 92; n++)
+      mockStreams[0].emit('read', {type: 'read', conversationId: 'g1', user: OMAR, readAt: 'x', seq: n});
+    expect(m.lastSeq()).toBe(42); // not before the chat was asked for
+    await jest.advanceTimersByTimeAsync(300);
+    expect(calls('conversations.get')).toEqual([{conversationId: 'g1'}]);
+    expect(m.lastSeq()).toBe(92);
+    m.stop();
+  });
+
+  it("a message in a chat the phone doesn't have: asked for once, the number moves only once it came", async () => {
+    const m = await online();
+    chats = [...chats, chat('n1', 'direct')];
+    getFails = true;
+    const message = {id: 'x1', conversationId: 'n1', sender: OMAR, kind: 'text', body: 'hi', createdAt: '2026-12-12T09:00:00.000Z', reactions: []};
+    mockStreams[0].emit('message', {type: 'message', message, seq: 43});
+    mockStreams[0].emit('message', {type: 'message', message: {...message, id: 'x2'}, seq: 44});
+    await jest.advanceTimersByTimeAsync(300);
+    expect(calls('conversations.get')).toHaveLength(1);
+    expect(m.convs.has('n1')).toBe(false);
+    expect(m.lastSeq()).toBe(42);
+    getFails = false;
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(m.convs.has('n1')).toBe(true);
+    expect(m.lastSeq()).toBe(44);
+    m.stop();
+  });
+
+  it('a conversation change asks for the chat, and for its messages when the phone holds them', async () => {
+    const m = await online();
+    await m.loadMessages('d1');
+    mockRelay.mockClear();
+    mockStreams[0].emit('conversation', {type: 'conversation', conversationId: 'd1', seq: 43});
+    mockStreams[0].emit('conversation', {type: 'conversation', conversationId: 'd1', seq: 44});
+    mockStreams[0].emit('conversation', {type: 'conversation', conversationId: 'g1', seq: 45});
+    await jest.advanceTimersByTimeAsync(300);
+    expect(calls('conversations.get').map(d => d.conversationId).sort()).toEqual(['d1', 'g1']);
+    expect(calls('messages.list').map(d => d.conversationId)).toEqual(['d1']); // g1 isn't held
+    expect(m.lastSeq()).toBe(45);
+    m.stop();
+  });
+
+  it('about hourly the 5-minute check is the full catch-up', async () => {
+    const m = await online();
+    await jest.advanceTimersByTimeAsync(55 * 60_000);
+    expect(calls('conversations.list')).toHaveLength(0);
+    await jest.advanceTimersByTimeAsync(5 * 60_000 + 1_000);
+    expect(calls('conversations.list')).toHaveLength(1);
+    expect(m.lastSeq()).toBe(42);
     m.stop();
   });
 });

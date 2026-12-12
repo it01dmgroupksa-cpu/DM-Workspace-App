@@ -402,4 +402,68 @@ describe("exact catch-up from the panel's change numbers", () => {
     expect(m.thread('c2').list.find(x => x.id === 'b2')!.reactions).toHaveLength(1);
     m.stop();
   });
+
+  it('a chat that came back gone is not reloaded; a full catch-up takes it off the list', async () => {
+    const m = await openAt(10);
+    chats = chats.filter(c => c.id !== 'c2'); // deleted on the panel
+    feed = after =>
+      after === 10 ? page([{type: 'conversation', conversationId: 'c2', seq: 11}], 11) : page([], after);
+    expect(await m.resync()).toBe(true);
+    await flush();
+    await m.resync(); // joins or follows the full one it queued
+    await flush();
+    expect(calls('messages.list').filter(d => d.conversationId === 'c2')).toHaveLength(0);
+    expect(calls('conversations.list')).toHaveLength(1);
+    expect(m.convs.has('c2')).toBe(false);
+    expect(m.lastSeq()).toBe(11); // no reset
+    m.stop();
+  });
+
+  it("a reload that fails leaves the chat stale and the number moves on", async () => {
+    const m = await openAt(10);
+    feed = after =>
+      after === 10 ? page([{type: 'conversation', conversationId: 'c2', seq: 11}], 11) : page([], after);
+    const base = mockRelay.getMockImplementation()!;
+    mockRelay.mockImplementation(async (op, data) => {
+      if (op === 'messages.list' && data.conversationId === 'c2') throw offline();
+      return base(op, data);
+    });
+    expect(await m.resync()).toBe(true);
+    await flush();
+    expect(m.thread('c2').stale).toBe(true); // loads again when opened
+    expect(m.lastSeq()).toBe(11);
+    m.stop();
+  });
+
+  it('a chat that keeps failing holds the catch-up three times at most', async () => {
+    const m = await openAt(10);
+    feed = after =>
+      after === 10 ? page([{type: 'conversation', conversationId: 'c2', seq: 11}], 11) : page([], after);
+    const base = mockRelay.getMockImplementation()!;
+    mockRelay.mockImplementation(async (op, data) => {
+      if (op === 'conversations.get' && data.conversationId === 'c2') throw offline();
+      return base(op, data);
+    });
+    expect(await m.resync()).toBe(false);
+    expect(await m.resync()).toBe(false);
+    expect(m.lastSeq()).toBe(10);
+    expect(await m.resync()).toBe(true);
+    expect(m.lastSeq()).toBe(11);
+    expect(m.thread('c2').stale).toBe(true);
+    m.stop();
+  });
+
+  it('a relay that refused changes.since is asked again after 30 minutes', async () => {
+    const m = await openAt(10);
+    feed = null;
+    await m.resync();
+    feed = after => page([], after);
+    await jest.advanceTimersByTimeAsync(29 * 60_000);
+    await m.resync();
+    expect(calls('changes.since')).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(2 * 60_000);
+    await m.resync();
+    expect(calls('changes.since').length).toBeGreaterThan(1);
+    m.stop();
+  });
 });
