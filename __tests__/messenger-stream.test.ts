@@ -316,11 +316,16 @@ describe('saved history and the full catch-up', () => {
   // How changes.since answers otherwise; null: the base server (nothing new).
   let since: ((after: number) => any) | null = null;
   let listFails = false;
+  // c1's row as conversations.list gives it, and whether conversations.list fails.
+  let row: typeof c1 = c1;
+  let chatListFails = false;
   beforeEach(async () => {
     seqNow = 42;
     refuse = false;
     since = null;
     listFails = false;
+    row = c1;
+    chatListFails = false;
     // c1's last 250 messages on the phone, in 3 chunks, whole up to change 42, and that number.
     await createChatCache(ME, Infinity).save({
       convs: new Map([['c1', c1]]),
@@ -336,7 +341,8 @@ describe('saved history and the full catch-up', () => {
         case 'bootstrap':
           return {me: {user: ME, name: 'Sara'}, limits: {}, conversations: [c1], calls: [], seq: seqNow};
         case 'conversations.list':
-          return {conversations: [c1], seq: seqNow};
+          if (chatListFails) throw Object.assign(new Error('No connection.'), {status: 0});
+          return {conversations: [row], seq: seqNow};
         case 'changes.since':
           if (refuse)
             throw Object.assign(new Error('This messenger operation is not available'), {status: 403});
@@ -364,6 +370,62 @@ describe('saved history and the full catch-up', () => {
     expect(await saved('0')).not.toBeNull();
     expect(await saved('1')).not.toBeNull();
     expect(await saved('2')).not.toBeNull();
+    m.stop();
+  });
+
+  // The newest stream, answering "ready".
+  const live = async () => {
+    await run(1_000);
+    return mockStreams.filter(s => !s.closed).at(-1)!;
+  };
+
+  it('the hourly full catch-up keeps saving a chat whose newest message is the one its row names', async () => {
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    expect(m.thread('c1').stale).toBe(false);
+    mockRelay.mockClear();
+    await jest.advanceTimersByTimeAsync(60 * 60_000 + 1_000);
+    expect(calls('conversations.list')).toHaveLength(1);
+    expect(m.thread('c1').stale).toBe(false);
+    (await live()).emit('message', {message: message(250), seq: 43});
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(await chunk('2')).toEqual(range(200, 251).map(x => x.id));
+    m.stop();
+  });
+
+  it('the hourly full catch-up leaves a chat stale when its row names a newer message', async () => {
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    row = {...c1, last: {id: 'm-260', sender: 'omar@dm.sa', kind: 'text', at: at(260)}};
+    mockRelay.mockClear();
+    await jest.advanceTimersByTimeAsync(60 * 60_000 + 1_000);
+    expect(calls('conversations.list')).toHaveLength(1);
+    expect(m.thread('c1').stale).toBe(true);
+    (await live()).emit('message', {message: message(261), seq: 43});
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(await chunk('2')).toEqual(range(200, 250).map(x => x.id)); // not saved with a gap
+    m.stop();
+  });
+
+  it('a refusal whose full catch-up fails: saved history is reset already, and changes are asked for again', async () => {
+    refuse = true;
+    chatListFails = true;
+    const m = await started(); // changes.since refused; the chat list can't be read
+    expect(calls('changes.since')).toEqual([{after: 42}]);
+    expect(calls('conversations.list')).toHaveLength(1);
+    // Reset before the chat list was asked for: nothing unverified can be stamped as whole.
+    expect(await saved('0')).toBeNull();
+    expect(await saved('1')).toBeNull();
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect((await stamp()).c1).toBe(0);
+    // The full catch-up didn't work: no 30 minutes of full catch-ups, changes are asked for.
+    refuse = false;
+    chatListFails = false;
+    mockRelay.mockClear();
+    await m.resync();
+    expect(calls('changes.since')).toHaveLength(1);
     m.stop();
   });
 

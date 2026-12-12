@@ -354,13 +354,41 @@ export function createMessenger(me: string, render: () => void) {
   // stamp): once every change after that number is applied, their lists are whole again. A
   // chat made stale again meanwhile (a conversation change that couldn't be reloaded) leaves.
   const restoredWhole = new Set<string>();
+  // The newest message of a chat's list the panel sent (not one still sending or only seeded).
+  function newestId(th: Thread) {
+    for (let i = th.list.length - 1; i >= 0; i--) {
+      const m = th.list[i];
+      if (!m.pending && !m.failed && !m.seeded) return m.id;
+    }
+    return undefined;
+  }
   function staleAgain(id: string) {
     const th = threads.get(id);
     if (th) th.stale = true;
     restoredWhole.delete(id);
   }
-  function mergeConv(c: Conversation) {
+  // cleared: whether a newer clearedAt (the chat cleared on another device) drops what the
+  // phone holds of the chat from then or before; not for rows saved on the phone, nor for a
+  // clear made here (settings does that itself).
+  function mergeConv(c: Conversation, cleared = true) {
+    const before = convs.get(c.id)?.clearedAt;
     convs.set(c.id, {...convs.get(c.id), ...c});
+    if (cleared && c.clearedAt && (!before || new Date(c.clearedAt) > new Date(before)))
+      clearedElsewhere(c.id, c.clearedAt);
+  }
+  // Cleared on another device: the messages up to `at` go from memory and from the phone's
+  // saved copy, as a clear here does; the open chat loads again.
+  function clearedElsewhere(id: string, at: string) {
+    const upTo = new Date(at).getTime();
+    const th = threads.get(id);
+    const held = !!th?.list.some(
+      m => !m.pending && !m.failed && new Date(m.createdAt).getTime() <= upTo,
+    );
+    chatCache.clearTo(id, at);
+    if (!held) return;
+    threads.delete(id);
+    if (id === state.active) loadMessages(id);
+    bump();
   }
   function mergePeople(list?: Record<string, Person> | Person[]) {
     for (const p of Array.isArray(list) ? list : Object.values(list || {}))
@@ -1027,14 +1055,18 @@ export function createMessenger(me: string, render: () => void) {
           } else if (transient(error)) return false;
           relayedFails = 0;
           relayedFirstAt = 0;
-          sinceRefusedAt = Date.now();
-          return catchUp();
+          // Full catch-ups only for a while, once this one worked: one that failed (the panel
+          // down) leaves the next catch-up asking for changes again.
+          const caught = await catchUp();
+          if (caught) sinceRefusedAt = Date.now();
+          return caught;
         }
         relayedFails = 0;
         relayedFirstAt = 0;
         if (!page || page.reset || !Array.isArray(page.changes)) {
-          if (!page?.reset) sinceRefusedAt = Date.now(); // not an answer this app knows
-          return catchUp(!!page?.reset);
+          const caught = await catchUp(!!page?.reset);
+          if (caught && !page?.reset) sinceRefusedAt = Date.now(); // not an answer this app knows
+          return caught;
         }
         for (const change of page.changes) applyChange(change);
         // The page counts as applied once the chats it changed were reached too.
@@ -1062,6 +1094,11 @@ export function createMessenger(me: string, render: () => void) {
     render();
     if (reset) lastSeq = 0;
     try {
+      // Changes were skipped (a reset, changes.since refused or not there, no number): saved
+      // history may hold edits and deletions never heard of. Each chat keeps only what the
+      // panel gives it from now on. Before the list is asked for, so no save can stamp the
+      // saved chats as whole if the list fails and the app stops.
+      if (!verified) await chatCache.reset();
       // Chats owed a fresh look are covered by the list (and the open chat's refresh).
       const owed = [...convChanges.keys()];
       const {conversations, seq} = await relay<{
@@ -1075,11 +1112,12 @@ export function createMessenger(me: string, render: () => void) {
         mergeConv(c);
       }
       for (const id of [...convs.keys()]) if (!seen.has(id)) convs.delete(id);
-      for (const id of threads.keys()) if (id !== state.active) staleAgain(id);
-      // Changes were skipped (a reset, changes.since refused or not there, no number): saved
-      // history may hold edits and deletions never heard of. Each chat keeps only what the
-      // panel gives it from now on.
-      if (!verified) await chatCache.reset();
+      // Chats not open load again when opened. After a verified catch-up (every change was
+      // applied) a chat whose newest message is the one its row names is whole as it is: it
+      // stays saved as messages come (a busy chat reopened later then still overlaps them).
+      for (const [id, th] of threads)
+        if (id !== state.active && (!verified || newestId(th) !== convs.get(id)?.last?.id))
+          staleAgain(id);
       // The open chat: edits, reactions and deletions made while the connection was down. When
       // changes were skipped and it can't be reloaded, its list may miss some: stale.
       const active = state.active;
@@ -1211,7 +1249,7 @@ export function createMessenger(me: string, render: () => void) {
     if (cache && !state.ready) {
       for (const p of cache.people)
         if (!people.has(p.user)) people.set(p.user, p);
-      for (const c of cache.conversations) mergeConv(c);
+      for (const c of cache.conversations) mergeConv(c, false);
       for (const [id, list] of cache.threads) {
         const th = thread(id);
         if (!th.loaded) {
@@ -2084,6 +2122,8 @@ export function createMessenger(me: string, render: () => void) {
     else {
       hidden.add(m.id);
       th.list = th.list.filter(x => x.id !== m.id);
+      // Out of the phone's saved copy too (scrolling back, search read it).
+      chatCache.unsave(m.conversationId, m);
     }
     refreshPinned({...m, deleted: true}); // gone from the pinned list too
     bump();
@@ -2392,7 +2432,7 @@ export function createMessenger(me: string, render: () => void) {
       conversationId: id,
       ...change,
     });
-    mergeConv(conversation);
+    mergeConv(conversation, !change.clear);
     if (change.clear) {
       threads.delete(id);
       await chatCache.drop(id); // its saved history goes too
@@ -2424,9 +2464,9 @@ export function createMessenger(me: string, render: () => void) {
   // or in all of them. Includes chats and history not loaded in memory.
   // `cancelled` stops a stale search at its next chunk.
   const searchSaved = (query: string, conversationId?: string, cancelled?: () => boolean) =>
-    searchCached(chatCache.allMessages(conversationId, cancelled), query, 50, cancelled).catch(
-      () => [] as Message[],
-    );
+    searchCached(chatCache.allMessages(conversationId, cancelled), query, 50, cancelled)
+      .then(found => found.filter(m => !hidden.has(m.id)))
+      .catch(() => [] as Message[]);
   // Direct chats with blocked people: CallKit ends their calls without ringing.
   const blockedChats = () =>
     [...convs.values()]
@@ -2510,8 +2550,16 @@ export function createMessenger(me: string, render: () => void) {
   }
   // Signing out on purpose wipes the employee's chats, drafts and queue from the
   // phone; an automatic sign-out (30 days, password changed) keeps them for next time.
+  // A save waiting or running would write after the wipe (and user ids are handed over to
+  // replacements): nothing more is saved, the chat cache's running save finishes, then the wipe.
   const offSignOut = onBeforeSignOut(async wipeAll => {
-    if (wipeAll) await wipe(me);
+    if (!wipeAll) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = null;
+    await chatCache.close();
+    await wipe(me);
   });
   function stop() {
     closed = true;

@@ -137,8 +137,14 @@ type SavedChat = {
   have: Map<string, Message[]>;
   // Still the single record of app versions before chunks: written in chunks by the next save.
   legacy?: boolean;
-  // The next save replaces every chunk with what the chat holds now (a full reset catch-up).
+  // The saved copy can't be trusted as older history (a full reset catch-up, or a copy from
+  // before chunks, which older versions didn't keep up to date while the chat was stale): the
+  // first save of the chat's live list replaces every chunk with it. Kept in the manifest, so
+  // an app stopped before that save still knows.
   replace?: boolean;
+  // The next chunk id: ids only go up, so a chunk laid out anew never takes the id of one an
+  // older manifest may still name.
+  next?: number;
   // The manifest record needs writing.
   dirty?: boolean;
 };
@@ -257,12 +263,25 @@ export function createChatCache(user: string, budget = storeBudget()) {
   const keyOf = (record: string) => prefix(user) + record;
 
   let queue: Promise<unknown> = Promise.resolve();
-  function run<T>(fn: () => Promise<T>): Promise<T> {
-    const next = queue.then(fn);
+  // Closed (signing out): every operation after it does nothing (fallback), also one queued
+  // before but not started yet, so nothing is written once the employee's records are wiped.
+  let closed = false;
+  function run<T>(fn: () => Promise<T>, fallback?: T): Promise<T> {
+    const next = queue.then(() => (closed ? (fallback as T) : fn()));
     queue = next.catch(() => {});
     return next;
   }
-  const manifestText = (chat: SavedChat) => JSON.stringify({chunks: chat.chunks});
+  // Signing out: no more writes; resolves once the one running (and its writes) finished.
+  function close(): Promise<void> {
+    closed = true;
+    return queue.then(() => {});
+  }
+  const manifestText = (chat: SavedChat) =>
+    JSON.stringify({
+      chunks: chat.chunks,
+      ...(chat.next !== undefined ? {next: chat.next} : {}),
+      ...(chat.replace ? {replace: true} : {}),
+    });
   // Per chat: the change number its saved copy is whole up to (see Cached.upTo). Raised only
   // by a save that wrote, or found already saved, the chat's live list; never by reset, a
   // legacy rewrite or a patch.
@@ -359,6 +378,9 @@ export function createChatCache(user: string, budget = storeBudget()) {
         run(cleanUp);
         return null;
       }
+      // A read that failed (the store busy, a native error): what wasn't read isn't known to be
+      // unwanted, so nothing is cleaned up or removed this start.
+      let readFailed = false;
       prints.set(CHATS, fingerprint(raw));
       const ids = (Array.isArray(list.threads) ? list.threads : []).filter(
         id => typeof id === 'string',
@@ -367,11 +389,14 @@ export function createChatCache(user: string, budget = storeBudget()) {
       try {
         manifests = await AsyncStorage.multiGet(ids.map(id => threadKey + id));
       } catch {
-        /* the chat list alone */
+        readFailed = true; // the chat list alone
       }
       // Opened several at a time (each is a native call).
       const opened = await inPool(manifests, ([, stored]) =>
-        unseal(stored).catch(() => null),
+        unseal(stored).catch(() => {
+          readFailed = true;
+          return null;
+        }),
       );
       for (const [n, [key, stored]] of manifests.entries()) {
         const id = key.slice(threadKey.length);
@@ -386,7 +411,9 @@ export function createChatCache(user: string, budget = storeBudget()) {
         sizes.set(manifestRecord(id), utf8Bytes(stored));
         prints.set(manifestRecord(id), fingerprint(text));
         if (Array.isArray(value)) {
-          // Saved before chunks: the latest messages in one record, read as one chunk.
+          // Saved before chunks: the latest messages in one record, read as one chunk. Older
+          // versions didn't update it while the chat was stale (an edit, a deletion for
+          // everyone), so it is never kept as older history: the chat's live list replaces it.
           const messages = messagesOf(value);
           if (!messages) continue;
           chats.set(id, {
@@ -395,6 +422,8 @@ export function createChatCache(user: string, budget = storeBudget()) {
             ],
             have: new Map([['0', messages]]),
             legacy: true,
+            replace: true,
+            next: 1,
           });
           continue;
         }
@@ -412,26 +441,43 @@ export function createChatCache(user: string, budget = storeBudget()) {
             last: e.last,
             ...(typeof e.size === 'number' ? {size: e.size} : {}),
           })) as ChunkEntry[];
+        const next =
+          typeof value?.next === 'number' && Number.isSafeInteger(value.next) && value.next > 0
+            ? value.next
+            : undefined;
         if (entries.length)
-          chats.set(id, {chunks: entries, have: new Map()});
+          chats.set(id, {
+            chunks: entries,
+            have: new Map(),
+            ...(next !== undefined ? {next} : {}),
+            ...(value?.replace === true ? {replace: true} : {}),
+          });
       }
       // Each chat's newest chunk, all in one read.
       const newest = [...chats]
         .filter(([, chat]) => !chat.legacy)
         .map(([id, chat]) => chunkRecord(id, lastOf(chat.chunks).id));
       let pairs: readonly (readonly [string, string | null])[] = [];
+      let newestRead = true;
       try {
         pairs = await AsyncStorage.multiGet(newest.map(keyOf));
       } catch {
-        /* those chats load from the server */
+        newestRead = false; // those chats load from the server; their chunks stay
+        readFailed = true;
       }
       const read = new Map(pairs.map(([key, value]) => [key, value] as const));
       const texts = new Map<string, string | null>();
       await inPool(newest, async record => {
-        texts.set(record, await unseal(read.get(keyOf(record)) ?? null).catch(() => null));
+        texts.set(
+          record,
+          await unseal(read.get(keyOf(record)) ?? null).catch(() => {
+            readFailed = true;
+            return null;
+          }),
+        );
       });
       for (const [id, chat] of chats) {
-        if (chat.legacy) continue;
+        if (chat.legacy || !newestRead) continue;
         const entry = lastOf(chat.chunks);
         const record = chunkRecord(id, entry.id);
         let messages: Message[] | null = null;
@@ -473,7 +519,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
       }
       for (const [id, n] of upTo) stamps.set(id, n);
       stampsSaved = stampText(saved);
-      run(cleanUp);
+      if (!readFailed) run(cleanUp);
       return {
         conversations: list.conversations,
         people: list.people || [],
@@ -481,7 +527,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
         // Per chat: the change number its saved copy is whole up to (0 when missing).
         upTo,
       };
-    });
+    }, null);
   }
   // Records of chats no longer listed, and chunks no manifest names (older versions, or an app
   // stopped halfway through a save), go.
@@ -575,9 +621,10 @@ export function createChatCache(user: string, budget = storeBudget()) {
 
     // A chat's settled messages laid out in chunks. When the list reaches into the newest
     // saved chunk (one unbroken stretch), it replaces the saved messages from where it starts
-    // and the older chunks stay; otherwise (a gap that can't be proven filled) it replaces
-    // them all.
-    // current: the list is the chat's live end (not a legacy copy being rewritten as it is).
+    // and the older chunks stay; otherwise (a gap that can't be proven filled, or a saved copy
+    // that can't be trusted: replace) it replaces them all, in chunks with new ids.
+    // current: the list is the chat's live end (not a legacy copy being rewritten as it is);
+    // only that clears replace.
     async function relayout(id: string, list: Message[], current = true) {
       const messages = settledOf(list);
       keepOld(id);
@@ -588,6 +635,10 @@ export function createChatCache(user: string, budget = storeBudget()) {
       }
       let from = 0; // the first chunk replaced; those before it stay as they are
       let before: Message[] = []; // that chunk's messages older than the list
+      // The list joins the saved messages: the chunks it rewrites keep their ids. Otherwise
+      // every chunk goes and the new ones take ids never used in this chat, so a manifest left
+      // from before (an app stopped halfway) never names a chunk holding other messages.
+      let merged = false;
       if (chat.chunks.length && !chat.replace && messages.length) {
         const newest = await contentOf(id, chat, chat.chunks.length - 1);
         const ids = new Set((newest || []).map(m => m.id));
@@ -598,6 +649,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
           const entry = chat.chunks[b];
           const content = await contentOf(id, chat, b);
           if (content) {
+            merged = true;
             from = chat.chunks.indexOf(entry);
             const p = content.findIndex(m => m.id === messages[0].id);
             const listed = new Set(messages.map(m => m.id));
@@ -608,7 +660,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
           }
         }
       }
-      let next = 0;
+      let next = chat.next ?? 0;
       for (const e of chat.chunks) next = Math.max(next, (parseInt(e.id, 36) || 0) + 1);
       const replaced = chat.chunks.slice(from);
       const kept = chat.chunks.slice(0, from);
@@ -626,32 +678,50 @@ export function createChatCache(user: string, budget = storeBudget()) {
       if (over > 0) {
         // The oldest parts go, with the chunks they would have been written into.
         parts = parts.slice(over);
-        for (const e of replaced.splice(0, Math.min(over, replaced.length))) {
-          chat.have.delete(e.id);
-          if (!chat.legacy) put(chunkRecord(id, e.id), null);
-        }
+        if (merged)
+          for (const e of replaced.splice(0, Math.min(over, replaced.length))) {
+            chat.have.delete(e.id);
+            if (!chat.legacy) put(chunkRecord(id, e.id), null);
+          }
       }
-      const entries = parts.map((part, i) => ({
-        id: replaced[i]?.id ?? (next++).toString(36),
-        first: part[0].createdAt,
-        last: lastOf(part).createdAt,
-        ...(replaced[i]?.size !== undefined ? {size: replaced[i].size} : {}),
-      }));
-      for (const e of replaced.slice(parts.length))
-        if (!chat.legacy) put(chunkRecord(id, e.id), null);
+      const texts = parts.map(part => JSON.stringify(part));
+      // A chunk laid out anew keeps its id only when the list joins the saved messages, or
+      // when it holds exactly what that chunk holds already (nothing to write).
+      const entries = parts.map((part, i) => {
+        const old =
+          replaced[i] &&
+          (merged ||
+            (!chat!.legacy &&
+              prints.get(chunkRecord(id, replaced[i].id)) === fingerprint(texts[i])))
+            ? replaced[i]
+            : undefined;
+        return {
+          id: old?.id ?? (next++).toString(36),
+          first: part[0].createdAt,
+          last: lastOf(part).createdAt,
+          ...(old?.size !== undefined ? {size: old.size} : {}),
+        };
+      });
+      const keep = new Set(entries.map(e => e.id));
+      for (const e of replaced)
+        if (!keep.has(e.id) && !chat.legacy) put(chunkRecord(id, e.id), null);
       const have = new Map<string, Message[]>();
       parts.forEach((part, i) => {
         const record = chunkRecord(id, entries[i].id);
         if (i === 0 || i === parts.length - 1) have.set(entries[i].id, part);
         planned.set(record, entries[i]);
-        put(record, JSON.stringify(part));
+        put(record, texts[i]);
       });
       chat.have = have;
       chat.chunks = kept.concat(entries);
+      chat.next = next;
       chat.legacy = false;
-      chat.replace = false;
+      // A legacy copy rewritten as it is stays untrusted until the live list replaces it.
+      if (current) {
+        chat.replace = false;
+        live.add(id);
+      }
       chat.dirty = true;
-      if (current) live.add(id);
     }
 
     // The busiest chats: only the loaded ones are sorted, each by a time read once. Chats
@@ -865,7 +935,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
         return out;
       }
       return [];
-    }).catch(() => [] as Message[]);
+    }, [] as Message[]).catch(() => [] as Message[]);
   }
 
   // The saved messages around one (a search hit, a quote) when it is in the phone's copy of the
@@ -901,7 +971,11 @@ export function createChatCache(user: string, budget = storeBudget()) {
         if (!list || !list.some(m => m.id === messageId)) continue;
         const before = i > 0 ? await read(i - 1) : null;
         const after = i < chunks.length - 1 ? await read(i + 1) : null;
-        return [...(before || []), ...list, ...(after || [])];
+        // A save may lay the chunks out anew while they are read: a message read twice shows once.
+        const ids = new Set<string>();
+        return [...(before || []), ...list, ...(after || [])].filter(
+          m => !ids.has(m.id) && !!ids.add(m.id),
+        );
       }
     } catch {
       /* unreadable: the server is asked */
@@ -913,6 +987,14 @@ export function createChatCache(user: string, budget = storeBudget()) {
   // older history): written into the saved chunk that has it, and only that one. A message
   // deleted for everyone stays as its deleted form. Nothing happens when it isn't saved.
   function patch(conversationId: string, message: Message): Promise<void> {
+    return change(conversationId, message, false);
+  }
+  // A message deleted for me (hidden on this phone): taken out of the saved chunk that has it,
+  // and only that one, by the same rules as patch.
+  function unsave(conversationId: string, message: Message): Promise<void> {
+    return change(conversationId, message, true);
+  }
+  function change(conversationId: string, message: Message, removal: boolean): Promise<void> {
     return run(async () => {
       const chat = chats.get(conversationId);
       if (!chat || !message?.id) return;
@@ -929,9 +1011,14 @@ export function createChatCache(user: string, budget = storeBudget()) {
         if (!('translation' in message) && message.editedAt && message.editedAt !== old.editedAt)
           delete next.translation;
         const updated = list.slice();
-        updated[j] = next;
+        if (removal) updated.splice(j, 1);
+        else updated[j] = next;
         if (chat.have.has(e.id)) chat.have.set(e.id, updated);
         if (chat.legacy) return; // the next save writes it, in chunks
+        if (!updated.length) {
+          await emptied(conversationId, chat, e);
+          return;
+        }
         const record = chunkRecord(conversationId, e.id);
         const text = JSON.stringify(updated);
         if (prints.get(record) === fingerprint(text)) return;
@@ -952,24 +1039,60 @@ export function createChatCache(user: string, budget = storeBudget()) {
       }
     }).catch(() => {});
   }
+  // A chunk left with no messages: the manifest without it is written first, then the chunk
+  // goes (an app stopped between them leaves only a chunk nothing names: cleanUp removes it).
+  // A chat left with no chunks goes. When the manifest can't be written the chat leaves the
+  // phone, as when a patch fails.
+  async function emptied(id: string, chat: SavedChat, entry: ChunkEntry) {
+    const record = chunkRecord(id, entry.id);
+    chat.chunks = chat.chunks.filter(e => e !== entry);
+    chat.have.delete(entry.id);
+    if (!chat.chunks.length) {
+      await dropNow(id);
+      await remove(record);
+      return;
+    }
+    const text = manifestText(chat);
+    const stored = await seal(text).catch(() => null);
+    if (stored === null || !(await write(keyOf(manifestRecord(id)), stored, true))) {
+      await forget(id, [record]);
+      return;
+    }
+    prints.set(manifestRecord(id), fingerprint(text));
+    sizes.set(manifestRecord(id), utf8Bytes(stored));
+    chat.dirty = false;
+    await remove(record);
+  }
 
   // A chat cleared: everything saved for it goes now; what the panel gives next is saved.
   function drop(id: string): Promise<void> {
+    return run(() => dropNow(id));
+  }
+  async function dropNow(id: string) {
+    const chat = chats.get(id);
+    seen.delete(id);
+    stamps.delete(id);
+    // Cleared: it leaves the unsettled ones (what is left of it goes now, best effort).
+    const left = unsettled.get(id);
+    unsettled.delete(id);
+    const writes: Promise<unknown>[] = [...(left || [])].map(record => remove(record));
+    if (chat) {
+      chats.delete(id);
+      writes.push(remove(manifestRecord(id)));
+      if (!chat.legacy) for (const e of chat.chunks) writes.push(remove(chunkRecord(id, e.id)));
+    }
+    await Promise.all(writes);
+  }
+  // The chat was cleared (on another device) at `at`: when the phone holds messages from then
+  // or before, everything saved for it goes (it loads again from the panel). true when it went.
+  function clearTo(id: string, at: string): Promise<boolean> {
     return run(async () => {
       const chat = chats.get(id);
-      seen.delete(id);
-      stamps.delete(id);
-      // Cleared: it leaves the unsettled ones (what is left of it goes now, best effort).
-      const left = unsettled.get(id);
-      unsettled.delete(id);
-      const writes: Promise<unknown>[] = [...(left || [])].map(record => remove(record));
-      if (chat) {
-        chats.delete(id);
-        writes.push(remove(manifestRecord(id)));
-        if (!chat.legacy) for (const e of chat.chunks) writes.push(remove(chunkRecord(id, e.id)));
-      }
-      await Promise.all(writes);
-    });
+      const first = chat?.chunks[0]?.first;
+      if (!chat || !first || timeOf(first) > timeOf(at)) return false;
+      await dropNow(id);
+      return true;
+    }, false).catch(() => false);
   }
   // The full catch-up after a reset (the panel's change log couldn't bring this phone up to
   // date): saved history may hold edits and deletions this phone never heard of. Each chat
@@ -981,6 +1104,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
       for (const [id, chat] of chats) {
         if (ids && !ids.includes(id)) continue;
         chat.replace = true;
+        chat.dirty = true; // the manifest keeps replace, in case the app stops before the reload
         stamps.set(id, 0); // what is kept can't be trusted as whole any more
         if (chat.legacy || chat.chunks.length < 2) continue;
         for (const e of chat.chunks.slice(0, -1)) {
@@ -1034,7 +1158,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
     return iterable as AsyncIterable<Message[]>;
   }
 
-  return {load, save, loadOlder, around, patch, drop, reset, allMessages};
+  return {load, save, loadOlder, around, patch, unsave, drop, clearTo, reset, allMessages, close};
 }
 // The directory as the server last sent it: only what the lists show (no presence), and
 // when it came (ms; 0 when unknown), so it is asked for again only when it is old.
