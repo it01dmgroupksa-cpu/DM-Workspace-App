@@ -179,11 +179,17 @@ describe('saving chats on the phone', () => {
     removeItem.mockClear();
     await m.resync();
     // The full catch-up left the chats not open stale (their saved copies wait until they are
-    // reloaded): c1 is opened again, and reads the same.
+    // reloaded): c1 is opened again, and reads the same. This panel has no change numbers, so
+    // the catch-up skipped changes: c2's manifest now says its saved copy is replaced by its
+    // next reload (kept on the phone in case the app stops first). No message is written.
     await m.loadMessages('c1');
     await jest.advanceTimersByTimeAsync(3000);
     await flush();
-    expect(written()).toEqual([]);
+    expect(written()).toEqual(['thread.c2']);
+    expect(JSON.parse((await AsyncStorage.getItem(P + 'thread.c2'))!).replace).toBe(true);
+    expect(JSON.parse((await AsyncStorage.getItem(P + 'thread.c1'))!).replace).toBeUndefined();
+    setItem.mockClear();
+    removeItem.mockClear();
 
     // A new message in c1: the chat list and c1's newest chunk (and its manifest); c2 stays
     // as it is.
