@@ -282,6 +282,28 @@ describe('numbered changes on the stream that name a chat', () => {
     m.stop();
   });
 
+  it('a message deleted for me on another device leaves this phone, and an edit to it later does not bring it back', async () => {
+    const m = await online();
+    const msg = {
+      id: 'x1', conversationId: 'd1', sender: OMAR, kind: 'text', body: 'secret',
+      createdAt: '2026-12-13T00:00:00.000Z', reactions: [],
+    } as any;
+    m.receive(msg);
+    expect(m.thread('d1').list.map(x => x.id)).toEqual(['x1']);
+    mockRelay.mockClear();
+    const hidden = {id: 'x1', createdAt: msg.createdAt};
+    mockStreams[0].emit('conversation', {type: 'conversation', conversationId: 'd1', hidden, seq: 43});
+    expect(m.thread('d1').list).toEqual([]);
+    await jest.advanceTimersByTimeAsync(300);
+    // Its row is asked for (the preview may change), not its messages.
+    expect(calls('conversations.get').map(d => d.conversationId)).toEqual(['d1']);
+    expect(calls('messages.list')).toEqual([]);
+    expect(m.lastSeq()).toBe(43);
+    mockStreams[0].emit('message', {type: 'message', message: {...msg, editedAt: '2026-12-13T00:05:00.000Z'}, seq: 44});
+    expect(m.thread('d1').list).toEqual([]);
+    m.stop();
+  });
+
   it('about hourly the 5-minute check is the full catch-up', async () => {
     const m = await online();
     await jest.advanceTimersByTimeAsync(55 * 60_000);
