@@ -21,9 +21,11 @@ import {
   loadDirectoryCache,
   loadDrafts,
   loadOutbox,
+  loadSeq,
   saveDirectoryCache,
   saveDrafts,
   saveOutbox,
+  saveSeq,
   transient,
   wipe,
   type OutItem,
@@ -40,10 +42,20 @@ import {
 } from './agent';
 import {loadBlocked, saveBlocked, sendReport, syncBlockedCalls} from './blocks';
 import {createStickerLibrary, type CompanySticker, type Sticker} from './stickers/library';
-import type {Call, Conversation, FileInfo, Limits, Message, MessageLocation, Person} from './types';
+import type {
+  Call,
+  Change,
+  ChangesPage,
+  Conversation,
+  FileInfo,
+  Limits,
+  Message,
+  MessageLocation,
+  Person,
+} from './types';
 import {coordsText} from './location';
 import {t} from './i18n';
-import {linkExpiring} from './links';
+import {linkExpiring, previewImageExpiring} from './links';
 
 type Thread = {
   // Replaced, never changed in place: a new list means something in it changed, which is
@@ -91,6 +103,18 @@ const DIRECTORY_UNKNOWN = 5 * 60_000;
 // coming back together don't all retry at the same moment.
 const RECONNECT_STEPS = [1_000, 5_000, 10_000, 20_000, 40_000, 60_000];
 const POLL_STEPS = [5_000, 10_000, 20_000, 40_000, 60_000];
+// One catch-up reads at most this many pages of changes (500 each); the next one goes on.
+const CHANGE_PAGES = 40;
+// Stream changes that name a chat are gathered this long, then asked for together; a failed
+// round tries again after FLUSH_RETRY.
+const FLUSH_AFTER = 250;
+const FLUSH_RETRY = 5_000;
+// Tries in a row (with a network) before a chat that won't answer is left for later.
+const CONV_TRIES = 3;
+// A relay that refused changes.since is asked again after this long.
+const SINCE_RETRY = 30 * 60_000;
+// Every this many 5-minute checks (about hourly), the full catch-up instead of the exact one.
+const FULL_EVERY = 12;
 export const stepDelay = (steps: number[], n: number) =>
   steps[Math.max(0, Math.min(n, steps.length - 1))] * (0.5 + Math.random() * 0.5);
 
@@ -177,14 +201,31 @@ export function createMessenger(me: string, render: () => void) {
   const chatCache = createChatCache(me);
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let chatsChanged = false;
+  // The panel numbers every Messenger change (its change log). lastSeq: the newest one applied
+  // here, so a catch-up asks only for what came after it (changes.since) and a new stream
+  // resumes after it. savedSeq: the one on the phone.
+  let lastSeq = 0;
+  let savedSeq = 0;
   function bump() {
     render();
     chatsChanged = true;
+    saveSoon();
+  }
+  function saveSoon() {
     if (!saveTimer && state.ready)
       saveTimer = setTimeout(() => {
         saveTimer = null;
         saveChats();
       }, 2500);
+  }
+  // A change was applied: its number moves lastSeq on, never back. It is written in the same
+  // save as the chats (saveChats: a moment later, and at once when the app leaves). Chats
+  // restored from the phone still load again when opened (stale), so a saved chat older than
+  // the saved number does no harm.
+  function noteSeq(seq?: number) {
+    if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq <= lastSeq) return;
+    lastSeq = seq;
+    saveSoon();
   }
   function saveChats() {
     if (closed || !state.ready) return;
@@ -200,6 +241,10 @@ export function createMessenger(me: string, render: () => void) {
       people: users =>
         [...users].map(u => people.get(u)).filter(Boolean) as Person[],
     });
+    if (lastSeq !== savedSeq) {
+      savedSeq = lastSeq;
+      saveSeq(me, lastSeq);
+    }
   }
   // Leaving the app: what waits to be saved is saved now (the phone may stop the app).
   function flushSave() {
@@ -410,6 +455,118 @@ export function createMessenger(me: string, render: () => void) {
       return transient(error) ? 'offline' : 'gone'; // the next refresh catches up
     }
   }
+  // A message from the change log or the stream. The panel's copy may come without the
+  // translation this phone asked for: the one shown stays, unless the text was edited.
+  function keepTranslation(m: Message): Message {
+    if (m.translation) return m;
+    const old = threads.get(m.conversationId)?.list.find(x => x.id === m.id);
+    if (!old?.translation || (m.editedAt || null) !== (old.editedAt || null)) return m;
+    return {...m, translation: old.translation};
+  }
+  // Chats whose row must be asked for again after a change (reload: and their messages, when
+  // the phone holds them). One request per chat however many changes named it, and kept until
+  // it worked, so a change that met no network is not lost.
+  const convChanges = new Map<string, boolean>();
+  // Failed tries in a row per chat (with a network): after CONV_TRIES the chat is left stale
+  // (it loads again when opened) so one chat can't hold every catch-up on the same page.
+  const convFailures = new Map<string, number>();
+  function queueConv(id: string, reload: boolean) {
+    convChanges.set(id, reload || !!convChanges.get(id));
+  }
+  // Whether every queued chat was reached. One run at a time: a run waits for the one before,
+  // so "done" never counts a chat another run is still asking for.
+  let convsRun: Promise<unknown> = Promise.resolve();
+  function applyConvs(): Promise<boolean> {
+    const run = convsRun.then(drainConvs);
+    convsRun = run.catch(() => {});
+    return run;
+  }
+  async function drainConvs() {
+    const owed = [...convChanges];
+    convChanges.clear();
+    let gone = false;
+    const done = await Promise.all(
+      owed.map(async ([id, reload]) => {
+        const result = await refreshConv(id);
+        if (result === 'offline') {
+          const tries = network ? (convFailures.get(id) || 0) + 1 : 0;
+          if (tries < CONV_TRIES) {
+            if (tries) convFailures.set(id, tries);
+            queueConv(id, reload);
+            return false;
+          }
+          // Given up for now: the chat loads again when opened; the next full catch-up
+          // (at most an hour away) brings its row.
+          convFailures.delete(id);
+          const th = threads.get(id);
+          if (th) th.stale = true;
+          return true;
+        }
+        convFailures.delete(id);
+        // Removed from it, or it was deleted: a full catch-up takes it off the list (not
+        // trusted from this answer alone, which a refused session gives too).
+        if (result === 'gone') gone = true;
+        else if (reload) await reloadThread(id);
+        return true;
+      }),
+    );
+    if (gone) {
+      wantFull = true;
+      resync();
+    }
+    return done.every(Boolean);
+  }
+  // A conversation change (members, a removal, a clear) can change which messages this person
+  // sees: a chat the phone holds messages for asks for them again. The open one merges them in
+  // where it is; the others take the latest page. When that doesn't work the chat is stale: it
+  // loads again when opened.
+  async function reloadThread(id: string) {
+    const th = threads.get(id);
+    if (!th?.loaded) return;
+    const ok = id === state.active ? await refreshThread(id) : await loadMessages(id);
+    if (!ok) th.stale = true;
+  }
+  // Numbers from the stream held back while chats it named wait to be asked for (flushConvs):
+  // the newest one is noted once they all were.
+  let heldSeq: number | null = null;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  function streamSeq(seq?: number, queued = false) {
+    if (heldSeq === null && !queued) return noteSeq(seq);
+    if (typeof seq === 'number' && Number.isSafeInteger(seq))
+      heldSeq = Math.max(heldSeq ?? 0, seq);
+    else heldSeq = heldSeq ?? 0;
+    flushSoon(FLUSH_AFTER);
+  }
+  // One short wait gathers a burst (a replay of many read receipts, say) into one request per chat.
+  function flushSoon(ms: number) {
+    if (flushTimer || closed) return;
+    flushTimer = setTimeout(async () => {
+      flushTimer = null;
+      const upTo = heldSeq;
+      if (await applyConvs()) {
+        noteSeq(upTo ?? undefined);
+        // Nothing was held back meanwhile: done. Otherwise the next round notes the rest.
+        if (heldSeq === upTo && !convChanges.size) heldSeq = null;
+        else flushSoon(FLUSH_AFTER);
+      } else if (state.foreground) flushSoon(FLUSH_RETRY);
+    }, ms);
+  }
+  // One change from the panel's log, in order.
+  function applyChange(change: Change) {
+    if (change.type === 'message') {
+      const m = change.message;
+      if (!m?.conversationId) return;
+      // A chat new to this phone: its row comes from the panel (once), its messages when opened.
+      if (!convs.has(m.conversationId)) queueConv(m.conversationId, false);
+      else onMessage(keepTranslation(m));
+    } else if (change.type === 'read') {
+      const c = convs.get(change.conversationId);
+      // Someone else read a group: its row is asked for once, not once per receipt.
+      if (c && change.user !== me && c.kind !== 'direct') queueConv(c.id, false);
+      else onRead(change);
+    } else if (change.type === 'conversation' && change.conversationId)
+      queueConv(change.conversationId, true);
+  }
   let deliveredTimer: ReturnType<typeof setTimeout> | null = null;
   function delivered() {
     if (deliveredTimer) return;
@@ -545,6 +702,10 @@ export function createMessenger(me: string, render: () => void) {
       return;
     }
     if (closed || !state.foreground || mine !== attempt) return;
+    // Resuming: the panel first replays the changes after the last one applied here, then
+    // says "ready" (or "reset" when it can't). Without a number the stream starts live.
+    const resumed = lastSeq > 0;
+    if (resumed) url += `&after=${lastSeq}`;
     const source = new EventSource<
       | 'ready'
       | 'message'
@@ -553,6 +714,7 @@ export function createMessenger(me: string, render: () => void) {
       | 'conversation'
       | 'call'
       | 'reconnect'
+      | 'reset'
     >(url, {
       pollingInterval: 0, // tickets expire: reconnect with a fresh one instead
       timeoutBeforeConnection: 0,
@@ -583,18 +745,52 @@ export function createMessenger(me: string, render: () => void) {
       setConnection();
       stopPolling();
       polls = 0;
-      resync();
+      if (resumed) {
+        // What this stream missed came before "ready": nothing to recover, no "Syncing
+        // messages". A quiet look at the change log (usually empty) and at live calls (they
+        // aren't numbered) stands in for the full catch-up.
+        state.recovering = false;
+        resync(true);
+      } else resync();
       kick(true); // the server is reachable: send what's waiting
     });
-    source.addEventListener(
-      'message',
-      e => data(e).message && onMessage(data(e).message),
-    );
+    // Numbered changes (seq) count as applied once handled; typing and calls have no number.
+    // Chats they name are asked for together a moment later (streamSeq), and the number moves
+    // on only once that worked.
+    source.addEventListener('message', e => {
+      const d = data(e);
+      const m: Message | undefined = d.message;
+      if (m?.conversationId && !convs.has(m.conversationId)) {
+        // A chat new to this phone: its row (with its last message) comes from the panel.
+        queueConv(m.conversationId, false);
+        return streamSeq(d.seq, true);
+      }
+      if (m) onMessage(keepTranslation(m));
+      streamSeq(d.seq);
+    });
     source.addEventListener('typing', e => onTyping(data(e)));
-    source.addEventListener('read', e => onRead(data(e)));
-    source.addEventListener('conversation', e =>
-      refreshConv(data(e).conversationId),
-    );
+    source.addEventListener('read', e => {
+      const d = data(e);
+      const c = convs.get(d.conversationId);
+      // Someone else read a group: its row is asked for once for the whole burst.
+      if (c && d.user !== me && c.kind !== 'direct') {
+        queueConv(c.id, false);
+        return streamSeq(d.seq, true);
+      }
+      onRead(d);
+      streamSeq(d.seq);
+    });
+    source.addEventListener('conversation', e => {
+      const d = data(e);
+      if (!d.conversationId) return streamSeq(d.seq);
+      queueConv(d.conversationId, true);
+      streamSeq(d.seq, true);
+    });
+    // The panel can't resume from the number given (too far behind, or past its newest).
+    source.addEventListener('reset', () => {
+      needFull = true;
+      resync();
+    });
     source.addEventListener('call', e => {
       const call = data(e).call;
       if (!call) return;
@@ -657,24 +853,86 @@ export function createMessenger(me: string, render: () => void) {
   }
   // Whether the catch-up reached the server.
   let resyncing: Promise<boolean> | null = null;
-  function resync() {
-    // One catch-up at a time; a second request joins the one running.
-    if (!resyncing)
-      resyncing = catchUp().finally(() => {
-        resyncing = null;
-        state.syncing = false;
-        state.recovering = false;
-        bump();
-      });
+  // The panel said its log can't bring this phone up to date: the next catch-up is the full
+  // one, and lastSeq starts again from its number.
+  let needFull = false;
+  // A full catch-up without a reset is wanted (a chat came back gone, the hourly check).
+  let wantFull = false;
+  // When an older ERP relay refused changes.since: full catch-ups only, for SINCE_RETRY.
+  let sinceRefusedAt = 0;
+  const sinceRefused = () => !!sinceRefusedAt && Date.now() - sinceRefusedAt < SINCE_RETRY;
+  // With a change number, only what changed after it (catchUpSince); without one, or when
+  // the panel can't answer that way, the full catch-up. quiet: no "Syncing messages".
+  function resync(quiet = false): Promise<boolean> {
+    // One catch-up at a time; a second request joins the one running (or, when a full one is
+    // owed, follows it).
+    if (resyncing)
+      return needFull || wantFull ? resyncing.then(() => resync(quiet)) : resyncing;
+    const full = needFull || wantFull || lastSeq <= 0 || sinceRefused();
+    const reset = needFull;
+    needFull = false;
+    wantFull = false;
+    if (full || !quiet) {
+      state.syncing = true;
+      render();
+    }
+    resyncing = (full ? catchUp(reset) : catchUpSince()).finally(() => {
+      resyncing = null;
+      state.syncing = false;
+      state.recovering = false;
+      bump();
+      // Stream numbers held back for chats this may have reached: note them now.
+      if (heldSeq !== null) flushSoon(0);
+    });
     return resyncing;
   }
-  async function catchUp() {
+  // The exact catch-up: the panel's changes after lastSeq, page after page, applied as the
+  // live stream would have (messages in every chat, not only the open one; read receipts;
+  // chats that changed). Falls back to the full catch-up when the panel says reset or can't
+  // answer.
+  async function catchUpSince(): Promise<boolean> {
+    let after = lastSeq;
+    try {
+      for (let pages = 0; pages < CHANGE_PAGES; pages++) {
+        let page: ChangesPage;
+        try {
+          page = await relay<ChangesPage>('changes.since', {after});
+        } catch (error) {
+          if (!transient(error)) sinceRefusedAt = Date.now();
+          return catchUp();
+        }
+        if (!page || page.reset || !Array.isArray(page.changes)) {
+          if (!page?.reset) sinceRefusedAt = Date.now(); // not an answer this app knows
+          return catchUp(!!page?.reset);
+        }
+        for (const change of page.changes) applyChange(change);
+        // The page counts as applied once the chats it changed were reached too.
+        if (!(await applyConvs())) return false;
+        noteSeq(page.last);
+        bump();
+        if (!page.more || !(page.last > after)) break;
+        after = page.last;
+      }
+      if (state.limits.callsEnabled) await syncCalls();
+      return true;
+    } catch {
+      return false; // next tick
+    }
+  }
+  // The full catch-up: the whole chat list; chats not open load again when opened. reset: the
+  // number held is no good (the panel said so); this one's number replaces it.
+  async function catchUp(reset = false) {
     state.syncing = true;
     render();
+    if (reset) lastSeq = 0;
     try {
-      const {conversations} = await relay<{conversations: Conversation[]}>(
-        'conversations.list',
-      );
+      // Chats owed a fresh look are covered by the list (and the open chat's refresh).
+      const owed = [...convChanges.keys()];
+      const {conversations, seq} = await relay<{
+        conversations: Conversation[];
+        seq?: number;
+      }>('conversations.list');
+      for (const id of owed) convChanges.delete(id);
       const seen = new Set<string>();
       for (const c of conversations) {
         seen.add(c.id);
@@ -685,22 +943,26 @@ export function createMessenger(me: string, render: () => void) {
       // The open chat: edits, reactions and deletions made while the connection was down.
       if (state.active) await refreshThread(state.active);
       if (state.active) loadPins(state.active);
-      if (state.limits.callsEnabled) {
-        const asked = Date.now();
-        const {calls} = await relay<{calls: Call[]}>('calls.live');
-        // Live events that arrived while this was on its way are newer: keep them.
-        const newer = (id: string) => (callEvents.get(id) || 0) >= asked;
-        const now = new Set(calls.map(c => c.conversationId));
-        for (const [conversationId, call] of [...liveCalls])
-          if (!now.has(conversationId) && !newer(call.id))
-            onCall({...call, endedAt: new Date().toISOString()});
-        calls.filter(c => !newer(c.id)).forEach(onCall);
-      }
+      if (state.limits.callsEnabled) await syncCalls();
+      noteSeq(seq);
       bump();
       return true;
     } catch {
+      if (reset) needFull = true; // still owed
       return false; // next tick
     }
+  }
+  // Calls aren't in the change log: the ones live now, from the panel.
+  async function syncCalls() {
+    const asked = Date.now();
+    const {calls} = await relay<{calls: Call[]}>('calls.live');
+    // Live events that arrived while this was on its way are newer: keep them.
+    const newer = (id: string) => (callEvents.get(id) || 0) >= asked;
+    const now = new Set(calls.map(c => c.conversationId));
+    for (const [conversationId, call] of [...liveCalls])
+      if (!now.has(conversationId) && !newer(call.id))
+        onCall({...call, endedAt: new Date().toISOString()});
+    calls.filter(c => !newer(c.id)).forEach(onCall);
   }
   // In the background the stream closes, so the panel sends push notifications instead.
   const appState = AppState.addEventListener('change', next => {
@@ -766,8 +1028,12 @@ export function createMessenger(me: string, render: () => void) {
     }
   });
   // Now and then, compare everything with the server in case an event was missed.
+  // About hourly it is the full catch-up, a backstop for anything the change log can't say.
+  let reconciles = 0;
   const reconcile = setInterval(() => {
-    if (state.foreground && streamUp) resync();
+    if (!state.foreground || !streamUp) return;
+    if (++reconciles % FULL_EVERY === 0) wantFull = true;
+    resync();
   }, 5 * 60_000);
 
   // ---------- actions ----------
@@ -778,14 +1044,17 @@ export function createMessenger(me: string, render: () => void) {
   async function restore() {
     if (restored) return;
     restored = true;
-    const [cache, saved, queued, blockedList] = await Promise.all([
+    const [cache, saved, queued, blockedList, , seq] = await Promise.all([
       chatCache.load(),
       loadDrafts(me),
       loadOutbox(me),
       loadBlocked(me),
       restoreLists(),
+      loadSeq(me),
     ]);
     if (closed) return;
+    savedSeq = seq;
+    if (seq > lastSeq) lastSeq = seq;
     for (const user of blockedList) blocked.add(user);
     for (const [id, text] of Object.entries(saved))
       if (text) drafts.set(id, text);
@@ -853,6 +1122,8 @@ export function createMessenger(me: string, render: () => void) {
       state.cached = false;
       state.error = '';
       bootTry = 0;
+      // The panel's newest change number when the chat list was read: the stream resumes after it.
+      noteSeq(boot.seq);
       bump();
     } catch (error: any) {
       state.error = error.message;
@@ -1005,18 +1276,18 @@ export function createMessenger(me: string, render: () => void) {
   // fetched again and merged by id. Pages loaded further up, or a window of older history,
   // are fetched again too, at most once a minute and a few pages at most (polling runs every
   // 5 seconds while the live connection is failing).
-  async function refreshThread(id: string) {
+  async function refreshThread(id: string): Promise<boolean> {
     const th = thread(id);
-    if (th.loading) return;
+    if (th.loading) return false;
     const settled = () => th.list.filter(m => !m.pending && !m.failed);
-    if (!th.loaded || th.stale || !settled().length) return void (await loadMessages(id));
+    if (!th.loaded || th.stale || !settled().length) return loadMessages(id);
     const gen = th.gen;
     const moved = () => threads.get(id) !== th || th.gen !== gen || th.loading;
     try {
       let stop = Infinity; // where the latest page starts
       if (!th.newer) {
         const page = await relay('messages.list', {conversationId: id});
-        if (moved() || th.newer) return;
+        if (moved() || th.newer) return true;
         mergePeople(page.people);
         if (page.conversation) mergeConv(page.conversation);
         const known = settled();
@@ -1034,21 +1305,21 @@ export function createMessenger(me: string, render: () => void) {
             showQueued(id);
           }
           bump();
-          return;
+          return true;
         }
         mergePage(id, page.messages, stop, Infinity);
         bump();
       }
-      if (Date.now() - (th.checkedAt || 0) < 60_000) return;
+      if (Date.now() - (th.checkedAt || 0) < 60_000) return true;
       th.checkedAt = Date.now();
       const known = settled().filter(m => th.newer || +new Date(m.createdAt) < stop);
-      if (!known.length) return;
+      if (!known.length) return true;
       const end = th.newer ? +new Date(known[known.length - 1].createdAt) : stop;
       let after = {at: cursorOf(known[0]).at, id: '00000000-0000-0000-0000-000000000000'};
       let from = +new Date(known[0].createdAt) - 1;
       for (let n = 0; n < 4 && from < end; n++) {
         const page = await relay('messages.list', {conversationId: id, after});
-        if (moved()) return;
+        if (moved()) return true;
         mergePeople(page.people);
         const last: Message | undefined = page.messages[page.messages.length - 1];
         mergePage(id, page.messages, from, page.newer && last ? +new Date(last.createdAt) : Infinity);
@@ -1056,14 +1327,15 @@ export function createMessenger(me: string, render: () => void) {
         if (!page.newer || !last) {
           if (th.newer) showQueued(id); // reached the live end
           th.newer = false;
-          return;
+          return true;
         }
         after = cursorOf(last);
         from = +new Date(last.createdAt);
       }
     } catch {
-      /* the next catch-up tries again */
+      return false; // the next catch-up tries again
     }
+    return true;
   }
   // Sending: the message shows at once and is saved in the outgoing queue before any
   // network attempt. Every attempt uses the same clientId; the server answers a repeat with
@@ -1667,16 +1939,28 @@ export function createMessenger(me: string, render: () => void) {
   const linkRefresh = new Map<string, Promise<void>>(); // chat -> a refresh under way
   const forcedAt = new Map<string, number>(); // message -> when its link was last forced
   let linkOperation = true; // false: the ERP relay is older than files.link
-  function applyFiles(conversationId: string, files: Record<string, FileInfo>) {
+  type PreviewImages = Record<string, {url: string; expiresAt: string}>;
+  function applyFiles(
+    conversationId: string,
+    files: Record<string, FileInfo>,
+    links: PreviewImages = {},
+  ) {
     // A new list with the changed messages, or null when none changed. The thread's list is
     // replaced, never changed in place (see Thread), so the chat redraws those bubbles.
     const merge = (list: Message[]) => {
       let copy: Message[] | null = null;
       for (let i = 0; i < list.length; i++) {
         const file = files[list[i].id];
-        if (!file || !list[i].file) continue;
+        const image = links[list[i].id];
+        const newFile = !!file && !!list[i].file;
+        const newImage = !!image?.url && !!list[i].link;
+        if (!newFile && !newImage) continue;
         copy ||= list.slice();
-        copy[i] = {...list[i], file: {...list[i].file!, ...file}};
+        copy[i] = {
+          ...list[i],
+          ...(newFile ? {file: {...list[i].file!, ...file}} : null),
+          ...(newImage ? {link: {...list[i].link!, image: {url: image.url, expiresAt: image.expiresAt}}} : null),
+        };
       }
       return copy;
     };
@@ -1692,22 +1976,28 @@ export function createMessenger(me: string, render: () => void) {
   // the chat's latest page brings fresh links for the messages it has.
   async function loadLinks(conversationId: string, ids: string[]) {
     const files: Record<string, FileInfo> = {};
+    const links: PreviewImages = {};
     try {
       if (!linkOperation) throw withStatus('This messenger operation is not available', 403);
       for (let i = 0; i < ids.length; i += 200) {
-        const result = await relay<{files: Record<string, FileInfo>}>('files.link', {
+        const result = await relay<{files: Record<string, FileInfo>; links?: PreviewImages}>('files.link', {
           conversationId,
           messageIds: ids.slice(i, i + 200),
         });
         Object.assign(files, result.files);
+        if (result.links) Object.assign(links, result.links); // an older panel has none
       }
     } catch (error: any) {
       if (!/operation is not available/i.test(error?.message || '')) throw error;
       linkOperation = false;
       const {messages} = await relay<{messages: Message[]}>('messages.list', {conversationId});
-      for (const m of messages) if (m.file && ids.includes(m.id)) files[m.id] = m.file;
+      for (const m of messages) {
+        if (!ids.includes(m.id)) continue;
+        if (m.file) files[m.id] = m.file;
+        if (m.link?.image) links[m.id] = m.link.image;
+      }
     }
-    applyFiles(conversationId, files);
+    applyFiles(conversationId, files, links);
     return files;
   }
   const hasLink = (m: Message) =>
@@ -1719,7 +2009,11 @@ export function createMessenger(me: string, render: () => void) {
     const ids = [
       ...new Set(
         [...thread(conversationId).list, ...(pins.get(conversationId) || [])]
-          .filter(m => hasLink(m) && linkExpiring(m.file, now))
+          .filter(
+            m =>
+              (hasLink(m) && linkExpiring(m.file, now)) ||
+              (!m.pending && !m.failed && !m.deleted && !m.id.startsWith('local-') && previewImageExpiring(m, now)),
+          )
           .map(m => m.id),
       ),
     ];
@@ -1990,6 +2284,7 @@ export function createMessenger(me: string, render: () => void) {
     clearInterval(linkTimer);
     offSignOut();
     if (bootTimer) clearTimeout(bootTimer);
+    if (flushTimer) clearTimeout(flushTimer);
     if (outboxTimer) clearTimeout(outboxTimer);
     if (saveTimer) clearTimeout(saveTimer);
     if (draftTimer) {
@@ -2019,7 +2314,10 @@ export function createMessenger(me: string, render: () => void) {
     thread,
     start,
     stop,
-    resync,
+    resync: () => resync(),
+    // The panel's number of the last change applied here (0: none yet, or an older panel).
+    lastSeq: () => lastSeq,
+    noteSeq,
     loadDirectory,
     loadMessages,
     loadUnread,
