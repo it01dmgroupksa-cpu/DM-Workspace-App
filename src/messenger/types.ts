@@ -120,7 +120,9 @@ export type Change =
       deliveredAt?: string;
       seq: number;
     }
-  | {type: 'conversation'; conversationId: string; seq: number};
+  // hidden: a message this person deleted for themselves on another device.
+  | {type: 'conversation'; conversationId: string; hidden?: Hidden; seq: number};
+export type Hidden = {id: string; createdAt: string};
 // reset: the log no longer reaches back that far (or the number is past its newest): catch up
 // in full instead. more: another page follows, after last.
 export type ChangesPage = {changes: Change[]; last: number; more: boolean; reset: boolean};

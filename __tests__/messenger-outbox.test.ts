@@ -1783,6 +1783,43 @@ describe('the Messenger and its saved history', () => {
     m.stop();
   });
 
+  it('messages deleted for me on another device leave the screen and what the phone saved', async () => {
+    await savedHistory();
+    // m-120 is only in an older saved chunk; m-249 is on screen too.
+    const hidden = [message(120), message(249)].map(x => ({id: x.id, createdAt: x.createdAt}));
+    answering(async (op, data) => {
+      if (op === 'bootstrap') return {...(await serve(op, data)), seq: 5};
+      if (op === 'changes.since')
+        return data.after === 5
+          ? {
+              changes: hidden.map((h, i) => ({type: 'conversation', conversationId: 'c1', hidden: h, seq: 6 + i})),
+              last: 7,
+              more: false,
+              reset: false,
+            }
+          : {changes: [], last: data.after, more: false, reset: false};
+      if (op === 'conversations.get') return {conversation: chatList()[0]};
+      return undefined;
+    });
+    const m = await open();
+    await jest.advanceTimersByTimeAsync(3000);
+    await flush();
+    expect(m.thread('c1').list.some(x => x.id === 'm-249')).toBe(false);
+    expect(m.thread('c1').list.some(x => x.id === 'm-248')).toBe(true);
+    expect(await m.searchSaved('message 120')).toEqual([]);
+    const {chunks} = await read('thread.c1');
+    const saved = (await Promise.all(chunks.map((c: any) => read(`thread.c1.${c.id}`)))).flat();
+    expect(saved.map((x: Message) => x.id)).not.toContain('m-120');
+    expect(saved.map((x: Message) => x.id)).not.toContain('m-249');
+    expect(saved).toHaveLength(248);
+    // Scrolling back doesn't find it either.
+    await m.loadMessages('c1', 'older');
+    await m.loadMessages('c1', 'older');
+    expect(m.thread('c1').list.some(x => x.id === 'm-120')).toBe(false);
+    expect(m.lastSeq()).toBe(7);
+    m.stop();
+  });
+
   describe('a chat cleared on another device', () => {
     // page: what the panel's latest page of c1 holds after that clear.
     const cleared = (clearedAt: string, page: Message[] = []) =>
