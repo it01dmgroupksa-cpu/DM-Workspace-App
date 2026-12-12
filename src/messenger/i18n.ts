@@ -960,6 +960,14 @@ const S = {
 
   // ---- polls (Poll.tsx) ----
   'poll.votes': ['Poll votes', 'أصوات الاستطلاع'],
+  'poll.anonymous': ['Anonymous poll', 'استطلاع مجهول'],
+  'poll.admins.only': ['Only group admins can see who voted.', 'يرى مشرفو المجموعة فقط من صوّت.'],
+  'poll.option.none': ['No votes', 'لا توجد أصوات'],
+  'poll.voted.at': ['{day}, {time}', '{day}، {time}'],
+  'poll.people': [
+    en('{n} vote', '{n} votes'),
+    ar({zero: 'لا أصوات', one: 'صوت واحد', two: 'صوتان', few: '{n} أصوات', many: '{n} صوتاً', other: '{n} صوت'}),
+  ],
   'poll.no.votes.dot': ['No votes yet.', 'لا توجد أصوات بعد.'],
   'poll.no.votes': ['No votes yet', 'لا توجد أصوات بعد'],
   'poll.select.many': ['Select one or more', 'اختر خياراً أو أكثر'],

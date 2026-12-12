@@ -29,7 +29,12 @@ export type FileInfo = {
 export type Poll = {
   multiple: boolean;
   options: {id: number; text: string}[];
-  votes: {user: string; option: number}[];
+  // at: when they voted (panels from 2026-12-12 on); missing for older panels.
+  votes: {user: string; option: number; at?: string}[];
+  // An anonymous poll (the prayer polls): seeVoters is false for members who are not
+  // group admins; the panel then sends other voters as "anonymous-<n>".
+  anonymous?: boolean;
+  seeVoters?: boolean;
 };
 // A shared location (kind "location"): where the sender was, as their phone found it
 // (accuracy in metres). The panel's lib/messenger/store.ts, Location.
