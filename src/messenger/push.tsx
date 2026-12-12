@@ -11,6 +11,8 @@ import {
   dismissCallNotifications,
   dismissChatNotifications,
   dismissReadChats,
+  seedPush,
+  seedTray,
 } from './notify';
 import {
   MESSAGE_CATEGORY,
@@ -420,8 +422,12 @@ export function PushBridge() {
           return c ? c.unread || (c.markedUnread ? 1 : 0) : null;
         });
     };
+    // Messages in the tray are in their chats on every return to the app (and at start, below).
     const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') setTimeout(clean, 3000); // after the catch-up
+      if (state === 'active') {
+        void seedTray(messenger.seed);
+        setTimeout(clean, 3000); // after the catch-up
+      }
       // Leaving the app: the icon shows what is unread right now.
       if (state === 'background') {
         const n = knownUnread(messenger);
@@ -442,6 +448,12 @@ export function PushBridge() {
       rotated.remove();
     };
   }, [messenger]);
+
+  // At start, once the chats saved on the phone are back (a chat not there yet is skipped).
+  const ready = messenger.state.ready;
+  useEffect(() => {
+    if (ready) void seedTray(messenger.seed);
+  }, [ready, messenger]);
 
   // The app icon follows the unread count: a message arriving, a chat read here or on
   // another device, muted, archived or marked unread.
@@ -502,8 +514,10 @@ export function PushBridge() {
       // Reply and Mark as read are notificationActions.ts's. Android's Reply opens the
       // app: into that chat.
       if (isMessageAction(response)) {
-        if (response.actionIdentifier === REPLY && Platform.OS === 'android')
+        if (response.actionIdentifier === REPLY && Platform.OS === 'android') {
+          seedPush(messenger.seed, data);
           openChat(data.conversationId);
+        }
         return;
       }
       // "Missed call from X" → Call back.
@@ -526,6 +540,8 @@ export function PushBridge() {
       }
       if (data.type === 'call')
         void showRingingCall(messenger.me, c => callsRef.current.present(c), data);
+      // The message the push carries is in its chat before the chat opens, also offline.
+      seedPush(messenger.seed, data);
       openCallChat(messenger, data);
     }
     Notifications.getLastNotificationResponseAsync().then(handle);

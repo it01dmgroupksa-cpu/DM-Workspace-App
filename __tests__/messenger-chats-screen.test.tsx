@@ -28,6 +28,8 @@ const mockMessenger: any = {
   threads: new Map<string, any>(),
   state: {ready: true, error: '', active: null, limits: {callsEnabled: true}, agent: null, connection: 'online'},
   isBlocked: () => false,
+  // Messages saved on this phone (read from disk), newest first.
+  searchSaved: jest.fn(async (_query: string, _id?: string, _cancelled?: () => boolean) => [] as any[]),
   draftOf: () => '',
   pendingCount: () => 0,
   settings: jest.fn(async () => {}),
@@ -58,6 +60,7 @@ jest.mock('../src/messenger/components/ConnectionBar', () => ({ConnectionBar: ()
 jest.mock('../src/messenger/components/Avatar', () => ({Avatar: () => null}));
 
 import {ChatsScreen} from '../src/messenger/screens/ChatsScreen';
+import {relay} from '../src/messenger/api';
 
 const nav = (): any => ({
   navigate: jest.fn(),
@@ -197,6 +200,94 @@ describe('chat list screen', () => {
     expect(texts(r)).not.toContain('Searching messages…');
     mockMessenger.state.connection = 'online';
     mockMessenger.threads.clear();
+  });
+
+  describe('messages saved on the phone', () => {
+    const saved = (id: string, body: string, createdAt: string) => ({id, conversationId: 'd1', kind: 'text', body, reactions: [], sender: 'sara@dm.sa', createdAt});
+    const typeQuery = async (r: ReactTestRenderer, text: string) =>
+      act(async () => {
+        r.root.findByType(TextInput).props.onChangeText(text);
+      });
+    afterEach(() => {
+      mockMessenger.searchSaved.mockImplementation(async () => []);
+      mockMessenger.state.connection = 'online';
+      mockFound.results = [];
+    });
+
+    it('shows them before the panel answers, and the panel’s version replaces the same message', async () => {
+      mockMessenger.searchSaved.mockImplementation(async () => [
+        saved('s1', 'old tender notes', '2026-11-01T07:00:00.000Z'),
+        saved('s2', 'tender (saved copy)', '2026-11-02T07:00:00.000Z'),
+      ]);
+      mockFound.results = [{id: 's2', conversationId: 'd1', sender: 'sara@dm.sa', body: 'tender (panel copy)', match: 'text', createdAt: '2026-11-02T07:00:00.000Z'}];
+      let r!: ReactTestRenderer;
+      await act(async () => {
+        r = draw(nav());
+      });
+      await typeQuery(r, 'tender');
+      // The disk scan waits for typing to pause (250 ms), the panel 350 ms.
+      await act(() => new Promise(done => setTimeout(done, 290)));
+      expect(shown(r)).toEqual(expect.arrayContaining(['old tender notes', 'tender (saved copy)']));
+      await act(() => new Promise(done => setTimeout(done, 400)));
+      const previews = shown(r);
+      expect(previews).toContain('old tender notes');
+      expect(previews).toContain('tender (panel copy)');
+      expect(previews).not.toContain('tender (saved copy)');
+    });
+
+    it('still shows them when the panel cannot be reached', async () => {
+      mockMessenger.searchSaved.mockImplementation(async () => [saved('s1', 'old tender notes', '2026-11-01T07:00:00.000Z')]);
+      const was = (relay as jest.Mock).getMockImplementation()!;
+      (relay as jest.Mock).mockImplementation((async (operation: string) => {
+        if (operation === 'messages.search') throw new Error('Network request failed');
+        return was(operation);
+      }) as any);
+      let r!: ReactTestRenderer;
+      await act(async () => {
+        r = draw(nav());
+      });
+      await typeQuery(r, 'tender');
+      await act(() => new Promise(done => setTimeout(done, 400)));
+      (relay as jest.Mock).mockImplementation(was);
+      expect(shown(r)).toEqual(expect.arrayContaining(['old tender notes', 'Showing messages on this phone']));
+    });
+
+    it('reads the disk once typing pauses, not on every keystroke', async () => {
+      let r!: ReactTestRenderer;
+      await act(async () => {
+        r = draw(nav());
+      });
+      mockMessenger.searchSaved.mockClear();
+      await act(async () => {
+        for (const text of ['te', 'ten', 'tend', 'tende', 'tender']) r.root.findByType(TextInput).props.onChangeText(text);
+      });
+      await act(() => new Promise(done => setTimeout(done, 300)));
+      expect(mockMessenger.searchSaved).toHaveBeenCalledTimes(1);
+      expect(mockMessenger.searchSaved.mock.calls[0][0]).toBe('tender');
+    });
+
+    it('discards a slow disk search once the words have changed, and tells it to stop', async () => {
+      let release!: (list: any[]) => void;
+      mockMessenger.searchSaved.mockImplementation((query: string) =>
+        query === 'tender' ? new Promise(done => (release = done)) : Promise.resolve([saved('b1', 'budget sheet', '2026-11-03T07:00:00.000Z')]),
+      );
+      let r!: ReactTestRenderer;
+      await act(async () => {
+        r = draw(nav());
+      });
+      await typeQuery(r, 'tender');
+      await act(() => new Promise(done => setTimeout(done, 300)));
+      const cancelled = mockMessenger.searchSaved.mock.calls.at(-1)![2] as () => boolean;
+      expect(cancelled()).toBe(false);
+      await typeQuery(r, 'budget');
+      expect(cancelled()).toBe(true);
+      await act(() => new Promise(done => setTimeout(done, 300)));
+      await act(async () => {
+        release([saved('t1', 'tender from the past', '2026-11-01T07:00:00.000Z')]);
+      });
+      expect(shown(r)).toContain('budget sheet');
+      expect(shown(r)).not.toContain('tender from the past');
+    });
   });
 
   it('refreshes the green dots while the list shows, and not in the background', async () => {

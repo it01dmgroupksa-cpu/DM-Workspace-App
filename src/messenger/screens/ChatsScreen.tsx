@@ -57,7 +57,7 @@ import {
 import {reloadApp} from '../reload';
 import {StandaloneContext, type MessengerStack} from '../navigation';
 import {useChatSession} from '../session';
-import type {Conversation, Person} from '../types';
+import type {Conversation, Message, Person} from '../types';
 import {Avatar} from '../components/Avatar';
 import {Sheet, type SheetItem} from '../components/Sheet';
 import {ConnectionBar} from '../components/ConnectionBar';
@@ -79,6 +79,8 @@ import {
 } from '../search';
 import {emojify} from '../components/Emoji';
 
+// How long typing pauses before the phone's saved messages are read for a search.
+const SCAN_WAIT = 250;
 type Hit = {
   id: string;
   conversationId: string;
@@ -155,41 +157,61 @@ export function ChatsScreen({
       return setHits([]);
     }
     const hidden = (sender: string) => sender !== me && messenger.isBlocked(sender);
+    const toHit = (conversationId: string, m: Message): Hit => ({
+      id: m.id,
+      conversationId,
+      sender: m.sender,
+      // The translation shown, when only it has the words.
+      body: findRanges(m.body, query).length ? m.body : m.translation?.body || m.body,
+      createdAt: m.createdAt,
+      file: searchName(m) || null,
+      match: messageMatch(m, query) || undefined,
+    });
     const onPhone = () => {
       const found: Hit[] = [];
       for (const [conversationId, th] of messenger.threads)
         for (const m of localHits(th.list, query, x => hidden(x.sender)))
-          found.push({
-            id: m.id,
-            conversationId,
-            sender: m.sender,
-            // The translation shown, when only it has the words.
-            body: findRanges(m.body, query).length ? m.body : m.translation?.body || m.body,
-            createdAt: m.createdAt,
-            file: searchName(m) || null,
-            match: messageMatch(m, query) || undefined,
-          });
+          found.push(toHit(conversationId, m));
       return found.sort(newestFirst).slice(0, 40);
     };
+    // Three sources, once each: what is in memory, what the panel found (its version wins
+    // over the saved one), and what is saved on the phone (read from disk, so it also covers
+    // chats and history not loaded).
     const mine = onPhone();
+    let remote: Hit[] = [];
+    let saved: Hit[] = [];
+    const show = () =>
+      setHits(mergeHits(mergeHits(mine, remote), saved).slice(0, remote.length ? 60 : 40));
     setHits(mine);
     const online = messenger.state.connection === 'online';
     setPhoneOnly(!online);
     setSearching(online);
-    if (!online) return;
     let current = true;
+    // The disk scan waits for typing to pause (each stale one stops at its next chunk).
+    const scan = setTimeout(() => {
+      messenger.searchSaved(query, undefined, () => !current).then(found => {
+        if (!current) return;
+        saved = found.filter(m => !hidden(m.sender)).map(m => toHit(m.conversationId, m));
+        if (saved.length) show();
+      });
+    }, SCAN_WAIT);
+    const stop = () => {
+      current = false;
+      clearTimeout(scan);
+    };
+    if (!online) return stop;
     const timer = setTimeout(() => {
       relay<{results: Hit[]}>('messages.search', {query})
-        .then(
-          ({results}) =>
-            current &&
-            setHits(mergeHits(mine, results.filter(h => !hidden(h.sender))).slice(0, 60)),
-        )
+        .then(({results}) => {
+          if (!current) return;
+          remote = results.filter(h => !hidden(h.sender));
+          show();
+        })
         .catch(() => current && setPhoneOnly(true))
         .finally(() => current && setSearching(false));
     }, 350);
     return () => {
-      current = false;
+      stop();
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

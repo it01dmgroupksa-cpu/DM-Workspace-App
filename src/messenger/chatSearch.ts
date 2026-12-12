@@ -26,6 +26,8 @@ export type ServerHit = Hit & {
   file?: string | null;
   match?: 'text' | 'file';
 };
+// How long typing pauses before the chat's saved messages are read.
+const SCAN_WAIT = 250;
 const NO_HITS: Hit[] = [];
 const NO_IDS: ReadonlySet<string> = new Set();
 
@@ -42,7 +44,7 @@ export function useChatSearch({
   list: Message[];
   loading: boolean;
   // Scrolls to a message, loading the history around it when it isn't loaded (ChatScreen).
-  jumpTo: (messageId: string) => void;
+  jumpTo: (messageId: string, at?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   // What was typed, a moment after typing stops (ChatSearchBar waits).
@@ -70,6 +72,25 @@ export function useChatSearch({
     () => (query ? localHits(list, query, m => blocked(m.sender)) : (NO_HITS as Message[])),
     [list, query, blocked],
   );
+  // This chat's messages saved on the phone (read from disk, so also history not loaded).
+  const [saved, setSaved] = useState<{query: string; id: string; list: Message[]} | null>(null);
+  useEffect(() => {
+    if (!query) return;
+    let live = true;
+    // Waits for typing to pause; a stale scan stops at its next chunk.
+    const timer = setTimeout(
+      () =>
+        messenger
+          .searchSaved(query, id, () => !live)
+          .then(list => live && setSaved({query, id, list})),
+      SCAN_WAIT,
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, id]);
   const answered = !!query && server?.query === query;
   useEffect(() => {
     if (!query || !online || answered) return;
@@ -84,15 +105,22 @@ export function useChatSearch({
 
   const hits = useMemo(() => {
     if (!query) return NO_HITS;
-    if (!answered) return local;
     // The phone's copy decides for a message it has (edited, deleted, from someone blocked).
     const onPhone = new Set(list.map(m => m.id));
-    return mergeHits<Hit>(
-      local,
-      server!.hits.filter(h => !onPhone.has(h.id) && !blocked(h.sender)),
-    );
-  }, [query, answered, local, server, list, blocked]);
+    const fromServer = answered
+      ? server!.hits.filter(h => !onPhone.has(h.id) && !blocked(h.sender))
+      : [];
+    // Saved on the phone but not loaded: the panel's version wins when it has it too.
+    const fromDisk =
+      saved && saved.query === query && saved.id === id
+        ? saved.list.filter(m => !onPhone.has(m.id) && !blocked(m.sender))
+        : [];
+    if (!fromServer.length && !fromDisk.length) return local;
+    return mergeHits<Hit>(local, mergeHits<Hit>(fromServer, fromDisk));
+  }, [query, answered, local, server, saved, id, list, blocked]);
   const ids = useMemo(() => hits.map(h => h.id), [hits]);
+  const hitsRef = useRef(hits);
+  hitsRef.current = hits;
   const index = current ? ids.indexOf(current) : -1;
 
   // A new search starts at the newest match again.
@@ -113,7 +141,7 @@ export function useChatSearch({
   useEffect(() => {
     if (!current || loading || jumped.current === current) return;
     jumped.current = current;
-    jump.current(current);
+    jump.current(current, hitsRef.current.find(h => h.id === current)?.createdAt);
   }, [current, loading]);
 
   const step = useCallback(

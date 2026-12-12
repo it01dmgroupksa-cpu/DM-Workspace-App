@@ -95,6 +95,9 @@ export type Message = {
   // Only on this phone, until the panel confirms.
   pending?: boolean;
   failed?: boolean;
+  // Only on this phone: put there from a notification, until the panel's own copy replaces it.
+  // Never saved.
+  seeded?: boolean;
   error?: string; // why the server refused it
   upload?: {
     uri: string;
@@ -158,6 +161,9 @@ export type Conversation = {
   othersReadAt?: string | null;
   othersDeliveredAt?: string | null;
   createdAt: string;
+  // When I last cleared this chat (on any device; null: never, missing: an older panel).
+  // Messages from then or before aren't mine to see any more.
+  clearedAt?: string | null;
   // Group action buttons (Check in / Check out / Prayer out / Prayer in), set on the panel's Groups page.
   // Missing or null: none. lastTap: my newest tap in this chat (the panel's lib/messenger/action-buttons.ts).
   buttons?: ActionButton[] | null;

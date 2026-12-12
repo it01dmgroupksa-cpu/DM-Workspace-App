@@ -25,7 +25,6 @@ import {
   saveDirectoryCache,
   saveDrafts,
   saveOutbox,
-  saveSeq,
   transient,
   wipe,
   type OutItem,
@@ -40,6 +39,7 @@ import {
   openAgent,
   routeToAgent,
 } from './agent';
+import {searchCached} from './search';
 import {loadBlocked, saveBlocked, sendReport, syncBlockedCalls} from './blocks';
 import {createStickerLibrary, type CompanySticker, type Sticker} from './stickers/library';
 import type {
@@ -74,7 +74,7 @@ type Thread = {
 };
 // {around}: a window around one message (search, quotes). {after}: the page that starts
 // right after a moment (the first unread message, from the chat's read position).
-type Mode = 'latest' | 'older' | 'newer' | {around: string} | {after: string};
+type Mode = 'latest' | 'older' | 'newer' | {around: string; at?: string} | {after: string};
 // The largest message id: a cursor at a moment with this id skips messages at that very time.
 const LAST_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
 const byTime = (a: Message, b: Message) =>
@@ -108,6 +108,8 @@ const CHANGE_PAGES = 40;
 // Stream changes that name a chat are gathered this long, then asked for together; a failed
 // round tries again after FLUSH_RETRY.
 const FLUSH_AFTER = 250;
+// Seeded messages of chats not known yet that wait for the chat list.
+const SEEDS_KEPT = 20;
 const FLUSH_RETRY = 5_000;
 // Tries in a row (with a network) before a chat that won't answer is left for later.
 const CONV_TRIES = 3;
@@ -115,6 +117,14 @@ const CONV_TRIES = 3;
 const SINCE_RETRY = 30 * 60_000;
 // Every this many 5-minute checks (about hourly), the full catch-up instead of the exact one.
 const FULL_EVERY = 12;
+// The panel failing on its side (a 5xx) reaches the app through the ERP relay as this message
+// (status 417): worth retrying, not a refusal, at first. It covers lasting faults too (a bad row
+// in the change log the stream's replay can't get past either): this many in a row with a
+// network, or failing this long since the first, and it counts as a refusal.
+const relayedServerError = (error: any) =>
+  /^The ERPNext operation could not be completed\.?$/.test(String(error?.message || '').trim());
+const RELAYED_TRIES = 3;
+const RELAYED_FOR = 15 * 60_000;
 export const stepDelay = (steps: number[], n: number) =>
   steps[Math.max(0, Math.min(n, steps.length - 1))] * (0.5 + Math.random() * 0.5);
 
@@ -229,22 +239,27 @@ export function createMessenger(me: string, render: () => void) {
   }
   function saveChats() {
     if (closed || !state.ready) return;
+    // A window of older history, or a chat not reloaded since the phone may have missed
+    // something (stale: restored at start, or after a full catch-up), isn't saved: its saved
+    // copy stays as it is until the panel's latest page replaces the list.
     const lists = new Map<string, Message[] | null>();
     for (const [id, th] of threads)
-      if (th.loaded) lists.set(id, th.newer ? null : th.list);
+      if (th.loaded) lists.set(id, th.newer || th.stale ? null : th.list);
     const chats = chatsChanged;
     chatsChanged = false;
+    // The change number as it is now: chats saved from their live list are whole up to it, and
+    // it is written in the same save, after them (never before the chats it covers).
+    const writeSeq = lastSeq !== savedSeq;
+    savedSeq = lastSeq;
     chatCache.save({
       convs,
       threads: lists,
       chats,
       people: users =>
         [...users].map(u => people.get(u)).filter(Boolean) as Person[],
+      seq: lastSeq,
+      writeSeq,
     });
-    if (lastSeq !== savedSeq) {
-      savedSeq = lastSeq;
-      saveSeq(me, lastSeq);
-    }
   }
   // Leaving the app: what waits to be saved is saved now (the phone may stop the app).
   function flushSave() {
@@ -317,6 +332,8 @@ export function createMessenger(me: string, render: () => void) {
         pending: m.pending || false,
         failed: m.failed || false,
       };
+      // The panel's copy of a message the phone only had from a notification: it replaces it.
+      if (!m.seeded) delete next.seeded;
       if (
         !('translation' in m) &&
         m.editedAt &&
@@ -333,8 +350,45 @@ export function createMessenger(me: string, render: () => void) {
     }
     th.list = list;
   }
-  function mergeConv(c: Conversation) {
+  // Chats restored at start whose saved copy is whole up to the saved change number (its upTo
+  // stamp): once every change after that number is applied, their lists are whole again. A
+  // chat made stale again meanwhile (a conversation change that couldn't be reloaded) leaves.
+  const restoredWhole = new Set<string>();
+  // The newest message of a chat's list the panel sent (not one still sending or only seeded).
+  function newestId(th: Thread) {
+    for (let i = th.list.length - 1; i >= 0; i--) {
+      const m = th.list[i];
+      if (!m.pending && !m.failed && !m.seeded) return m.id;
+    }
+    return undefined;
+  }
+  function staleAgain(id: string) {
+    const th = threads.get(id);
+    if (th) th.stale = true;
+    restoredWhole.delete(id);
+  }
+  // cleared: whether a newer clearedAt (the chat cleared on another device) drops what the
+  // phone holds of the chat from then or before; not for rows saved on the phone, nor for a
+  // clear made here (settings does that itself).
+  function mergeConv(c: Conversation, cleared = true) {
+    const before = convs.get(c.id)?.clearedAt;
     convs.set(c.id, {...convs.get(c.id), ...c});
+    if (cleared && c.clearedAt && (!before || new Date(c.clearedAt) > new Date(before)))
+      clearedElsewhere(c.id, c.clearedAt);
+  }
+  // Cleared on another device: the messages up to `at` go from memory and from the phone's
+  // saved copy, as a clear here does; the open chat loads again.
+  function clearedElsewhere(id: string, at: string) {
+    const upTo = new Date(at).getTime();
+    const th = threads.get(id);
+    const held = !!th?.list.some(
+      m => !m.pending && !m.failed && new Date(m.createdAt).getTime() <= upTo,
+    );
+    chatCache.clearTo(id, at);
+    if (!held) return;
+    threads.delete(id);
+    if (id === state.active) loadMessages(id);
+    bump();
   }
   function mergePeople(list?: Record<string, Person> | Person[]) {
     for (const p of Array.isArray(list) ? list : Object.values(list || {}))
@@ -349,13 +403,26 @@ export function createMessenger(me: string, render: () => void) {
     if (hidden.has(m.id)) return;
     notePerson(m.sender);
     const th = thread(m.conversationId);
-    const known = th.list.some(x => x.id === m.id);
+    // A message only seeded from a notification isn't known yet, and the last message a seed
+    // wrote doesn't count as the panel's: the panel's copy is still new to the unread count
+    // unless the panel's own chat row already named it (which replaced that last message).
+    const had = th.list.find(x => x.id === m.id);
+    const known = !!had && !had.seeded;
     const fresh =
       !known &&
       (!c.last ||
-        (c.last.id !== m.id && new Date(m.createdAt) >= new Date(c.last.at)));
+        ((c.last.id !== m.id || seededLast.get(c.id) === c.last) && new Date(m.createdAt) >= new Date(c.last.at)));
+    // A change to a message this chat doesn't hold in memory (older history saved on the
+    // phone), or to a list that isn't saved (older history on screen, a stale chat): the
+    // phone's saved copy is changed where it is. Nothing happens when the phone doesn't have it.
+    if (!known || th.newer || th.stale) chatCache.patch(m.conversationId, m);
+    // Older than everything loaded, with more history before it: an edit, reaction or deletion
+    // of a message not shown, not a new one. It isn't put in the middle of nowhere.
+    const first = th.list.find(x => !x.pending && !x.failed);
+    const older =
+      !known && th.loaded && th.more && !!first && new Date(m.createdAt) < new Date(first.createdAt);
     // While older history is on screen, a new message waits for "jump to latest".
-    if (known || !th.newer) upsert(m);
+    if ((known || !th.newer) && !older) upsert(m);
     refreshPinned(m);
     if (
       !c.last ||
@@ -395,6 +462,54 @@ export function createMessenger(me: string, render: () => void) {
     // An archived chat stays archived when a message comes or I send one (WhatsApp's "Keep
     // chats archived"); its unread messages count on the Archived row, not the app badge.
     bump();
+  }
+  // A message a notification carried, put in its chat at once (also offline), as only a local
+  // copy: never saved (the chat cache skips it), never moves a change number, stamp or unread
+  // count, and replaced whole by the panel's own copy. A chat showing older history gets it in
+  // the chat list's last message only. A chat the phone doesn't know waits (up to SEEDS_KEPT
+  // messages) for the saved chats and the panel's list, then is dropped if still unknown.
+  // The last message a seed wrote (in memory only, never saved): when the panel's copy comes
+  // while c.last is still that very object, the message is still new to the unread count.
+  const seededLast = new Map<string, Conversation['last']>();
+  let waitingSeeds: Message[] = [];
+  function seed(m: Message) {
+    if (state.ready && !state.cached && !convs.has(m.conversationId)) return;
+    if (!state.ready || !convs.has(m.conversationId)) {
+      if (!waitingSeeds.some(x => x.id === m.id))
+        waitingSeeds = [...waitingSeeds, m].slice(-SEEDS_KEPT);
+      return;
+    }
+    place(m);
+  }
+  // Seeds that waited: the ones whose chat is known now go in; at the end of the panel's
+  // answer (final) the rest are dropped.
+  function placeWaiting(final: boolean) {
+    const rest: Message[] = [];
+    for (const m of waitingSeeds)
+      if (convs.has(m.conversationId)) place(m);
+      else if (!final) rest.push(m);
+    waitingSeeds = rest;
+  }
+  function place(m: Message) {
+    const c = convs.get(m.conversationId);
+    if (!c || hidden.has(m.id)) return;
+    const th = thread(m.conversationId);
+    if (th.list.some(x => x.id === m.id)) return;
+    const first = th.list.find(x => !x.pending && !x.failed);
+    const older =
+      th.loaded && th.more && !!first && new Date(m.createdAt) < new Date(first.createdAt);
+    if (!th.newer && !older) upsert({...m, seeded: true});
+    if (!c.last || (c.last.id !== m.id && new Date(m.createdAt) >= new Date(c.last.at))) {
+      c.last = {
+        id: m.id,
+        sender: m.sender,
+        kind: m.kind,
+        body: m.body,
+        at: m.createdAt,
+      };
+      seededLast.set(c.id, c.last);
+    }
+    render();
   }
   function onTyping({
     conversationId,
@@ -498,8 +613,7 @@ export function createMessenger(me: string, render: () => void) {
           // Given up for now: the chat loads again when opened; the next full catch-up
           // (at most an hour away) brings its row.
           convFailures.delete(id);
-          const th = threads.get(id);
-          if (th) th.stale = true;
+          staleAgain(id);
           return true;
         }
         convFailures.delete(id);
@@ -524,7 +638,7 @@ export function createMessenger(me: string, render: () => void) {
     const th = threads.get(id);
     if (!th?.loaded) return;
     const ok = id === state.active ? await refreshThread(id) : await loadMessages(id);
-    if (!ok) th.stale = true;
+    if (!ok) staleAgain(id);
   }
   // Numbers from the stream held back while chats it named wait to be asked for (flushConvs):
   // the newest one is noted once they all were.
@@ -786,10 +900,29 @@ export function createMessenger(me: string, render: () => void) {
       queueConv(d.conversationId, true);
       streamSeq(d.seq, true);
     });
-    // The panel can't resume from the number given (too far behind, or past its newest).
+    // The panel can't replay from the number given on the stream: more than it replays at
+    // once (after a long time away, say), or its log can't. This stream ends (its live numbers
+    // would pass what is missing), the exact catch-up runs from lastSeq (it goes much further),
+    // and a new stream resumes from where that got to. Only changes.since itself saying reset,
+    // or refusing, runs the full catch-up that drops saved history; a catch-up that fails
+    // tries again as after a drop.
     source.addEventListener('reset', () => {
-      needFull = true;
-      resync();
+      if (stream !== source) return;
+      endStream('reset');
+      streamUp = false;
+      state.recovering = true;
+      if (!grace)
+        grace = setTimeout(() => {
+          grace = null;
+          setConnection();
+        }, QUIET_RECONNECT);
+      const from = lastSeq;
+      resync().then(caught => {
+        if (closed || !state.foreground || mine !== attempt) return;
+        // Caught up (or moved on): resume after the newest applied. Otherwise, later.
+        if (caught && (sinceDone || lastSeq !== from)) connect();
+        else reconnectLater();
+      });
     });
     source.addEventListener('call', e => {
       const call = data(e).call;
@@ -858,9 +991,16 @@ export function createMessenger(me: string, render: () => void) {
   let needFull = false;
   // A full catch-up without a reset is wanted (a chat came back gone, the hourly check).
   let wantFull = false;
+  // Whether the last exact catch-up reached the panel's newest change (not stopped at
+  // CHANGE_PAGES, not fallen back to the full one).
+  let sinceDone = false;
   // When an older ERP relay refused changes.since: full catch-ups only, for SINCE_RETRY.
   let sinceRefusedAt = 0;
   const sinceRefused = () => !!sinceRefusedAt && Date.now() - sinceRefusedAt < SINCE_RETRY;
+  // changes.since failing on the panel's side (relayed), in a row with a network, and when the
+  // first of them was: cleared by any answer.
+  let relayedFails = 0;
+  let relayedFirstAt = 0;
   // With a change number, only what changed after it (catchUpSince); without one, or when
   // the panel can't answer that way, the full catch-up. quiet: no "Syncing messages".
   function resync(quiet = false): Promise<boolean> {
@@ -870,13 +1010,17 @@ export function createMessenger(me: string, render: () => void) {
       return needFull || wantFull ? resyncing.then(() => resync(quiet)) : resyncing;
     const full = needFull || wantFull || lastSeq <= 0 || sinceRefused();
     const reset = needFull;
+    // A full catch-up while exact changes work (the hourly check, a chat that came back gone):
+    // every change was applied, so the saved history holds. Any other full catch-up skips
+    // changes, and saved history can't be trusted past what the panel gives again.
+    const verified = !needFull && lastSeq > 0 && !sinceRefused();
     needFull = false;
     wantFull = false;
     if (full || !quiet) {
       state.syncing = true;
       render();
     }
-    resyncing = (full ? catchUp(reset) : catchUpSince()).finally(() => {
+    resyncing = (full ? catchUp(reset, verified) : catchUpSince()).finally(() => {
       resyncing = null;
       state.syncing = false;
       state.recovering = false;
@@ -892,25 +1036,48 @@ export function createMessenger(me: string, render: () => void) {
   // answer.
   async function catchUpSince(): Promise<boolean> {
     let after = lastSeq;
+    sinceDone = false;
     try {
       for (let pages = 0; pages < CHANGE_PAGES; pages++) {
         let page: ChangesPage;
         try {
           page = await relay<ChangesPage>('changes.since', {after});
         } catch (error) {
-          if (!transient(error)) sinceRefusedAt = Date.now();
-          return catchUp();
+          // No network, a timeout, the panel busy: the next catch-up tries again from lastSeq
+          // (and the stream resumes from it). Only a refusal means the full catch-up, and the
+          // panel failing again and again (RELAYED_TRIES, RELAYED_FOR) counts as one.
+          if (relayedServerError(error)) {
+            if (!network) return false;
+            relayedFails += 1;
+            if (!relayedFirstAt) relayedFirstAt = Date.now();
+            if (relayedFails < RELAYED_TRIES && Date.now() - relayedFirstAt < RELAYED_FOR)
+              return false;
+          } else if (transient(error)) return false;
+          relayedFails = 0;
+          relayedFirstAt = 0;
+          // Full catch-ups only for a while, once this one worked: one that failed (the panel
+          // down) leaves the next catch-up asking for changes again.
+          const caught = await catchUp();
+          if (caught) sinceRefusedAt = Date.now();
+          return caught;
         }
+        relayedFails = 0;
+        relayedFirstAt = 0;
         if (!page || page.reset || !Array.isArray(page.changes)) {
-          if (!page?.reset) sinceRefusedAt = Date.now(); // not an answer this app knows
-          return catchUp(!!page?.reset);
+          const caught = await catchUp(!!page?.reset);
+          if (caught && !page?.reset) sinceRefusedAt = Date.now(); // not an answer this app knows
+          return caught;
         }
         for (const change of page.changes) applyChange(change);
         // The page counts as applied once the chats it changed were reached too.
         if (!(await applyConvs())) return false;
         noteSeq(page.last);
         bump();
-        if (!page.more || !(page.last > after)) break;
+        if (!page.more) {
+          sinceDone = true; // every change up to the panel's newest is applied
+          break;
+        }
+        if (!(page.last > after)) break;
         after = page.last;
       }
       if (state.limits.callsEnabled) await syncCalls();
@@ -920,12 +1087,18 @@ export function createMessenger(me: string, render: () => void) {
     }
   }
   // The full catch-up: the whole chat list; chats not open load again when opened. reset: the
-  // number held is no good (the panel said so); this one's number replaces it.
-  async function catchUp(reset = false) {
+  // number held is no good (the panel said so); this one's number replaces it. verified: every
+  // change up to now was applied (exact changes work), so the saved history stays.
+  async function catchUp(reset = false, verified = false) {
     state.syncing = true;
     render();
     if (reset) lastSeq = 0;
     try {
+      // Changes were skipped (a reset, changes.since refused or not there, no number): saved
+      // history may hold edits and deletions never heard of. Each chat keeps only what the
+      // panel gives it from now on. Before the list is asked for, so no save can stamp the
+      // saved chats as whole if the list fails and the app stops.
+      if (!verified) await chatCache.reset();
       // Chats owed a fresh look are covered by the list (and the open chat's refresh).
       const owed = [...convChanges.keys()];
       const {conversations, seq} = await relay<{
@@ -939,9 +1112,16 @@ export function createMessenger(me: string, render: () => void) {
         mergeConv(c);
       }
       for (const id of [...convs.keys()]) if (!seen.has(id)) convs.delete(id);
-      for (const [id, th] of threads) if (id !== state.active) th.stale = true;
-      // The open chat: edits, reactions and deletions made while the connection was down.
-      if (state.active) await refreshThread(state.active);
+      // Chats not open load again when opened. After a verified catch-up (every change was
+      // applied) a chat whose newest message is the one its row names is whole as it is: it
+      // stays saved as messages come (a busy chat reopened later then still overlaps them).
+      for (const [id, th] of threads)
+        if (id !== state.active && (!verified || newestId(th) !== convs.get(id)?.last?.id))
+          staleAgain(id);
+      // The open chat: edits, reactions and deletions made while the connection was down. When
+      // changes were skipped and it can't be reloaded, its list may miss some: stale.
+      const active = state.active;
+      if (active && !(await refreshThread(active)) && !verified) staleAgain(active);
       if (state.active) loadPins(state.active);
       if (state.limits.callsEnabled) await syncCalls();
       noteSeq(seq);
@@ -987,6 +1167,9 @@ export function createMessenger(me: string, render: () => void) {
     } else {
       flushSave();
       endStream('background');
+      // Only failures in a row while open and online count (catchUpSince).
+      relayedFails = 0;
+      relayedFirstAt = 0;
       // A ticket for coming back: the stream then opens without asking for one first.
       if (state.ready && (!ticket || Date.now() - ticket.at > 30_000))
         streamTicket(true).catch(() => {});
@@ -1009,6 +1192,11 @@ export function createMessenger(me: string, render: () => void) {
     if (up) networkType = type;
     if (up === network && !switched) return;
     network = up;
+    if (!up) {
+      // Only failures in a row while online count (catchUpSince).
+      relayedFails = 0;
+      relayedFirstAt = 0;
+    }
     setConnection();
     if (up && state.foreground) {
       resetBackoff();
@@ -1061,7 +1249,7 @@ export function createMessenger(me: string, render: () => void) {
     if (cache && !state.ready) {
       for (const p of cache.people)
         if (!people.has(p.user)) people.set(p.user, p);
-      for (const c of cache.conversations) mergeConv(c);
+      for (const c of cache.conversations) mergeConv(c, false);
       for (const [id, list] of cache.threads) {
         const th = thread(id);
         if (!th.loaded) {
@@ -1069,6 +1257,7 @@ export function createMessenger(me: string, render: () => void) {
           th.loaded = true;
           th.stale = true;
           th.more = true;
+          if (seq > 0 && (cache.upTo.get(id) || 0) >= seq) restoredWhole.add(id);
         }
       }
       state.cached = true;
@@ -1076,6 +1265,7 @@ export function createMessenger(me: string, render: () => void) {
     }
     outbox = queued;
     for (const item of outbox) upsert(localOf(item));
+    placeWaiting(false);
     render();
   }
   async function start() {
@@ -1092,6 +1282,8 @@ export function createMessenger(me: string, render: () => void) {
     stickers.load();
     await restore();
     if (closed) return;
+    let resumeFrom = 0;
+    let bootSeq: number | undefined;
     try {
       const boot = await relay('bootstrap');
       state.me = boot.me;
@@ -1121,9 +1313,20 @@ export function createMessenger(me: string, render: () => void) {
       state.ready = true;
       state.cached = false;
       state.error = '';
+      placeWaiting(true);
       bootTry = 0;
-      // The panel's newest change number when the chat list was read: the stream resumes after it.
-      noteSeq(boot.seq);
+      // The panel's newest change number when the chat list was read. With a number saved on
+      // the phone, the changes after that one are applied first (below): edits and deletions
+      // made while the app was closed reach the saved history instead of being skipped.
+      // Without one, the stream resumes after the panel's number.
+      resumeFrom = lastSeq;
+      bootSeq = boot.seq;
+      if (!resumeFrom) {
+        noteSeq(boot.seq);
+        // No number saved (an older panel, or none yet): what changed while the app was closed
+        // can't be known, so saved history keeps only what the panel gives again.
+        chatCache.reset();
+      }
       bump();
     } catch (error: any) {
       state.error = error.message;
@@ -1135,8 +1338,27 @@ export function createMessenger(me: string, render: () => void) {
     }
     loadDirectory();
     loadAgent();
-    connect();
     kick(true);
+    // The exact catch-up from the saved number (changes.since; a reset or a refusal falls back
+    // to the full one, as always). Only once it worked does the panel's number count; if it
+    // didn't, the stream resumes from the saved number and replays what was missed.
+    if (resumeFrom > 0) {
+      const caught = await resync(true);
+      if (closed) return;
+      if (caught && sinceDone) {
+        // Every change since the saved number is applied: the panel's number counts, and the
+        // chats restored from the phone whose saved copy was whole up to that number (and not
+        // made stale again meanwhile) are whole now, so they are saved again as messages come.
+        noteSeq(bootSeq);
+        for (const id of restoredWhole) {
+          const th = threads.get(id);
+          if (th?.loaded && th.stale) th.stale = false;
+        }
+        bump();
+      }
+    }
+    restoredWhole.clear();
+    connect();
   }
   // The CEO can talk to the CEO agent in the Durar Assistant chat. ERP and the panel decide
   // who may; for everyone else this changes nothing.
@@ -1206,6 +1428,43 @@ export function createMessenger(me: string, render: () => void) {
     };
     bump();
     try {
+      // Scrolling back: what the phone saved comes first; the server only once it has nothing
+      // older. The list stays at its live end (as with a page from the server).
+      if (mode === 'older' && edge) {
+        const shown = new Set(th.list.map(m => m.id));
+        const saved = (await chatCache.loadOlder(id, edge.id, edge.createdAt)).filter(
+          m => !hidden.has(m.id) && !shown.has(m.id),
+        );
+        if (saved.length && threads.get(id) === th) {
+          th.list = saved.concat(th.list).sort(byTime);
+          th.more = true;
+          return true;
+        }
+      }
+      // A message found on the phone (a saved search hit) opens from the phone's copy first:
+      // a window of older history (never saved as the live list), also offline. The server's
+      // page then adds to it when it answers.
+      let fromPhone = false;
+      // With the message's time only its chunk is read; without it the phone is read only
+      // offline (every chunk may be), online the server is asked at once.
+      if (
+        typeof mode === 'object' &&
+        'around' in mode &&
+        (mode.at || state.connection !== 'online')
+      ) {
+        const saved = (await chatCache.around(id, mode.around, mode.at)).filter(
+          m => !hidden.has(m.id),
+        );
+        if (saved.length && threads.get(id) === th) {
+          th.list = saved;
+          th.gen = (th.gen || 0) + 1;
+          th.more = true;
+          th.newer = true;
+          th.loaded = true;
+          fromPhone = true;
+          bump();
+        }
+      }
       const result = await relay('messages.list', {
         conversationId: id,
         ...(mode === 'older' && cursor ? {before: cursor} : {}),
@@ -1217,7 +1476,12 @@ export function createMessenger(me: string, render: () => void) {
       });
       mergePeople(result.people);
       if (result.conversation) mergeConv(result.conversation);
-      if (mode === 'older' || mode === 'newer') {
+      if (fromPhone) {
+        result.messages.forEach(upsert);
+        // The phone may hold older chunks than its window: scrolling back reaches them.
+        th.more = true;
+        th.newer = !!result.newer;
+      } else if (mode === 'older' || mode === 'newer') {
         result.messages.forEach(upsert);
         if (mode === 'older') th.more = result.more;
         else th.newer = result.newer;
@@ -1227,11 +1491,14 @@ export function createMessenger(me: string, render: () => void) {
         if (mode === 'latest') showQueued(id);
         th.more = result.more;
         th.newer = !!result.newer;
+        th.stale = false; // only a list the panel replaced is up to date (and saved again)
       }
       th.loaded = true;
-      th.stale = false;
       return true;
     } catch (error: any) {
+      // The phone's window is shown already: offline, that is the answer.
+      if (typeof mode === 'object' && 'around' in mode && th.newer && th.list.some(m => m.id === mode.around))
+        return true;
       state.error = error.message;
       return false;
     } finally {
@@ -1856,6 +2123,8 @@ export function createMessenger(me: string, render: () => void) {
     else {
       hidden.add(m.id);
       th.list = th.list.filter(x => x.id !== m.id);
+      // Out of the phone's saved copy too (scrolling back, search read it).
+      chatCache.unsave(m.conversationId, m);
     }
     refreshPinned({...m, deleted: true}); // gone from the pinned list too
     bump();
@@ -2164,9 +2433,10 @@ export function createMessenger(me: string, render: () => void) {
       conversationId: id,
       ...change,
     });
-    mergeConv(conversation);
+    mergeConv(conversation, !change.clear);
     if (change.clear) {
       threads.delete(id);
+      await chatCache.drop(id); // its saved history goes too
       await loadMessages(id);
     }
     bump();
@@ -2191,6 +2461,13 @@ export function createMessenger(me: string, render: () => void) {
   }
   // ---------- blocking ----------
   const isBlocked = (user?: string | null) => !!user && blocked.has(user);
+  // The messages saved on this phone that match (newest first), read from disk: in one chat,
+  // or in all of them. Includes chats and history not loaded in memory.
+  // `cancelled` stops a stale search at its next chunk.
+  const searchSaved = (query: string, conversationId?: string, cancelled?: () => boolean) =>
+    searchCached(chatCache.allMessages(conversationId, cancelled), query, 50, cancelled)
+      .then(found => found.filter(m => !hidden.has(m.id)))
+      .catch(() => [] as Message[]);
   // Direct chats with blocked people: CallKit ends their calls without ringing.
   const blockedChats = () =>
     [...convs.values()]
@@ -2274,8 +2551,16 @@ export function createMessenger(me: string, render: () => void) {
   }
   // Signing out on purpose wipes the employee's chats, drafts and queue from the
   // phone; an automatic sign-out (30 days, password changed) keeps them for next time.
+  // A save waiting or running would write after the wipe (and user ids are handed over to
+  // replacements): nothing more is saved, the chat cache's running save finishes, then the wipe.
   const offSignOut = onBeforeSignOut(async wipeAll => {
-    if (wipeAll) await wipe(me);
+    if (!wipeAll) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = null;
+    await chatCache.close();
+    await wipe(me);
   });
   function stop() {
     closed = true;
@@ -2318,6 +2603,7 @@ export function createMessenger(me: string, render: () => void) {
     // The panel's number of the last change applied here (0: none yet, or an older panel).
     lastSeq: () => lastSeq,
     noteSeq,
+    seed,
     loadDirectory,
     loadMessages,
     loadUnread,
@@ -2359,6 +2645,7 @@ export function createMessenger(me: string, render: () => void) {
     refreshPresence,
     refreshListPresence,
     isBlocked,
+    searchSaved,
     block,
     unblock,
     setActive(id: string | null) {

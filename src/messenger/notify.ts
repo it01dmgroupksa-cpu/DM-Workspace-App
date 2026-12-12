@@ -1,4 +1,5 @@
 import * as Notifications from 'expo-notifications';
+import type {Message} from './types';
 
 // Call notifications go stale once the call is answered, declined or over, on this
 // phone or another device; clear them so the shade never offers a dead call. With
@@ -62,5 +63,66 @@ export async function dismissReadChats(unread: (conversationId: string) => numbe
     }
   } catch {
     /* best effort */
+  }
+}
+
+// The message a push carries (data.m, an object or a JSON string): text only, the panel's
+// shape. Anything malformed gives null and is ignored.
+export function messageOf(data: any): Message | null {
+  let m = data?.m;
+  if (typeof m === 'string') {
+    try {
+      m = JSON.parse(m);
+    } catch {
+      return null;
+    }
+  }
+  if (!m || typeof m !== 'object' || Array.isArray(m) || m.kind !== 'text') return null;
+  const text = (v: unknown) => typeof v === 'string' && v.length > 0;
+  if (!text(m.id) || !text(m.conversationId) || !text(m.sender) || !text(m.createdAt)) return null;
+  if (typeof m.body !== 'string' || Number.isNaN(+new Date(m.createdAt))) return null;
+  const out: Message = {
+    id: m.id,
+    conversationId: m.conversationId,
+    sender: m.sender,
+    kind: 'text',
+    body: m.body,
+    createdAt: m.createdAt,
+    reactions: [],
+  };
+  const r = m.reply;
+  if (r && typeof r === 'object' && text(r.id) && text(r.sender))
+    out.reply = {id: r.id, sender: r.sender, ...(typeof r.body === 'string' ? {body: r.body} : {})};
+  if (Array.isArray(m.mentions)) out.mentions = m.mentions.filter((u: unknown) => typeof u === 'string');
+  return out;
+}
+
+// Puts the message of a tapped push (or one in the tray) in its chat.
+export function seedPush(seed: (m: Message) => void, data: any) {
+  try {
+    const m = messageOf(data);
+    if (m) seed(m);
+  } catch {
+    /* best effort */
+  }
+}
+
+// Every message notification in the tray that carries its message: on app start and each
+// return to the foreground. Android may hand the push's data back as a JSON string under body.
+export async function seedTray(seed: (m: Message) => void) {
+  try {
+    for (const n of await Notifications.getPresentedNotificationsAsync()) {
+      let data: any = n.request.content.data || {};
+      if (data.type !== 'message' && typeof data.body === 'string') {
+        try {
+          data = JSON.parse(data.body);
+        } catch {
+          continue;
+        }
+      }
+      if (data?.type === 'message') seedPush(seed, data);
+    }
+  } catch {
+    /* can reject on some platforms */
   }
 }

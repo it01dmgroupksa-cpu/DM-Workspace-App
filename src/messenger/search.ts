@@ -154,6 +154,24 @@ export function localHits(list: Message[], query: string, skip?: (m: Message) =>
   for (const m of list) if (messageMatch(m, query) && !skip?.(m)) out.push(m);
   return out.sort(newestFirst);
 }
+// The matches among the messages saved on this phone (a chunk at a time, read from disk by
+// the chat cache), newest first. Stops reading once `limit` are found. Same rules as
+// messageMatch: deleted, system and voice messages never match; a short query finds nothing.
+export async function searchCached(
+  messages: AsyncIterable<Message[]>,
+  query: string,
+  limit = 50,
+  // True once the search is stale: it stops before reading its next chunk.
+  cancelled?: () => boolean,
+): Promise<Message[]> {
+  const out: Message[] = [];
+  if (normalize(query.trim()).length < MIN_QUERY) return out;
+  for await (const chunk of messages) {
+    for (const m of chunk) if (messageMatch(m, query)) out.push(m);
+    if (out.length >= limit || cancelled?.()) break;
+  }
+  return out.sort(newestFirst).slice(0, limit);
+}
 // What this phone found and what the panel found, once each, newest first. The phone's copy
 // of a message wins (it is what the chat shows).
 export function mergeHits<T extends Hit>(mine: T[], theirs: T[]): T[] {

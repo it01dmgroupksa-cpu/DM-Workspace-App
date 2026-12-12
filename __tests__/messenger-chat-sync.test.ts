@@ -287,7 +287,11 @@ describe("exact catch-up from the panel's change numbers", () => {
     expect(c2.list.find(x => x.id === 'b2')!.reactions).toHaveLength(1);
     // And the chat as saved on the phone shows them too.
     await jest.advanceTimersByTimeAsync(3_000);
-    const saved = JSON.parse((await AsyncStorage.getItem(`messenger.${ME}.thread.c2`)) || '[]');
+    const manifest = JSON.parse((await AsyncStorage.getItem(`messenger.${ME}.thread.c2`)) || '{}');
+    const newest = manifest.chunks[manifest.chunks.length - 1].id;
+    const saved = JSON.parse(
+      (await AsyncStorage.getItem(`messenger.${ME}.thread.c2.${newest}`)) || '[]',
+    );
     expect(saved.find((x: any) => x.id === 'b1').body).toBe('edited');
     expect(saved.find((x: any) => x.id === 'b2').reactions).toHaveLength(1);
     m.stop();

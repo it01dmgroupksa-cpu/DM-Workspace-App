@@ -43,6 +43,8 @@ const mockMessenger: any = {
   thread: () => mockThread,
   isBlocked: () => false,
   blockedCount: () => 0,
+  // The chat's messages saved on this phone (read from disk), newest first.
+  searchSaved: jest.fn(async (_query: string, _id?: string, _cancelled?: () => boolean) => [] as any[]),
   peopleVersion: () => 1,
   draftOf: () => '',
   setDraft: jest.fn(),
@@ -138,6 +140,8 @@ const type = async (text: string) => {
   });
   await act(() => new Promise(done => setTimeout(done, 350)));
 };
+// The wait before the phone's saved messages are read.
+const scanned = () => act(() => new Promise(done => setTimeout(done, 300)));
 // The words marked in a bubble, with whether each is bold.
 const marks = (id: string) =>
   bubble(id)
@@ -182,7 +186,7 @@ describe('searching a chat', () => {
     await press(label('Older match'));
     expect(texts()).toContain('4 of 4');
     // Not on the phone: the chat loads the part of the history around it.
-    expect(mockMessenger.loadMessages).toHaveBeenCalledWith('d1', {around: 'old1'});
+    expect(mockMessenger.loadMessages).toHaveBeenCalledWith('d1', {around: 'old1', at: '2026-10-01T08:00:00.000Z'});
     // The oldest: ▲ stops there.
     expect(label('Older match').props.disabled).toBe(true);
     await press(label('Newer match'));
@@ -207,6 +211,49 @@ describe('searching a chat', () => {
     expect(label('Newer match').props.disabled).toBe(true);
     await press(label('Older match'));
     expect(texts()).toContain('2 of 3');
+  });
+
+  it('adds the chat’s saved history that is not loaded, once each, before the panel answers', async () => {
+    const saved = (id: string, body: string, createdAt: string) => msg({id, sender: SARA, body, createdAt});
+    // One far back that the panel has too, and one only this phone has.
+    mockMessenger.searchSaved.mockImplementation(async () => [
+      saved('old1', 'the first report', '2026-10-01T08:00:00.000Z'),
+      saved('disk1', 'an older report', '2026-09-01T08:00:00.000Z'),
+      saved('m4', 'stale copy of the report', at(11)),
+    ]);
+    await press(label('Search this chat'));
+    await type('report');
+    await scanned();
+    expect(mockMessenger.searchSaved).toHaveBeenCalledWith('report', 'd1', expect.any(Function));
+    expect(texts()).toContain('1 of 5');
+    mockMessenger.searchSaved.mockImplementation(async () => []);
+  });
+
+  it('shows the saved history when offline', async () => {
+    mockMessenger.state.connection = 'offline';
+    mockMessenger.searchSaved.mockImplementation(async () => [msg({id: 'disk1', sender: SARA, body: 'an older report', createdAt: '2026-09-01T08:00:00.000Z'})]);
+    await press(label('Search this chat'));
+    await type('report');
+    await scanned();
+    expect(texts()).toContain('1 of 4');
+    expect(texts()).toContain('Showing messages on this phone');
+    mockMessenger.searchSaved.mockImplementation(async () => []);
+  });
+
+  it('reads the saved messages once typing pauses, and tells a stale scan to stop', async () => {
+    mockMessenger.state.connection = 'offline';
+    await press(label('Search this chat'));
+    await act(async () => {
+      for (const text of ['re', 'rep', 'repo', 'repor'])
+        r.root.findByType(TextInput).props.onChangeText(text);
+    });
+    await act(() => new Promise(done => setTimeout(done, 350)));
+    await scanned();
+    expect(mockMessenger.searchSaved).toHaveBeenCalledTimes(1);
+    const cancelled = mockMessenger.searchSaved.mock.calls[0][2] as () => boolean;
+    expect(cancelled()).toBe(false);
+    await press(label('Close search'));
+    expect(cancelled()).toBe(true);
   });
 
   it('says so when the panel can’t be asked, and shows nothing found as "No results"', async () => {
