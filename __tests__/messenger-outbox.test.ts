@@ -15,7 +15,16 @@ jest.mock('../src/messenger/api', () => {
 });
 import {cancelRemoteUpload, uploadFile} from '../src/messenger/api';
 import {createMessenger} from '../src/messenger/store';
-import {backoff, transient} from '../src/messenger/outbox';
+import RNBlobUtil from 'react-native-blob-util';
+import {
+  backoff,
+  createChatCache,
+  saveOutbox,
+  SMALL_STORE_BUDGET,
+  transient,
+  wipe,
+} from '../src/messenger/outbox';
+import type {Conversation, Message} from '../src/messenger/types';
 
 const ME = 'sara@dm.sa';
 const conv = {
@@ -486,6 +495,343 @@ describe('two lanes: an upload never holds back texts', () => {
     await jest.advanceTimersByTimeAsync(60_000);
     await flush();
     expect(bodies()).toEqual(['other chat', 'one', 'two']);
+    m.stop();
+  });
+});
+
+describe('the chat cache on the phone, in chunks', () => {
+  const P = `messenger.${ME}.`;
+  const at = (n: number) => new Date(Date.UTC(2026, 10, 1) + n * 60_000).toISOString();
+  const message = (chat: string, n: number, body = `message ${n}`): Message => ({
+    id: `${chat}-m${n}`,
+    conversationId: chat,
+    sender: 'omar@dm.sa',
+    kind: 'text',
+    body,
+    createdAt: at(n),
+    reactions: [],
+  });
+  const range = (chat: string, from: number, to: number, body?: string) =>
+    Array.from({length: to - from}, (_, i) => message(chat, from + i, body));
+  // busiest first: the first chat's last message is the newest
+  const convsOf = (ids: string[]) =>
+    new Map<string, Conversation>(
+      ids.map((id, i) => [
+        id,
+        {
+          ...(conv as Conversation),
+          id,
+          last: {id: 'x', sender: 'omar@dm.sa', kind: 'text', at: at(100_000 - i)},
+        },
+      ]),
+    );
+  const save = (
+    cache: ReturnType<typeof createChatCache>,
+    threads: Record<string, Message[] | null>,
+    convs = convsOf(Object.keys(threads)),
+  ) =>
+    cache.save({
+      convs,
+      threads: new Map(Object.entries(threads)),
+      chats: true,
+      people: () => [],
+    });
+  const read = async (record: string) => {
+    const raw = await AsyncStorage.getItem(P + record);
+    return raw === null ? null : JSON.parse(raw);
+  };
+  const ids = (list: Message[]) => list.map(m => m.id);
+  let setItem: jest.SpiedFunction<typeof AsyncStorage.setItem>;
+  // The chunk records of a chat written since the spy was last cleared.
+  const chunksWritten = (chat: string) =>
+    setItem.mock.calls
+      .map(([key]) => String(key).slice(P.length))
+      .filter(key => key.startsWith(`thread.${chat}.`))
+      .sort();
+  beforeEach(() => {
+    setItem = jest.spyOn(AsyncStorage, 'setItem');
+  });
+
+  it('a new message rewrites only the newest chunk', async () => {
+    const cache = createChatCache(ME, false);
+    const list = range('c1', 0, 250);
+    await save(cache, {c1: list});
+    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['0', '1', '2']);
+    setItem.mockClear();
+    await save(cache, {c1: [...list, message('c1', 250)]});
+    expect(chunksWritten('c1')).toEqual(['thread.c1.2']);
+    expect(ids(await read('thread.c1.2'))).toEqual(ids(range('c1', 200, 251)));
+  });
+
+  it('the 101st message starts a new chunk', async () => {
+    const cache = createChatCache(ME, false);
+    const list = range('c1', 0, 100);
+    await save(cache, {c1: list});
+    expect((await read('thread.c1')).chunks).toHaveLength(1);
+    setItem.mockClear();
+    await save(cache, {c1: [...list, message('c1', 100)]});
+    const {chunks} = await read('thread.c1');
+    expect(chunks).toEqual([
+      expect.objectContaining({id: '0', first: at(0), last: at(99)}),
+      expect.objectContaining({id: '1', first: at(100), last: at(100)}),
+    ]);
+    expect(chunksWritten('c1')).toEqual(['thread.c1.1']);
+    expect(ids(await read('thread.c1.1'))).toEqual(['c1-m100']);
+  });
+
+  it('over 1,000 messages drops the oldest chunk', async () => {
+    const cache = createChatCache(ME, false);
+    const list = range('c1', 0, 1000);
+    await save(cache, {c1: list});
+    expect((await read('thread.c1')).chunks).toHaveLength(10);
+    setItem.mockClear();
+    await save(cache, {c1: [...list, message('c1', 1000)]});
+    const {chunks} = await read('thread.c1');
+    expect(chunks).toHaveLength(10);
+    expect(chunks[0]).toMatchObject({id: '1', first: at(100)});
+    expect(await read('thread.c1.0')).toBeNull();
+    expect(chunksWritten('c1')).toEqual([`thread.c1.${chunks[9].id}`]); // only the new one
+    let saved = 0;
+    for (const c of chunks) saved += (await read(`thread.c1.${c.id}`)).length;
+    expect(saved).toBe(901);
+  });
+
+  it('loads only the newest chunk at start; loadOlder returns the one before', async () => {
+    await save(createChatCache(ME, false), {c1: range('c1', 0, 250)});
+    const cache = createChatCache(ME, false);
+    const loaded = await cache.load();
+    expect(ids(loaded!.threads.get('c1')!)).toEqual(ids(range('c1', 200, 250)));
+    expect(ids(await cache.loadOlder('c1', 'c1-m200', at(200)))).toEqual(
+      ids(range('c1', 100, 200)),
+    );
+    expect(ids(await cache.loadOlder('c1', 'c1-m100'))).toEqual(ids(range('c1', 0, 100)));
+    // A few before it in its chunk: those, and the chunk before.
+    expect(ids(await cache.loadOlder('c1', 'c1-m210', at(210)))).toEqual(
+      ids(range('c1', 100, 210)),
+    );
+    expect(await cache.loadOlder('c1', 'c1-m0', at(0))).toEqual([]);
+    expect(await cache.loadOlder('c1', 'not-saved', at(5))).toEqual([]);
+  });
+
+  it('a legacy single-record thread still loads and is migrated', async () => {
+    const legacy = range('c1', 0, 80);
+    await AsyncStorage.setItem(
+      P + 'chats',
+      JSON.stringify({conversations: [{...conv, id: 'c1'}], people: [], threads: ['c1']}),
+    );
+    await AsyncStorage.setItem(P + 'thread.c1', JSON.stringify(legacy));
+    const cache = createChatCache(ME, false);
+    const loaded = await cache.load();
+    const list = loaded!.threads.get('c1')!;
+    expect(ids(list)).toEqual(ids(legacy));
+    // The next save writes it in chunks, even though nothing changed.
+    await save(cache, {c1: list}, convsOf(['c1']));
+    expect(await read('thread.c1')).toEqual({
+      chunks: [expect.objectContaining({id: '0', first: at(0), last: at(79)})],
+    });
+    expect(ids(await read('thread.c1.0'))).toEqual(ids(legacy));
+    const again = await createChatCache(ME, false).load();
+    expect(ids(again!.threads.get('c1')!)).toEqual(ids(legacy));
+  });
+
+  it('small store: stays under 4 MB and the outbox still saves', async () => {
+    const cache = createChatCache(ME, true);
+    const chats: Record<string, Message[]> = {};
+    const big = 'x'.repeat(1000);
+    for (let i = 0; i < 60; i++) chats[`c${i}`] = range(`c${i}`, 0, 300, big);
+    await save(cache, chats); // c0 is the busiest, c59 the quietest
+    const stored = async () => {
+      let total = 0;
+      for (const key of await AsyncStorage.getAllKeys())
+        if (key.startsWith(P + 'chats') || key.startsWith(P + 'thread.'))
+          total += (await AsyncStorage.getItem(key))!.length;
+      return total;
+    };
+    expect(await stored()).toBeLessThanOrEqual(SMALL_STORE_BUDGET);
+    expect(await stored()).toBeGreaterThan(SMALL_STORE_BUDGET * 0.8);
+    // The busiest chat keeps its newest messages; the quietest went first.
+    const busiest = await read('thread.c0');
+    expect(ids(await read(`thread.c0.${busiest.chunks.at(-1).id}`))).toEqual(
+      ids(range('c0', 200, 300)),
+    );
+    expect(await read('thread.c59')).toBeNull();
+    expect((await read('chats')).threads[0]).toBe('c0');
+
+    // More messages keep it under the budget, and the outgoing queue still saves.
+    await save(cache, {...chats, c0: [...chats.c0, message('c0', 300, big)]});
+    expect(await stored()).toBeLessThanOrEqual(SMALL_STORE_BUDGET);
+    const item = {
+      clientId: 'q1',
+      conversationId: 'c0',
+      createdAt: at(400),
+      body: 'still saved',
+      state: 'queued' as const,
+      attempts: 0,
+    };
+    await saveOutbox(ME, [item]);
+    expect(await read('outbox')).toEqual([item]);
+  });
+
+  it('a list that reaches into the newest chunk keeps the older chunks', async () => {
+    const cache = createChatCache(ME, false);
+    await save(cache, {c1: range('c1', 0, 250)});
+    setItem.mockClear();
+    // Only the latest 30 in memory (a fresh page from the server), and a new one.
+    await save(cache, {c1: [...range('c1', 220, 250), message('c1', 250)]});
+    const {chunks} = await read('thread.c1');
+    expect(chunks.map((c: any) => c.id)).toEqual(['0', '1', '2']);
+    expect(ids(await read('thread.c1.0'))).toEqual(ids(range('c1', 0, 100)));
+    expect(ids(await read('thread.c1.2'))).toEqual(ids(range('c1', 200, 251)));
+    expect(chunksWritten('c1')).toEqual(['thread.c1.2']);
+  });
+
+  it("a list that doesn't reach the saved messages replaces them all", async () => {
+    const cache = createChatCache(ME, false);
+    await save(cache, {c1: range('c1', 0, 250)});
+    await save(cache, {c1: range('c1', 400, 410)});
+    const {chunks} = await read('thread.c1');
+    expect(chunks).toHaveLength(1);
+    expect(ids(await read(`thread.c1.${chunks[0].id}`))).toEqual(ids(range('c1', 400, 410)));
+    const left = (await AsyncStorage.getAllKeys()).filter(k => k.startsWith(P + 'thread.c1.'));
+    expect(left).toEqual([`${P}thread.c1.${chunks[0].id}`]);
+  });
+
+  it('patch rewrites only the chunk that holds the message', async () => {
+    const cache = createChatCache(ME, false);
+    await save(cache, {c1: range('c1', 0, 250)});
+    setItem.mockClear();
+    await cache.patch('c1', {...message('c1', 50), body: 'edited', editedAt: at(500)});
+    expect(chunksWritten('c1')).toEqual(['thread.c1.0']);
+    expect((await read('thread.c1.0'))[50]).toMatchObject({body: 'edited', editedAt: at(500)});
+    // Deleted for everyone: it stays, as its deleted form.
+    setItem.mockClear();
+    await cache.patch('c1', {...message('c1', 120), deleted: true, body: '', file: null});
+    expect(chunksWritten('c1')).toEqual(['thread.c1.1']);
+    expect((await read('thread.c1.1'))[20]).toMatchObject({id: 'c1-m120', deleted: true, body: ''});
+    // Not on the phone: nothing is written.
+    setItem.mockClear();
+    await cache.patch('c1', {...message('c1', 50), id: 'elsewhere'});
+    await cache.patch('c9', message('c9', 1));
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it('a reset keeps only what the panel gives next; a chat that is gone leaves the phone', async () => {
+    const cache = createChatCache(ME, false);
+    await save(cache, {c1: range('c1', 0, 250), c2: range('c2', 0, 150)});
+    await cache.reset();
+    expect(await read('thread.c1.0')).toBeNull();
+    expect(await read('thread.c1.1')).toBeNull();
+    expect(await read('thread.c2.0')).toBeNull();
+    // The panel's page reaches into the newest chunk, but only it is kept.
+    await save(cache, {c1: range('c1', 240, 251), c2: null}, convsOf(['c1']));
+    const {chunks} = await read('thread.c1');
+    expect(chunks).toHaveLength(1);
+    expect(ids(await read(`thread.c1.${chunks[0].id}`))).toEqual(ids(range('c1', 240, 251)));
+    // c2 is no longer in the chat list: everything saved for it goes.
+    expect((await AsyncStorage.getAllKeys()).filter(k => k.startsWith(P + 'thread.c2'))).toEqual(
+      [],
+    );
+    expect((await read('chats')).threads).toEqual(['c1']);
+  });
+
+  it('clearing a chat drops what was saved for it', async () => {
+    const cache = createChatCache(ME, false);
+    await save(cache, {c1: range('c1', 0, 150)});
+    await cache.drop('c1');
+    expect((await AsyncStorage.getAllKeys()).filter(k => k.startsWith(P + 'thread.c1'))).toEqual(
+      [],
+    );
+  });
+
+  it('signing out removes every chunk', async () => {
+    (RNBlobUtil.fs as any).unlink = jest.fn(async () => {});
+    await save(createChatCache(ME, false), {c1: range('c1', 0, 250)});
+    await saveOutbox(ME, []);
+    await wipe(ME);
+    expect((await AsyncStorage.getAllKeys()).filter(k => k.startsWith(P))).toEqual([]);
+  });
+
+  it('a chunk that cannot be read is skipped, and the next save repairs the manifest', async () => {
+    await save(createChatCache(ME, false), {c1: range('c1', 0, 250), c2: range('c2', 0, 150)});
+    await AsyncStorage.setItem(P + 'thread.c1.1', 'not json{');
+    await AsyncStorage.setItem(P + 'thread.c2.1', 'not json{'); // c2's newest
+    const cache = createChatCache(ME, false);
+    const loaded = await cache.load();
+    expect(ids(loaded!.threads.get('c1')!)).toEqual(ids(range('c1', 200, 250)));
+    expect(loaded!.threads.has('c2')).toBe(false); // loads from the server
+    // Scrolling back meets the broken chunk: nothing older from the phone (the server is asked).
+    expect(await cache.loadOlder('c1', 'c1-m200', at(200))).toEqual([]);
+    await save(cache, {c1: loaded!.threads.get('c1')!, c2: null});
+    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['2']);
+    expect(await read('thread.c1.0')).toBeNull();
+    expect(await read('thread.c1.1')).toBeNull();
+    expect((await read('thread.c2')).chunks.map((c: any) => c.id)).toEqual(['0']);
+    expect(ids(await read('thread.c2.0'))).toEqual(ids(range('c2', 0, 100)));
+  });
+
+  it('allMessages reads every saved chunk, one at a time', async () => {
+    await save(createChatCache(ME, false), {c1: range('c1', 0, 250), c2: range('c2', 0, 30)});
+    const cache = createChatCache(ME, false);
+    await cache.load();
+    const seen: number[] = [];
+    for await (const chunk of cache.allMessages()) seen.push(chunk.length);
+    expect(seen).toEqual([50, 100, 100, 30]);
+  });
+});
+
+describe('the Messenger and its saved history', () => {
+  const P = `messenger.${ME}.`;
+  const at = (n: number) => new Date(Date.UTC(2026, 10, 1) + n * 60_000).toISOString();
+  const message = (n: number): Message => ({
+    id: `m-${n}`,
+    conversationId: 'c1',
+    sender: 'omar@dm.sa',
+    kind: 'text',
+    body: `message ${n}`,
+    createdAt: at(n),
+    reactions: [],
+  });
+  const range = (from: number, to: number) =>
+    Array.from({length: to - from}, (_, i) => message(from + i));
+  async function savedHistory() {
+    const convs = new Map<string, Conversation>([
+      ['c1', {...(conv as Conversation), last: {id: 'm-249', sender: 'omar@dm.sa', kind: 'text', at: at(249)}}],
+      ['c2', {...(conv as Conversation), id: 'c2', peer: 'mona@dm.sa'}],
+    ]);
+    await createChatCache(ME, false).save({
+      convs,
+      threads: new Map([['c1', range(0, 250)]]),
+      chats: true,
+      people: () => [],
+    });
+  }
+
+  it('scrolling back reads the phone first, then the server', async () => {
+    await savedHistory();
+    const m = await open();
+    expect(m.thread('c1').list).toHaveLength(50);
+    const listed = () => mockRelay.mock.calls.filter(([op]) => op === 'messages.list');
+    expect(await m.loadMessages('c1', 'older')).toBe(true);
+    expect(m.thread('c1').list.map(x => x.id)).toEqual(range(100, 250).map(x => x.id));
+    await m.loadMessages('c1', 'older');
+    expect(m.thread('c1').list).toHaveLength(250);
+    expect(listed()).toHaveLength(0);
+    // Nothing older on the phone: the server is asked, from the oldest one shown.
+    await m.loadMessages('c1', 'older');
+    expect(listed()).toHaveLength(1);
+    expect(listed()[0][1].before).toMatchObject({id: 'm-0'});
+    m.stop();
+  });
+
+  it("a change to a message not in memory is written to the phone's copy, not shown out of place", async () => {
+    await savedHistory();
+    const m = await open();
+    m.receive({...message(10), body: 'edited', editedAt: at(600)});
+    await flush();
+    expect(m.thread('c1').list.some(x => x.id === 'm-10')).toBe(false);
+    expect(JSON.parse((await AsyncStorage.getItem(P + 'thread.c1.0'))!)[10]).toMatchObject({
+      body: 'edited',
+    });
     m.stop();
   });
 });

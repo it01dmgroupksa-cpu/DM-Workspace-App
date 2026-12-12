@@ -182,11 +182,12 @@ describe('saving chats on the phone', () => {
     await flush();
     expect(written()).toEqual([]);
 
-    // A new message in c1: the chat list and c1's messages; c2 stays as it is.
+    // A new message in c1: the chat list and c1's newest chunk (and its manifest); c2 stays
+    // as it is.
     m.receive(msg('c1', 'omar@dm.sa', 3));
     await jest.advanceTimersByTimeAsync(3000);
     await flush();
-    expect(written()).toEqual(['chats', 'thread.c1']);
+    expect(written()).toEqual(['chats', 'thread.c1', 'thread.c1.0']);
 
     // Typing and last seen only redraw.
     setItem.mockClear();
@@ -204,7 +205,7 @@ describe('saving chats on the phone', () => {
     m.receive(msg('c2', 'mona@dm.sa', 4));
     appStateChange('background');
     await flush();
-    expect(written()).toEqual(['chats', 'thread.c2']);
+    expect(written()).toEqual(['chats', 'thread.c2', 'thread.c2.0']);
     m.stop();
   });
 

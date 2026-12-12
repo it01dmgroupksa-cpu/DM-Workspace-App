@@ -354,8 +354,17 @@ export function createMessenger(me: string, render: () => void) {
       !known &&
       (!c.last ||
         (c.last.id !== m.id && new Date(m.createdAt) >= new Date(c.last.at)));
+    // A change to a message this chat doesn't hold in memory (older history saved on the
+    // phone), or while older history is on screen (that list isn't saved): the phone's saved
+    // copy is changed where it is. Nothing happens when the phone doesn't have it.
+    if (!known || th.newer) chatCache.patch(m.conversationId, m);
+    // Older than everything loaded, with more history before it: an edit, reaction or deletion
+    // of a message not shown, not a new one. It isn't put in the middle of nowhere.
+    const first = th.list.find(x => !x.pending && !x.failed);
+    const older =
+      !known && th.loaded && th.more && !!first && new Date(m.createdAt) < new Date(first.createdAt);
     // While older history is on screen, a new message waits for "jump to latest".
-    if (known || !th.newer) upsert(m);
+    if ((known || !th.newer) && !older) upsert(m);
     refreshPinned(m);
     if (
       !c.last ||
@@ -940,6 +949,9 @@ export function createMessenger(me: string, render: () => void) {
       }
       for (const id of [...convs.keys()]) if (!seen.has(id)) convs.delete(id);
       for (const [id, th] of threads) if (id !== state.active) th.stale = true;
+      // The change log couldn't bring the phone up to date: saved history may hold edits and
+      // deletions never heard of. Each chat keeps only what the panel gives it from now on.
+      if (reset) await chatCache.reset();
       // The open chat: edits, reactions and deletions made while the connection was down.
       if (state.active) await refreshThread(state.active);
       if (state.active) loadPins(state.active);
@@ -1206,6 +1218,19 @@ export function createMessenger(me: string, render: () => void) {
     };
     bump();
     try {
+      // Scrolling back: what the phone saved comes first; the server only once it has nothing
+      // older. The list stays at its live end (as with a page from the server).
+      if (mode === 'older' && edge) {
+        const shown = new Set(th.list.map(m => m.id));
+        const saved = (await chatCache.loadOlder(id, edge.id, edge.createdAt)).filter(
+          m => !hidden.has(m.id) && !shown.has(m.id),
+        );
+        if (saved.length && threads.get(id) === th) {
+          th.list = saved.concat(th.list).sort(byTime);
+          th.more = true;
+          return true;
+        }
+      }
       const result = await relay('messages.list', {
         conversationId: id,
         ...(mode === 'older' && cursor ? {before: cursor} : {}),
@@ -2167,6 +2192,7 @@ export function createMessenger(me: string, render: () => void) {
     mergeConv(conversation);
     if (change.clear) {
       threads.delete(id);
+      await chatCache.drop(id); // its saved history goes too
       await loadMessages(id);
     }
     bump();
