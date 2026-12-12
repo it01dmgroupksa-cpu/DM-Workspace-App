@@ -799,6 +799,157 @@ describe('the chat cache on the phone, in chunks', () => {
     expect((await read('thread.c1.0'))[50].body).toBe('edited');
   });
 
+  // A save of c1's list with the change number, as store.tsx asks for it.
+  const saveAt = (
+    cache: ReturnType<typeof createChatCache>,
+    list: Message[],
+    seq: number,
+    writeSeq = true,
+  ) =>
+    cache.save({
+      convs: convsOf(['c1']),
+      threads: new Map([['c1', list]]),
+      chats: true,
+      people: () => [],
+      seq,
+      writeSeq,
+    });
+  // Fails writes to the keys chosen while `on` is true (a full store).
+  function failingWrites(fails: (key: string) => boolean) {
+    const state = {on: true};
+    setItem.mockImplementation(async (key: string, value: string) => {
+      if (state.on && fails(key)) throw new Error('database or disk is full');
+      await AsyncStorage.multiSet([[key, value]]);
+    });
+    return state;
+  }
+
+  it("a chunk that can't be written: no change number, no stamp, and the next save writes it", async () => {
+    const cache = createChatCache(ME, Infinity);
+    const list = range('c1', 0, 150);
+    await saveAt(cache, list, 5);
+    const manifest = await read('thread.c1');
+    const failing = failingWrites(key => key.endsWith('thread.c1.1'));
+    const next = [...list, message('c1', 150)];
+    await saveAt(cache, next, 7);
+    expect(await read('seq')).toBe(5); // not past the chunk that isn't on the phone
+    expect((await read('chats')).upTo).toEqual({c1: 5});
+    expect(ids(await read('thread.c1.1'))).toEqual(ids(range('c1', 100, 150)));
+    expect(await read('thread.c1')).toEqual(manifest); // still names what the phone has
+    // The store wrote nothing else meanwhile and asks again with the same list (and, having
+    // noted 7 as saved, without asking for the number).
+    failing.on = false;
+    setItem.mockClear();
+    await saveAt(cache, next, 7, false);
+    expect(chunksWritten('c1')).toEqual(['thread.c1.1']);
+    expect(ids(await read('thread.c1.1'))).toEqual(ids(range('c1', 100, 151)));
+    expect((await read('thread.c1')).chunks[1].last).toBe(at(150));
+    expect((await read('chats')).upTo).toEqual({c1: 7});
+    expect(await read('seq')).toBe(7);
+  });
+
+  it("a new chunk that can't be written isn't named by the manifest", async () => {
+    const cache = createChatCache(ME, Infinity);
+    const list = range('c1', 0, 100);
+    await saveAt(cache, list, 5);
+    const failing = failingWrites(key => key.endsWith('thread.c1.1'));
+    const next = [...list, message('c1', 100)];
+    await saveAt(cache, next, 7);
+    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['0']);
+    expect(await read('thread.c1.1')).toBeNull();
+    expect(await read('seq')).toBe(5);
+    failing.on = false;
+    await saveAt(cache, next, 8);
+    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['0', '1']);
+    expect(ids(await read('thread.c1.1'))).toEqual(['c1-m100']);
+    expect(await read('seq')).toBe(8);
+  });
+
+  it("the chat list that can't be written: no change number, and the next save writes both", async () => {
+    const cache = createChatCache(ME, Infinity);
+    const list = range('c1', 0, 50);
+    await saveAt(cache, list, 5);
+    const failing = failingWrites(key => key.endsWith('.chats'));
+    await saveAt(cache, [...list, message('c1', 50)], 7);
+    expect(await read('seq')).toBe(5);
+    expect((await read('chats')).upTo).toEqual({c1: 5});
+    failing.on = false;
+    await cache.save({
+      convs: convsOf(['c1']),
+      threads: new Map([['c1', [...list, message('c1', 50)]]]),
+      chats: false, // nothing new for the list: written again all the same
+      people: () => [],
+      seq: 7,
+      writeSeq: false,
+    });
+    expect((await read('chats')).upTo).toEqual({c1: 7});
+    expect(await read('seq')).toBe(7);
+  });
+
+  it('a save stopped by a seal that fails: the same as a failed write', async () => {
+    const box = require('../src/messenger/box');
+    const original = box.seal;
+    const cache = createChatCache(ME, Infinity);
+    const list = range('c1', 0, 150);
+    await saveAt(cache, list, 5);
+    let refuse = true;
+    jest.spyOn(box, 'seal').mockImplementation(async (text: any) => {
+      if (refuse && String(text).includes('c1-m150')) throw new Error('Keystore refused');
+      return original(text);
+    });
+    const next = [...list, message('c1', 150)];
+    await expect(saveAt(cache, next, 7)).resolves.toBeUndefined(); // never rejects
+    expect(await read('seq')).toBe(5);
+    expect((await read('chats')).upTo).toEqual({c1: 5});
+    expect(ids(await read('thread.c1.1'))).toEqual(ids(range('c1', 100, 150)));
+    refuse = false;
+    setItem.mockClear();
+    await saveAt(cache, next, 7, false);
+    expect(chunksWritten('c1')).toEqual(['thread.c1.1']);
+    expect(ids(await read('thread.c1.1'))).toEqual(ids(range('c1', 100, 151)));
+    expect((await read('chats')).upTo).toEqual({c1: 7});
+    expect(await read('seq')).toBe(7);
+  });
+
+  it("a patch that can't be written drops that chunk and the older ones", async () => {
+    const cache = createChatCache(ME, Infinity);
+    await saveAt(cache, range('c1', 0, 250), 5);
+    failingWrites(key => key.endsWith('thread.c1.1'));
+    await cache.patch('c1', {...message('c1', 150), body: 'edited'});
+    expect(await read('thread.c1.0')).toBeNull();
+    expect(await read('thread.c1.1')).toBeNull(); // never its old text after the number moves
+    await cache.save({
+      convs: convsOf(['c1']),
+      threads: new Map([['c1', null]]),
+      chats: true,
+      people: () => [],
+      seq: 9,
+      writeSeq: true,
+    });
+    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['2']);
+  });
+
+  it('a copy from before chunks has no stamp, whatever the chat list says', async () => {
+    await AsyncStorage.setItem(
+      P + 'chats',
+      JSON.stringify({
+        conversations: [{...conv, id: 'c1'}, {...conv, id: 'c2'}],
+        people: [],
+        threads: ['c1', 'c2'],
+        upTo: {c1: 50, c2: 50},
+      }),
+    );
+    await AsyncStorage.setItem(P + 'thread.c1', JSON.stringify(range('c1', 0, 80)));
+    await AsyncStorage.setItem(
+      P + 'thread.c2',
+      JSON.stringify({chunks: [{id: '0', first: at(0), last: at(9)}]}),
+    );
+    await AsyncStorage.setItem(P + 'thread.c2.0', JSON.stringify(range('c2', 0, 10)));
+    const loaded = await createChatCache(ME, Infinity).load();
+    expect(loaded!.upTo.has('c1')).toBe(false);
+    expect(loaded!.upTo.get('c2')).toBe(50);
+  });
+
   it('a list that reaches into the newest chunk keeps the older chunks', async () => {
     const cache = createChatCache(ME, Infinity);
     await save(cache, {c1: range('c1', 0, 250)});

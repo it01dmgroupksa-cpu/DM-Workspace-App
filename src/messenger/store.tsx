@@ -115,9 +115,13 @@ const SINCE_RETRY = 30 * 60_000;
 // Every this many 5-minute checks (about hourly), the full catch-up instead of the exact one.
 const FULL_EVERY = 12;
 // The panel failing on its side (a 5xx) reaches the app through the ERP relay as this message
-// (status 417): worth retrying, not a refusal.
+// (status 417): worth retrying, not a refusal, at first. It covers lasting faults too (a bad row
+// in the change log the stream's replay can't get past either): this many in a row with a
+// network, or failing this long since the first, and it counts as a refusal.
 const relayedServerError = (error: any) =>
   /^The ERPNext operation could not be completed\.?$/.test(String(error?.message || '').trim());
+const RELAYED_TRIES = 3;
+const RELAYED_FOR = 15 * 60_000;
 export const stepDelay = (steps: number[], n: number) =>
   steps[Math.max(0, Math.min(n, steps.length - 1))] * (0.5 + Math.random() * 0.5);
 
@@ -811,10 +815,29 @@ export function createMessenger(me: string, render: () => void) {
       queueConv(d.conversationId, true);
       streamSeq(d.seq, true);
     });
-    // The panel can't resume from the number given (too far behind, or past its newest).
+    // The panel can't replay from the number given on the stream: more than it replays at
+    // once (after a long time away, say), or its log can't. This stream ends (its live numbers
+    // would pass what is missing), the exact catch-up runs from lastSeq (it goes much further),
+    // and a new stream resumes from where that got to. Only changes.since itself saying reset,
+    // or refusing, runs the full catch-up that drops saved history; a catch-up that fails
+    // tries again as after a drop.
     source.addEventListener('reset', () => {
-      needFull = true;
-      resync();
+      if (stream !== source) return;
+      endStream('reset');
+      streamUp = false;
+      state.recovering = true;
+      if (!grace)
+        grace = setTimeout(() => {
+          grace = null;
+          setConnection();
+        }, QUIET_RECONNECT);
+      const from = lastSeq;
+      resync().then(caught => {
+        if (closed || !state.foreground || mine !== attempt) return;
+        // Caught up (or moved on): resume after the newest applied. Otherwise, later.
+        if (caught && (sinceDone || lastSeq !== from)) connect();
+        else reconnectLater();
+      });
     });
     source.addEventListener('call', e => {
       const call = data(e).call;
@@ -889,6 +912,10 @@ export function createMessenger(me: string, render: () => void) {
   // When an older ERP relay refused changes.since: full catch-ups only, for SINCE_RETRY.
   let sinceRefusedAt = 0;
   const sinceRefused = () => !!sinceRefusedAt && Date.now() - sinceRefusedAt < SINCE_RETRY;
+  // changes.since failing on the panel's side (relayed), in a row with a network, and when the
+  // first of them was: cleared by any answer.
+  let relayedFails = 0;
+  let relayedFirstAt = 0;
   // With a change number, only what changed after it (catchUpSince); without one, or when
   // the panel can't answer that way, the full catch-up. quiet: no "Syncing messages".
   function resync(quiet = false): Promise<boolean> {
@@ -932,11 +959,22 @@ export function createMessenger(me: string, render: () => void) {
           page = await relay<ChangesPage>('changes.since', {after});
         } catch (error) {
           // No network, a timeout, the panel busy: the next catch-up tries again from lastSeq
-          // (and the stream resumes from it). Only a refusal means the full catch-up.
-          if (transient(error) || relayedServerError(error)) return false;
+          // (and the stream resumes from it). Only a refusal means the full catch-up, and the
+          // panel failing again and again (RELAYED_TRIES, RELAYED_FOR) counts as one.
+          if (relayedServerError(error)) {
+            if (!network) return false;
+            relayedFails += 1;
+            if (!relayedFirstAt) relayedFirstAt = Date.now();
+            if (relayedFails < RELAYED_TRIES && Date.now() - relayedFirstAt < RELAYED_FOR)
+              return false;
+          } else if (transient(error)) return false;
+          relayedFails = 0;
+          relayedFirstAt = 0;
           sinceRefusedAt = Date.now();
           return catchUp();
         }
+        relayedFails = 0;
+        relayedFirstAt = 0;
         if (!page || page.reset || !Array.isArray(page.changes)) {
           if (!page?.reset) sinceRefusedAt = Date.now(); // not an answer this app knows
           return catchUp(!!page?.reset);
@@ -985,8 +1023,10 @@ export function createMessenger(me: string, render: () => void) {
       // history may hold edits and deletions never heard of. Each chat keeps only what the
       // panel gives it from now on.
       if (!verified) await chatCache.reset();
-      // The open chat: edits, reactions and deletions made while the connection was down.
-      if (state.active) await refreshThread(state.active);
+      // The open chat: edits, reactions and deletions made while the connection was down. When
+      // changes were skipped and it can't be reloaded, its list may miss some: stale.
+      const active = state.active;
+      if (active && !(await refreshThread(active)) && !verified) staleAgain(active);
       if (state.active) loadPins(state.active);
       if (state.limits.callsEnabled) await syncCalls();
       noteSeq(seq);
