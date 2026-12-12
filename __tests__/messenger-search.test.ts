@@ -12,6 +12,7 @@ import {
   newer,
   normalize,
   older,
+  searchCached,
   searchName,
   snippet,
 } from '../src/messenger/search';
@@ -171,5 +172,46 @@ describe('stepping through the matches', () => {
     expect(counter(0, 17)).toBe('1 of 17');
     expect(counter(2, 17)).toBe('3 of 17');
     expect(counter(-1, 0)).toBe('No results');
+  });
+});
+
+// What is saved on the phone, read a chunk at a time by the chat cache.
+const chunks = (...lists: Message[][]): AsyncIterable<Message[]> => ({
+  async *[Symbol.asyncIterator]() {
+    for (const l of lists) yield l;
+  },
+});
+describe('searching what is saved on the phone', () => {
+  const at = (h: number) => `2026-12-01T${String(h).padStart(2, '0')}:00:00.000Z`;
+  it('finds matches across chunks, newest first, with the same rules as the memory search', async () => {
+    const found = await searchCached(
+      chunks(
+        [msg({id: 'a', body: 'Report one', createdAt: at(8)}), msg({id: 'gone', body: 'report', deleted: true as any, createdAt: at(9)})],
+        [msg({id: 'b', body: 'the REPORT', createdAt: at(11)}), msg({id: 'v', kind: 'voice', body: 'report', createdAt: at(12)}), msg({id: 'n', kind: 'system', body: 'report', createdAt: at(13)})],
+        [msg({id: 'c', kind: 'file', file: {name: 'Budget-Report.pdf', size: 1, mime: 'x', url: 'u'} as any, createdAt: at(10)})],
+      ),
+      'report',
+    );
+    expect(found.map(m => m.id)).toEqual(['b', 'c', 'a']);
+  });
+  it('folds Arabic marks, and finds nothing for a short query', async () => {
+    const list = [msg({id: 'ar', body: 'وصلت المُدِيرَة'})];
+    expect((await searchCached(chunks(list), 'مديره')).map(m => m.id)).toEqual(['ar']);
+    expect(await searchCached(chunks(list), 'م')).toEqual([]);
+    expect(await searchCached(chunks(list), '  ')).toEqual([]);
+  });
+  it('stops reading once the limit is found', async () => {
+    let read = 0;
+    const source: AsyncIterable<Message[]> = {
+      async *[Symbol.asyncIterator]() {
+        for (let i = 0; i < 10; i++) {
+          read++;
+          yield [msg({id: `m${i}a`, body: 'report', createdAt: at(i + 1)}), msg({id: `m${i}b`, body: 'report', createdAt: at(i + 1)})];
+        }
+      },
+    };
+    const found = await searchCached(source, 'report', 5);
+    expect(found).toHaveLength(5);
+    expect(read).toBe(3);
   });
 });

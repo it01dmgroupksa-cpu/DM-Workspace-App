@@ -949,10 +949,11 @@ export function createChatCache(user: string, budget = storeBudget()) {
   }
 
   // Every saved message, a chunk at a time (newest chunk first in each chat, busiest chat
-  // first), read from the phone: for searching all chats. Holds one chunk at a time.
-  function allMessages(): AsyncIterable<Message[]> {
+  // first), read from the phone: for searching all chats (or just chat `only`). Holds one chunk at a time.
+  function allMessages(only?: string): AsyncIterable<Message[]> {
     const jobs: [string, string][] = [];
     for (const id of [...new Set([...saved, ...chats.keys()])]) {
+      if (only && id !== only) continue;
       const chat = chats.get(id);
       if (!chat) continue;
       for (let i = chat.chunks.length - 1; i >= 0; i--) jobs.push([id, chat.chunks[i].id]);

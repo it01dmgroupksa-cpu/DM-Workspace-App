@@ -43,6 +43,8 @@ const mockMessenger: any = {
   thread: () => mockThread,
   isBlocked: () => false,
   blockedCount: () => 0,
+  // The chat's messages saved on this phone (read from disk), newest first.
+  searchSaved: jest.fn(async (_query: string, _id?: string) => [] as any[]),
   peopleVersion: () => 1,
   draftOf: () => '',
   setDraft: jest.fn(),
@@ -207,6 +209,31 @@ describe('searching a chat', () => {
     expect(label('Newer match').props.disabled).toBe(true);
     await press(label('Older match'));
     expect(texts()).toContain('2 of 3');
+  });
+
+  it('adds the chat’s saved history that is not loaded, once each, before the panel answers', async () => {
+    const saved = (id: string, body: string, createdAt: string) => msg({id, sender: SARA, body, createdAt});
+    // One far back that the panel has too, and one only this phone has.
+    mockMessenger.searchSaved.mockImplementation(async () => [
+      saved('old1', 'the first report', '2026-10-01T08:00:00.000Z'),
+      saved('disk1', 'an older report', '2026-09-01T08:00:00.000Z'),
+      saved('m4', 'stale copy of the report', at(11)),
+    ]);
+    await press(label('Search this chat'));
+    await type('report');
+    expect(mockMessenger.searchSaved).toHaveBeenCalledWith('report', 'd1');
+    expect(texts()).toContain('1 of 5');
+    mockMessenger.searchSaved.mockImplementation(async () => []);
+  });
+
+  it('shows the saved history when offline', async () => {
+    mockMessenger.state.connection = 'offline';
+    mockMessenger.searchSaved.mockImplementation(async () => [msg({id: 'disk1', sender: SARA, body: 'an older report', createdAt: '2026-09-01T08:00:00.000Z'})]);
+    await press(label('Search this chat'));
+    await type('report');
+    expect(texts()).toContain('1 of 4');
+    expect(texts()).toContain('Showing messages on this phone');
+    mockMessenger.searchSaved.mockImplementation(async () => []);
   });
 
   it('says so when the panel can’t be asked, and shows nothing found as "No results"', async () => {

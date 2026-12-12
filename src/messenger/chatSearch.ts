@@ -70,6 +70,17 @@ export function useChatSearch({
     () => (query ? localHits(list, query, m => blocked(m.sender)) : (NO_HITS as Message[])),
     [list, query, blocked],
   );
+  // This chat's messages saved on the phone (read from disk, so also history not loaded).
+  const [saved, setSaved] = useState<{query: string; id: string; list: Message[]} | null>(null);
+  useEffect(() => {
+    if (!query) return;
+    let live = true;
+    messenger.searchSaved(query, id).then(list => live && setSaved({query, id, list}));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, id]);
   const answered = !!query && server?.query === query;
   useEffect(() => {
     if (!query || !online || answered) return;
@@ -84,14 +95,19 @@ export function useChatSearch({
 
   const hits = useMemo(() => {
     if (!query) return NO_HITS;
-    if (!answered) return local;
     // The phone's copy decides for a message it has (edited, deleted, from someone blocked).
     const onPhone = new Set(list.map(m => m.id));
-    return mergeHits<Hit>(
-      local,
-      server!.hits.filter(h => !onPhone.has(h.id) && !blocked(h.sender)),
-    );
-  }, [query, answered, local, server, list, blocked]);
+    const fromServer = answered
+      ? server!.hits.filter(h => !onPhone.has(h.id) && !blocked(h.sender))
+      : [];
+    // Saved on the phone but not loaded: the panel's version wins when it has it too.
+    const fromDisk =
+      saved && saved.query === query && saved.id === id
+        ? saved.list.filter(m => !onPhone.has(m.id) && !blocked(m.sender))
+        : [];
+    if (!fromServer.length && !fromDisk.length) return local;
+    return mergeHits<Hit>(local, mergeHits<Hit>(fromServer, fromDisk));
+  }, [query, answered, local, server, saved, id, list, blocked]);
   const ids = useMemo(() => hits.map(h => h.id), [hits]);
   const index = current ? ids.indexOf(current) : -1;
 
