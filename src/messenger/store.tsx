@@ -74,7 +74,7 @@ type Thread = {
 };
 // {around}: a window around one message (search, quotes). {after}: the page that starts
 // right after a moment (the first unread message, from the chat's read position).
-type Mode = 'latest' | 'older' | 'newer' | {around: string} | {after: string};
+type Mode = 'latest' | 'older' | 'newer' | {around: string; at?: string} | {after: string};
 // The largest message id: a cursor at a moment with this id skips messages at that very time.
 const LAST_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
 const byTime = (a: Message, b: Message) =>
@@ -1349,8 +1349,16 @@ export function createMessenger(me: string, render: () => void) {
       // a window of older history (never saved as the live list), also offline. The server's
       // page then adds to it when it answers.
       let fromPhone = false;
-      if (typeof mode === 'object' && 'around' in mode) {
-        const saved = (await chatCache.around(id, mode.around)).filter(m => !hidden.has(m.id));
+      // With the message's time only its chunk is read; without it the phone is read only
+      // offline (every chunk may be), online the server is asked at once.
+      if (
+        typeof mode === 'object' &&
+        'around' in mode &&
+        (mode.at || state.connection !== 'online')
+      ) {
+        const saved = (await chatCache.around(id, mode.around, mode.at)).filter(
+          m => !hidden.has(m.id),
+        );
         if (saved.length && threads.get(id) === th) {
           th.list = saved;
           th.gen = (th.gen || 0) + 1;
@@ -1374,7 +1382,8 @@ export function createMessenger(me: string, render: () => void) {
       if (result.conversation) mergeConv(result.conversation);
       if (fromPhone) {
         result.messages.forEach(upsert);
-        th.more = result.more;
+        // The phone may hold older chunks than its window: scrolling back reaches them.
+        th.more = true;
         th.newer = !!result.newer;
       } else if (mode === 'older' || mode === 'newer') {
         result.messages.forEach(upsert);
@@ -1391,7 +1400,7 @@ export function createMessenger(me: string, render: () => void) {
       th.loaded = true;
       return true;
     } catch (error: any) {
-      // The phone's fromPhone is shown already: offline, that is the answer.
+      // The phone's window is shown already: offline, that is the answer.
       if (typeof mode === 'object' && 'around' in mode && th.newer && th.list.some(m => m.id === mode.around))
         return true;
       state.error = error.message;
