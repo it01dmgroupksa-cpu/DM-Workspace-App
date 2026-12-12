@@ -609,6 +609,53 @@ describe('saved history and the full catch-up', () => {
     m.stop();
   });
 
+  it('going offline starts the count of panel failures again', async () => {
+    const NetInfo = require('@react-native-community/netinfo');
+    since = () => {
+      throw relayed();
+    };
+    const m = await started(); // 1
+    await m.resync(); // 2
+    const report = (NetInfo.addEventListener as jest.Mock<any>).mock.calls.at(-1)![0] as (
+      info: any,
+    ) => void;
+    report({isConnected: false, isInternetReachable: false, type: 'none'});
+    report({isConnected: true, isInternetReachable: true, type: 'wifi'}); // its catch-up: 1
+    await jest.advanceTimersByTimeAsync(0);
+    await m.resync(); // 2
+    expect(calls('changes.since')).toHaveLength(4);
+    expect(calls('conversations.list')).toHaveLength(0);
+    await m.resync(); // 3 in a row
+    expect(calls('conversations.list')).toHaveLength(1);
+    m.stop();
+  });
+
+  it('going to the background starts the count of panel failures again', async () => {
+    let appStateChange: (state: string) => void = () => {};
+    // The React Native mock's own jest.fn: its implementation is put back afterwards.
+    const listen = AppState.addEventListener as unknown as jest.Mock<any>;
+    const before = listen.getMockImplementation();
+    listen.mockImplementation((_: string, fn: (state: string) => void) => {
+      appStateChange = fn;
+      return {remove: () => {}};
+    });
+    since = () => {
+      throw relayed();
+    };
+    const m = await started(); // 1
+    await m.resync(); // 2
+    appStateChange('background');
+    appStateChange('active'); // its catch-up: 1
+    await jest.advanceTimersByTimeAsync(0);
+    await m.resync(); // 2
+    expect(calls('changes.since')).toHaveLength(4);
+    expect(calls('conversations.list')).toHaveLength(0);
+    await m.resync(); // 3 in a row
+    expect(calls('conversations.list')).toHaveLength(1);
+    m.stop();
+    listen.mockImplementation(before ?? (() => ({remove: () => {}})));
+  });
+
   it('a reset on the stream after a long time away: the exact catch-up, saved history kept', async () => {
     const m = createMessenger(ME, () => {});
     await m.start();
