@@ -105,6 +105,16 @@ const RECONNECT_STEPS = [1_000, 5_000, 10_000, 20_000, 40_000, 60_000];
 const POLL_STEPS = [5_000, 10_000, 20_000, 40_000, 60_000];
 // One catch-up reads at most this many pages of changes (500 each); the next one goes on.
 const CHANGE_PAGES = 40;
+// Stream changes that name a chat are gathered this long, then asked for together; a failed
+// round tries again after FLUSH_RETRY.
+const FLUSH_AFTER = 250;
+const FLUSH_RETRY = 5_000;
+// Tries in a row (with a network) before a chat that won't answer is left for later.
+const CONV_TRIES = 3;
+// A relay that refused changes.since is asked again after this long.
+const SINCE_RETRY = 30 * 60_000;
+// Every this many 5-minute checks (about hourly), the full catch-up instead of the exact one.
+const FULL_EVERY = 12;
 export const stepDelay = (steps: number[], n: number) =>
   steps[Math.max(0, Math.min(n, steps.length - 1))] * (0.5 + Math.random() * 0.5);
 
@@ -208,8 +218,10 @@ export function createMessenger(me: string, render: () => void) {
         saveChats();
       }, 2500);
   }
-  // A change was applied: its number moves lastSeq on, never back. It is saved with the chats
-  // (saveChats, a moment later, and at once when the app leaves), so never ahead of them.
+  // A change was applied: its number moves lastSeq on, never back. It is written in the same
+  // save as the chats (saveChats: a moment later, and at once when the app leaves). Chats
+  // restored from the phone still load again when opened (stale), so a saved chat older than
+  // the saved number does no harm.
   function noteSeq(seq?: number) {
     if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq <= lastSeq) return;
     lastSeq = seq;
@@ -455,32 +467,89 @@ export function createMessenger(me: string, render: () => void) {
   // the phone holds them). One request per chat however many changes named it, and kept until
   // it worked, so a change that met no network is not lost.
   const convChanges = new Map<string, boolean>();
+  // Failed tries in a row per chat (with a network): after CONV_TRIES the chat is left stale
+  // (it loads again when opened) so one chat can't hold every catch-up on the same page.
+  const convFailures = new Map<string, number>();
   function queueConv(id: string, reload: boolean) {
     convChanges.set(id, reload || !!convChanges.get(id));
   }
-  // Whether every queued chat was reached.
-  async function applyConvs() {
+  // Whether every queued chat was reached. One run at a time: a run waits for the one before,
+  // so "done" never counts a chat another run is still asking for.
+  let convsRun: Promise<unknown> = Promise.resolve();
+  function applyConvs(): Promise<boolean> {
+    const run = convsRun.then(drainConvs);
+    convsRun = run.catch(() => {});
+    return run;
+  }
+  async function drainConvs() {
     const owed = [...convChanges];
     convChanges.clear();
+    let gone = false;
     const done = await Promise.all(
       owed.map(async ([id, reload]) => {
-        if ((await refreshConv(id)) === 'offline') {
-          queueConv(id, reload);
-          return false;
+        const result = await refreshConv(id);
+        if (result === 'offline') {
+          const tries = network ? (convFailures.get(id) || 0) + 1 : 0;
+          if (tries < CONV_TRIES) {
+            if (tries) convFailures.set(id, tries);
+            queueConv(id, reload);
+            return false;
+          }
+          // Given up for now: the chat loads again when opened; the next full catch-up
+          // (at most an hour away) brings its row.
+          convFailures.delete(id);
+          const th = threads.get(id);
+          if (th) th.stale = true;
+          return true;
         }
-        if (reload) await reloadThread(id);
+        convFailures.delete(id);
+        // Removed from it, or it was deleted: a full catch-up takes it off the list (not
+        // trusted from this answer alone, which a refused session gives too).
+        if (result === 'gone') gone = true;
+        else if (reload) await reloadThread(id);
         return true;
       }),
     );
+    if (gone) {
+      wantFull = true;
+      resync();
+    }
     return done.every(Boolean);
   }
   // A conversation change (members, a removal, a clear) can change which messages this person
   // sees: a chat the phone holds messages for asks for them again. The open one merges them in
-  // where it is; the others take the latest page.
+  // where it is; the others take the latest page. When that doesn't work the chat is stale: it
+  // loads again when opened.
   async function reloadThread(id: string) {
-    if (!threads.get(id)?.loaded) return;
-    if (id === state.active) await refreshThread(id);
-    else await loadMessages(id);
+    const th = threads.get(id);
+    if (!th?.loaded) return;
+    const ok = id === state.active ? await refreshThread(id) : await loadMessages(id);
+    if (!ok) th.stale = true;
+  }
+  // Numbers from the stream held back while chats it named wait to be asked for (flushConvs):
+  // the newest one is noted once they all were.
+  let heldSeq: number | null = null;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  function streamSeq(seq?: number, queued = false) {
+    if (heldSeq === null && !queued) return noteSeq(seq);
+    if (typeof seq === 'number' && Number.isSafeInteger(seq))
+      heldSeq = Math.max(heldSeq ?? 0, seq);
+    else heldSeq = heldSeq ?? 0;
+    flushSoon(FLUSH_AFTER);
+  }
+  // One short wait gathers a burst (a replay of many read receipts, say) into one request per chat.
+  function flushSoon(ms: number) {
+    if (flushTimer || closed) return;
+    flushTimer = setTimeout(async () => {
+      flushTimer = null;
+      const upTo = heldSeq;
+      if (await applyConvs()) {
+        noteSeq(upTo ?? undefined);
+        // Nothing was held back meanwhile: done. Otherwise the next round notes the rest.
+        if (heldSeq === upTo && !convChanges.size) heldSeq = null;
+        else flushSoon(FLUSH_AFTER);
+      } else if (state.foreground) flushSoon(FLUSH_RETRY);
+    }, ms);
   }
   // One change from the panel's log, in order.
   function applyChange(change: Change) {
@@ -686,21 +755,36 @@ export function createMessenger(me: string, render: () => void) {
       kick(true); // the server is reachable: send what's waiting
     });
     // Numbered changes (seq) count as applied once handled; typing and calls have no number.
+    // Chats they name are asked for together a moment later (streamSeq), and the number moves
+    // on only once that worked.
     source.addEventListener('message', e => {
       const d = data(e);
-      if (d.message) onMessage(keepTranslation(d.message));
-      noteSeq(d.seq);
+      const m: Message | undefined = d.message;
+      if (m?.conversationId && !convs.has(m.conversationId)) {
+        // A chat new to this phone: its row (with its last message) comes from the panel.
+        queueConv(m.conversationId, false);
+        return streamSeq(d.seq, true);
+      }
+      if (m) onMessage(keepTranslation(m));
+      streamSeq(d.seq);
     });
     source.addEventListener('typing', e => onTyping(data(e)));
     source.addEventListener('read', e => {
       const d = data(e);
+      const c = convs.get(d.conversationId);
+      // Someone else read a group: its row is asked for once for the whole burst.
+      if (c && d.user !== me && c.kind !== 'direct') {
+        queueConv(c.id, false);
+        return streamSeq(d.seq, true);
+      }
       onRead(d);
-      noteSeq(d.seq);
+      streamSeq(d.seq);
     });
     source.addEventListener('conversation', e => {
       const d = data(e);
-      if (d.conversationId) queueConv(d.conversationId, true);
-      applyConvs().then(ok => ok && noteSeq(d.seq));
+      if (!d.conversationId) return streamSeq(d.seq);
+      queueConv(d.conversationId, true);
+      streamSeq(d.seq, true);
     });
     // The panel can't resume from the number given (too far behind, or past its newest).
     source.addEventListener('reset', () => {
@@ -772,17 +856,22 @@ export function createMessenger(me: string, render: () => void) {
   // The panel said its log can't bring this phone up to date: the next catch-up is the full
   // one, and lastSeq starts again from its number.
   let needFull = false;
-  // An older ERP relay without changes.since: full catch-ups only, until the app restarts.
-  let sinceRefused = false;
+  // A full catch-up without a reset is wanted (a chat came back gone, the hourly check).
+  let wantFull = false;
+  // When an older ERP relay refused changes.since: full catch-ups only, for SINCE_RETRY.
+  let sinceRefusedAt = 0;
+  const sinceRefused = () => !!sinceRefusedAt && Date.now() - sinceRefusedAt < SINCE_RETRY;
   // With a change number, only what changed after it (catchUpSince); without one, or when
   // the panel can't answer that way, the full catch-up. quiet: no "Syncing messages".
   function resync(quiet = false): Promise<boolean> {
     // One catch-up at a time; a second request joins the one running (or, when a full one is
     // owed, follows it).
-    if (resyncing) return needFull ? resyncing.then(() => resync(quiet)) : resyncing;
-    const full = needFull || lastSeq <= 0 || sinceRefused;
+    if (resyncing)
+      return needFull || wantFull ? resyncing.then(() => resync(quiet)) : resyncing;
+    const full = needFull || wantFull || lastSeq <= 0 || sinceRefused();
     const reset = needFull;
     needFull = false;
+    wantFull = false;
     if (full || !quiet) {
       state.syncing = true;
       render();
@@ -792,6 +881,8 @@ export function createMessenger(me: string, render: () => void) {
       state.syncing = false;
       state.recovering = false;
       bump();
+      // Stream numbers held back for chats this may have reached: note them now.
+      if (heldSeq !== null) flushSoon(0);
     });
     return resyncing;
   }
@@ -807,11 +898,11 @@ export function createMessenger(me: string, render: () => void) {
         try {
           page = await relay<ChangesPage>('changes.since', {after});
         } catch (error) {
-          if (!transient(error)) sinceRefused = true;
+          if (!transient(error)) sinceRefusedAt = Date.now();
           return catchUp();
         }
         if (!page || page.reset || !Array.isArray(page.changes)) {
-          if (!page?.reset) sinceRefused = true; // not an answer this app knows
+          if (!page?.reset) sinceRefusedAt = Date.now(); // not an answer this app knows
           return catchUp(!!page?.reset);
         }
         for (const change of page.changes) applyChange(change);
@@ -937,8 +1028,12 @@ export function createMessenger(me: string, render: () => void) {
     }
   });
   // Now and then, compare everything with the server in case an event was missed.
+  // About hourly it is the full catch-up, a backstop for anything the change log can't say.
+  let reconciles = 0;
   const reconcile = setInterval(() => {
-    if (state.foreground && streamUp) resync();
+    if (!state.foreground || !streamUp) return;
+    if (++reconciles % FULL_EVERY === 0) wantFull = true;
+    resync();
   }, 5 * 60_000);
 
   // ---------- actions ----------
@@ -1181,18 +1276,18 @@ export function createMessenger(me: string, render: () => void) {
   // fetched again and merged by id. Pages loaded further up, or a window of older history,
   // are fetched again too, at most once a minute and a few pages at most (polling runs every
   // 5 seconds while the live connection is failing).
-  async function refreshThread(id: string) {
+  async function refreshThread(id: string): Promise<boolean> {
     const th = thread(id);
-    if (th.loading) return;
+    if (th.loading) return false;
     const settled = () => th.list.filter(m => !m.pending && !m.failed);
-    if (!th.loaded || th.stale || !settled().length) return void (await loadMessages(id));
+    if (!th.loaded || th.stale || !settled().length) return loadMessages(id);
     const gen = th.gen;
     const moved = () => threads.get(id) !== th || th.gen !== gen || th.loading;
     try {
       let stop = Infinity; // where the latest page starts
       if (!th.newer) {
         const page = await relay('messages.list', {conversationId: id});
-        if (moved() || th.newer) return;
+        if (moved() || th.newer) return true;
         mergePeople(page.people);
         if (page.conversation) mergeConv(page.conversation);
         const known = settled();
@@ -1210,21 +1305,21 @@ export function createMessenger(me: string, render: () => void) {
             showQueued(id);
           }
           bump();
-          return;
+          return true;
         }
         mergePage(id, page.messages, stop, Infinity);
         bump();
       }
-      if (Date.now() - (th.checkedAt || 0) < 60_000) return;
+      if (Date.now() - (th.checkedAt || 0) < 60_000) return true;
       th.checkedAt = Date.now();
       const known = settled().filter(m => th.newer || +new Date(m.createdAt) < stop);
-      if (!known.length) return;
+      if (!known.length) return true;
       const end = th.newer ? +new Date(known[known.length - 1].createdAt) : stop;
       let after = {at: cursorOf(known[0]).at, id: '00000000-0000-0000-0000-000000000000'};
       let from = +new Date(known[0].createdAt) - 1;
       for (let n = 0; n < 4 && from < end; n++) {
         const page = await relay('messages.list', {conversationId: id, after});
-        if (moved()) return;
+        if (moved()) return true;
         mergePeople(page.people);
         const last: Message | undefined = page.messages[page.messages.length - 1];
         mergePage(id, page.messages, from, page.newer && last ? +new Date(last.createdAt) : Infinity);
@@ -1232,14 +1327,15 @@ export function createMessenger(me: string, render: () => void) {
         if (!page.newer || !last) {
           if (th.newer) showQueued(id); // reached the live end
           th.newer = false;
-          return;
+          return true;
         }
         after = cursorOf(last);
         from = +new Date(last.createdAt);
       }
     } catch {
-      /* the next catch-up tries again */
+      return false; // the next catch-up tries again
     }
+    return true;
   }
   // Sending: the message shows at once and is saved in the outgoing queue before any
   // network attempt. Every attempt uses the same clientId; the server answers a repeat with
@@ -2166,6 +2262,7 @@ export function createMessenger(me: string, render: () => void) {
     clearInterval(linkTimer);
     offSignOut();
     if (bootTimer) clearTimeout(bootTimer);
+    if (flushTimer) clearTimeout(flushTimer);
     if (outboxTimer) clearTimeout(outboxTimer);
     if (saveTimer) clearTimeout(saveTimer);
     if (draftTimer) {
