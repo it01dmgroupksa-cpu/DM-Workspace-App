@@ -36,6 +36,13 @@ export type Poll = {
 export type MessageLocation = {lat: number; lng: number; accuracy?: number; address?: string};
 // The panel's POLL_LIMITS: checked here first so a poll is never refused after it shows.
 export const POLL_LIMITS = {question: 255, option: 100, minOptions: 2, maxOptions: 12} as const;
+export type LinkPreview = {
+  url: string;
+  title: string;
+  description: string | null;
+  site: string;
+  image: {url: string; expiresAt: string} | null;
+};
 export type Message = {
   id: string;
   conversationId: string;
@@ -61,6 +68,9 @@ export type Message = {
   editedAt?: string | null;
   deleted?: boolean;
   file?: FileInfo | null;
+  // A link preview the panel fetched for the first web address in a text message. Missing on
+  // older messages and older panels: treated as null. image is a signed Messenger file link.
+  link?: LinkPreview | null;
   reply?: {
     id: string;
     sender: string;

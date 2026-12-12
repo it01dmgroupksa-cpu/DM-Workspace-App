@@ -15,6 +15,7 @@ import {
 } from '../format';
 import type {Conversation, FileInfo, Message, Person} from '../types';
 import {RichText} from './RichText';
+import {LinkCard} from './LinkCard';
 import {Highlight} from './Highlight';
 import {SwipeToReply} from './SwipeToReply';
 import {VoicePlayer} from './VoicePlayer';
@@ -592,6 +593,7 @@ const BubbleContent = memo(function BubbleContent({
             ) : shown ? (
               <RichText text={shown} names={mentionNames} meNames={meNames} onHold={hold} match={match} />
             ) : null}
+            {m.link ? <LinkCard link={m.link} mine={mine} onHold={hold} /> : null}
             {m.translation ? (
               <Pressable style={styles.tag} onPress={() => onOriginal(m)} onLongPress={hold} delayLongPress={HOLD}>
                 <Ionicons name="language" size={12} color={BRAND.muted} />
