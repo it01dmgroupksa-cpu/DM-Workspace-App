@@ -25,7 +25,6 @@ import {
   saveDirectoryCache,
   saveDrafts,
   saveOutbox,
-  saveSeq,
   transient,
   wipe,
   type OutItem,
@@ -115,6 +114,10 @@ const CONV_TRIES = 3;
 const SINCE_RETRY = 30 * 60_000;
 // Every this many 5-minute checks (about hourly), the full catch-up instead of the exact one.
 const FULL_EVERY = 12;
+// The panel failing on its side (a 5xx) reaches the app through the ERP relay as this message
+// (status 417): worth retrying, not a refusal.
+const relayedServerError = (error: any) =>
+  /^The ERPNext operation could not be completed\.?$/.test(String(error?.message || '').trim());
 export const stepDelay = (steps: number[], n: number) =>
   steps[Math.max(0, Math.min(n, steps.length - 1))] * (0.5 + Math.random() * 0.5);
 
@@ -237,17 +240,19 @@ export function createMessenger(me: string, render: () => void) {
       if (th.loaded) lists.set(id, th.newer || th.stale ? null : th.list);
     const chats = chatsChanged;
     chatsChanged = false;
+    // The change number as it is now: chats saved from their live list are whole up to it, and
+    // it is written in the same save, after them (never before the chats it covers).
+    const writeSeq = lastSeq !== savedSeq;
+    savedSeq = lastSeq;
     chatCache.save({
       convs,
       threads: lists,
       chats,
       people: users =>
         [...users].map(u => people.get(u)).filter(Boolean) as Person[],
+      seq: lastSeq,
+      writeSeq,
     });
-    if (lastSeq !== savedSeq) {
-      savedSeq = lastSeq;
-      saveSeq(me, lastSeq);
-    }
   }
   // Leaving the app: what waits to be saved is saved now (the phone may stop the app).
   function flushSave() {
@@ -336,16 +341,15 @@ export function createMessenger(me: string, render: () => void) {
     }
     th.list = list;
   }
-  // During the cold-start catch-up the chats it reaches are only gathered (boot): a complete
-  // catch-up makes their restored lists whole again.
-  let behindHeld: Set<string> | null = null;
-  function markBehind(id: string) {
-    if (behindHeld) behindHeld.add(id);
-    else chatCache.behind(id);
-  }
-  // Chats restored at start whose saved copy was at their live end when the change number was
-  // saved: once every change after that number is applied, their lists are whole.
+  // Chats restored at start whose saved copy is whole up to the saved change number (its upTo
+  // stamp): once every change after that number is applied, their lists are whole again. A
+  // chat made stale again meanwhile (a conversation change that couldn't be reloaded) leaves.
   const restoredWhole = new Set<string>();
+  function staleAgain(id: string) {
+    const th = threads.get(id);
+    if (th) th.stale = true;
+    restoredWhole.delete(id);
+  }
   function mergeConv(c: Conversation) {
     convs.set(c.id, {...convs.get(c.id), ...c});
   }
@@ -376,8 +380,6 @@ export function createMessenger(me: string, render: () => void) {
     const first = th.list.find(x => !x.pending && !x.failed);
     const older =
       !known && th.loaded && th.more && !!first && new Date(m.createdAt) < new Date(first.createdAt);
-    // A new message for a chat whose list isn't saved: its saved copy falls behind.
-    if (!known && !older && (!th.loaded || th.stale || th.newer)) markBehind(m.conversationId);
     // While older history is on screen, a new message waits for "jump to latest".
     if ((known || !th.newer) && !older) upsert(m);
     refreshPinned(m);
@@ -522,8 +524,7 @@ export function createMessenger(me: string, render: () => void) {
           // Given up for now: the chat loads again when opened; the next full catch-up
           // (at most an hour away) brings its row.
           convFailures.delete(id);
-          const th = threads.get(id);
-          if (th) th.stale = true;
+          staleAgain(id);
           return true;
         }
         convFailures.delete(id);
@@ -548,7 +549,7 @@ export function createMessenger(me: string, render: () => void) {
     const th = threads.get(id);
     if (!th?.loaded) return;
     const ok = id === state.active ? await refreshThread(id) : await loadMessages(id);
-    if (!ok) th.stale = true;
+    if (!ok) staleAgain(id);
   }
   // Numbers from the stream held back while chats it named wait to be asked for (flushConvs):
   // the newest one is noted once they all were.
@@ -932,7 +933,7 @@ export function createMessenger(me: string, render: () => void) {
         } catch (error) {
           // No network, a timeout, the panel busy: the next catch-up tries again from lastSeq
           // (and the stream resumes from it). Only a refusal means the full catch-up.
-          if (transient(error)) return false;
+          if (transient(error) || relayedServerError(error)) return false;
           sinceRefusedAt = Date.now();
           return catchUp();
         }
@@ -979,7 +980,7 @@ export function createMessenger(me: string, render: () => void) {
         mergeConv(c);
       }
       for (const id of [...convs.keys()]) if (!seen.has(id)) convs.delete(id);
-      for (const [id, th] of threads) if (id !== state.active) th.stale = true;
+      for (const id of threads.keys()) if (id !== state.active) staleAgain(id);
       // Changes were skipped (a reset, changes.since refused or not there, no number): saved
       // history may hold edits and deletions never heard of. Each chat keeps only what the
       // panel gives it from now on.
@@ -1113,7 +1114,7 @@ export function createMessenger(me: string, render: () => void) {
           th.loaded = true;
           th.stale = true;
           th.more = true;
-          if (!cache.behind.has(id)) restoredWhole.add(id);
+          if (seq > 0 && (cache.upTo.get(id) || 0) >= seq) restoredWhole.add(id);
         }
       }
       state.cached = true;
@@ -1197,26 +1198,18 @@ export function createMessenger(me: string, render: () => void) {
     // to the full one, as always). Only once it worked does the panel's number count; if it
     // didn't, the stream resumes from the saved number and replays what was missed.
     if (resumeFrom > 0) {
-      behindHeld = new Set();
       const caught = await resync(true);
-      const reached = behindHeld;
-      behindHeld = null;
       if (closed) return;
       if (caught && sinceDone) {
         // Every change since the saved number is applied: the panel's number counts, and the
-        // chats restored from the phone are whole (their newest chunk and every change after
-        // it), so they are saved again as messages come.
+        // chats restored from the phone whose saved copy was whole up to that number (and not
+        // made stale again meanwhile) are whole now, so they are saved again as messages come.
         noteSeq(bootSeq);
         for (const id of restoredWhole) {
           const th = threads.get(id);
           if (th?.loaded && th.stale) th.stale = false;
         }
         bump();
-      }
-      // Chats the catch-up gave new messages that are still not saved: behind.
-      for (const id of reached) {
-        const th = threads.get(id);
-        if (!th?.loaded || th.stale || th.newer) chatCache.behind(id);
       }
     }
     restoredWhole.clear();

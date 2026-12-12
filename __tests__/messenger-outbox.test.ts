@@ -555,6 +555,11 @@ describe('the chat cache on the phone, in chunks', () => {
   beforeEach(() => {
     setItem = jest.spyOn(AsyncStorage, 'setItem');
   });
+  afterEach(() => {
+    setItem.mockImplementation(async (key: string, value: string) => {
+      await AsyncStorage.multiSet([[key, value]]);
+    });
+  });
 
   it('a new message rewrites only the newest chunk', async () => {
     const cache = createChatCache(ME, Infinity);
@@ -734,6 +739,66 @@ describe('the chat cache on the phone, in chunks', () => {
     expect((await read('thread.c39')).chunks).toHaveLength(1);
   });
 
+  // setItem that holds writes to some keys until released, noting the order writes land in.
+  // (The storage mock's setItem is itself a jest.fn: writes go through multiSet, and the
+  // block puts a plain pass-through back after each test.)
+  function slowWrites(held: (key: string) => boolean) {
+    const landed: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    setItem.mockImplementation(async (key: string, value: string) => {
+      if (held(key)) await gate;
+      landed.push(key.slice(P.length));
+      await AsyncStorage.multiSet([[key, value]]);
+    });
+    return {landed, release};
+  }
+
+  it('the change number is written after the chat writes it covers', async () => {
+    const cache = createChatCache(ME, Infinity);
+    const list = range('c1', 0, 150);
+    await save(cache, {c1: list});
+    const {landed, release} = slowWrites(key => key.includes('thread.c1.'));
+    const saving = cache.save({
+      convs: convsOf(['c1']),
+      threads: new Map([['c1', [...list, message('c1', 150)]]]),
+      chats: true,
+      people: () => [],
+      seq: 7,
+      writeSeq: true,
+    });
+    await flush();
+    expect(landed).not.toContain('seq'); // the chunk is still being written
+    release();
+    await saving;
+    expect(landed.indexOf('seq')).toBeGreaterThan(landed.indexOf('thread.c1.1'));
+    expect(landed.at(-1)).toBe('seq');
+    expect(await read('seq')).toBe(7);
+    expect((await read('chats')).upTo).toEqual({c1: 7});
+  });
+
+  it("a patch's chunk write lands before the change number that covers it", async () => {
+    const cache = createChatCache(ME, Infinity);
+    await save(cache, {c1: range('c1', 0, 250)});
+    const {landed, release} = slowWrites(key => key.endsWith('thread.c1.0'));
+    const patching = cache.patch('c1', {...message('c1', 50), body: 'edited'});
+    const saving = cache.save({
+      convs: convsOf(['c1']),
+      threads: new Map([['c1', null]]),
+      chats: true,
+      people: () => [],
+      seq: 9,
+      writeSeq: true,
+    });
+    await flush();
+    expect(landed).not.toContain('seq');
+    release();
+    await Promise.all([patching, saving]);
+    expect(landed.indexOf('thread.c1.0')).toBeGreaterThanOrEqual(0);
+    expect(landed.indexOf('seq')).toBeGreaterThan(landed.indexOf('thread.c1.0'));
+    expect((await read('thread.c1.0'))[50].body).toBe('edited');
+  });
+
   it('a list that reaches into the newest chunk keeps the older chunks', async () => {
     const cache = createChatCache(ME, Infinity);
     await save(cache, {c1: range('c1', 0, 250)});
@@ -887,8 +952,9 @@ describe('the Messenger and its saved history', () => {
       threads: new Map([['c1', range(0, 250)]]),
       chats: true,
       people: () => [],
+      seq: 5,
+      writeSeq: true,
     });
-    await saveSeq(ME, 5);
   }
 
   it('scrolling back reads the phone first, then the server', async () => {
@@ -936,8 +1002,8 @@ describe('the Messenger and its saved history', () => {
     await flush();
     const manifest = await read('thread.c1');
     expect(manifest.chunks.map((c: any) => c.id)).toEqual(['0', '1', '2']);
-    expect(manifest.behind).toBe(true); // the saved copy is no longer the chat's live end
     expect(ids(await read('thread.c1.2'))).toEqual(ids(range(200, 250)));
+    expect((await read('chats')).upTo.c1).toBe(5); // not raised: the list isn't being saved
 
     // c1 is opened: the panel's latest page (351..400) doesn't reach the saved messages.
     answering((op, data) =>
@@ -952,7 +1018,6 @@ describe('the Messenger and its saved history', () => {
     await flush();
     const reloaded = await read('thread.c1');
     expect(reloaded.chunks).toHaveLength(1);
-    expect(reloaded.behind).toBeUndefined();
     expect(ids(await read(`thread.c1.${reloaded.chunks[0].id}`))).toEqual(ids(range(351, 401)));
     // Scrolling back: the phone has nothing before m-351 any more; the panel is asked.
     mockRelay.mockClear();
