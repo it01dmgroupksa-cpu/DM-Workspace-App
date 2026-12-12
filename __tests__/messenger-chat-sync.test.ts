@@ -13,9 +13,11 @@ jest.mock('../src/messenger/api', () => ({
     Object.assign(new Error(message), {status}),
 }));
 import {createMessenger, totalUnread} from '../src/messenger/store';
+import {loadSeq} from '../src/messenger/outbox';
 
 const ME = 'sara@dm.sa';
 const OMAR = 'omar@dm.sa';
+const MONA = 'mona@dm.sa';
 const conv = (id: string, extra: object = {}) => ({
   id,
   kind: 'direct',
@@ -48,11 +50,16 @@ const offline = () =>
 // below "ffff…" and above "0000…", as the panel's uuids do.
 const PAGE = 3;
 let history: any[] = [];
+let history2: any[] = []; // chat c2
 let chats: any[] = [];
+// The panel's newest change number (bootstrap, conversations.list); undefined: an older panel.
+let seqNow: number | undefined;
+// The panel's changes.since; null: not there (an older ERP relay refuses it).
+let feed: ((after: number) => any) | null = null;
 const after = (m: any, c: {at: string; id: string}) =>
   m.createdAt > c.at || (m.createdAt === c.at && m.id > c.id);
 function list(data: any) {
-  const all = history;
+  const all = data.conversationId === 'c2' ? history2 : history;
   if (data.after) {
     const i = all.findIndex(m => after(m, data.after));
     const rows = i < 0 ? [] : all.slice(i, i + PAGE);
@@ -69,9 +76,17 @@ function server() {
   mockRelay.mockImplementation(async (op, data) => {
     switch (op) {
       case 'bootstrap':
-        return {me: {user: ME, name: 'Sara'}, limits: {}, conversations: chats, calls: []};
+        return {me: {user: ME, name: 'Sara'}, limits: {}, conversations: chats, calls: [], seq: seqNow};
       case 'conversations.list':
-        return {conversations: chats};
+        return {conversations: chats, seq: seqNow};
+      case 'conversations.get': {
+        const c = chats.find(x => x.id === data.conversationId);
+        if (!c) throw Object.assign(new Error('Not found.'), {status: 404});
+        return {conversation: c};
+      }
+      case 'changes.since':
+        if (!feed) throw Object.assign(new Error('Not available.'), {status: 403});
+        return feed(data.after);
       case 'messages.list':
         return list(data);
       case 'messages.read':
@@ -102,6 +117,9 @@ beforeEach(async () => {
   Object.defineProperty(AppState, 'currentState', {value: 'active', configurable: true});
   await AsyncStorage.clear();
   history = [1, 2, 3, 4, 5, 6, 7].map(n => msg(`a${n}`, n));
+  history2 = [1, 2].map(n => msg(`b${n}`, n, {conversationId: 'c2', sender: MONA}));
+  seqNow = undefined;
+  feed = null;
   chats = [conv('c1'), conv('c2', {peer: 'mona@dm.sa'})];
   mockRelay.mockReset();
   server();
@@ -235,6 +253,153 @@ describe('catching up after the connection was down', () => {
     await flush();
     expect(m.thread('c1').list.map(x => x.id)).toEqual(['a5', 'a6', 'a7']);
     expect(m.thread('c1').newer).toBe(true);
+    m.stop();
+  });
+});
+
+describe("exact catch-up from the panel's change numbers", () => {
+  const page = (changes: any[], last: number, more = false) => ({changes, last, more, reset: false});
+  const edited = () => ({...history2[0], body: 'edited', editedAt: at(40)});
+  const reacted = () => ({...history2[1], reactions: [{user: OMAR, emoji: '👍'}]});
+  async function openAt(seq: number) {
+    seqNow = seq;
+    const m = await open();
+    await m.loadMessages('c2');
+    m.setActive('c1');
+    await m.loadMessages('c1');
+    mockRelay.mockClear();
+    return m;
+  }
+
+  it('catch-up applies changes in chats that are not open', async () => {
+    const m = await openAt(10);
+    feed = after =>
+      after === 10
+        ? page([{type: 'message', message: edited(), seq: 11}, {type: 'message', message: reacted(), seq: 12}], 12)
+        : page([], after);
+    expect(await m.resync()).toBe(true);
+    await flush();
+    expect(calls('conversations.list')).toHaveLength(0);
+    expect(calls('changes.since')).toEqual([{after: 10}]);
+    const c2 = m.thread('c2');
+    expect(c2.stale).toBeFalsy();
+    expect(c2.list.find(x => x.id === 'b1')).toMatchObject({body: 'edited', editedAt: at(40)});
+    expect(c2.list.find(x => x.id === 'b2')!.reactions).toHaveLength(1);
+    // And the chat as saved on the phone shows them too.
+    await jest.advanceTimersByTimeAsync(3_000);
+    const saved = JSON.parse((await AsyncStorage.getItem(`messenger.${ME}.thread.c2`)) || '[]');
+    expect(saved.find((x: any) => x.id === 'b1').body).toBe('edited');
+    expect(saved.find((x: any) => x.id === 'b2').reactions).toHaveLength(1);
+    m.stop();
+  });
+
+  it('pages until more is false', async () => {
+    const m = await openAt(10);
+    feed = after =>
+      after === 10
+        ? page([{type: 'message', message: edited(), seq: 11}], 11, true)
+        : after === 11
+        ? page([{type: 'message', message: reacted(), seq: 12}], 12)
+        : page([], after);
+    await m.resync();
+    await flush();
+    expect(calls('changes.since')).toEqual([{after: 10}, {after: 11}]);
+    expect(m.thread('c2').list.find(x => x.id === 'b2')!.reactions).toHaveLength(1);
+    m.stop();
+  });
+
+  it('lastSeq advances and is saved', async () => {
+    const m = await openAt(10);
+    expect(m.lastSeq()).toBe(10);
+    // Numbers of changes the phone can't see still count (the page's last).
+    feed = after => (after === 10 ? page([{type: 'message', message: edited(), seq: 11}], 15) : page([], after));
+    await m.resync();
+    await flush();
+    expect(m.lastSeq()).toBe(15);
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(await loadSeq(ME)).toBe(15);
+    // The next catch-up starts there.
+    await m.resync();
+    expect(calls('changes.since').map(d => d.after)).toEqual([10, 15]);
+    // Never backwards.
+    m.noteSeq(12);
+    expect(m.lastSeq()).toBe(15);
+    m.stop();
+    // A new start on this phone remembers it.
+    const again = createMessenger(ME, () => {});
+    seqNow = undefined; // the panel isn't reached: the saved chats show
+    mockRelay.mockImplementation(async () => {
+      throw offline();
+    });
+    await again.start();
+    await flush();
+    expect(again.lastSeq()).toBe(15);
+    again.stop();
+  });
+
+  it('reset falls back to the full catch-up', async () => {
+    // The phone holds a number past the panel's newest (a database restore): reset, and the
+    // full catch-up's number replaces it, lower or not.
+    const m = await openAt(60);
+    seqNow = 50;
+    feed = after => ({changes: [], last: after, more: false, reset: true});
+    expect(await m.resync()).toBe(true);
+    await flush();
+    expect(calls('changes.since')).toEqual([{after: 60}]);
+    expect(calls('conversations.list')).toHaveLength(1);
+    expect(m.lastSeq()).toBe(50);
+    expect(m.thread('c2').stale).toBe(true); // reloads when opened, as before
+    m.stop();
+  });
+
+  it('an older panel (changes.since fails) falls back too', async () => {
+    const m = await openAt(10);
+    feed = null; // refused: 403 "Not available."
+    expect(await m.resync()).toBe(true);
+    await flush();
+    expect(calls('changes.since')).toHaveLength(1);
+    expect(calls('conversations.list')).toHaveLength(1);
+    // Not asked again on every catch-up.
+    await m.resync();
+    expect(calls('changes.since')).toHaveLength(1);
+    expect(calls('conversations.list')).toHaveLength(2);
+    m.stop();
+  });
+
+  it('a conversation change reloads the messages of a chat the phone holds, once per catch-up', async () => {
+    const m = await openAt(10);
+    history2 = [...history2, msg('b3', 3, {conversationId: 'c2', sender: MONA})];
+    feed = after =>
+      after === 10
+        ? page(
+            [
+              {type: 'conversation', conversationId: 'c2', seq: 11},
+              {type: 'conversation', conversationId: 'c2', seq: 12},
+              {type: 'conversation', conversationId: 'c9', seq: 13}, // not on this phone
+            ],
+            13,
+          )
+        : page([], after);
+    chats = [...chats, conv('c9')];
+    await m.resync();
+    await flush();
+    expect(calls('conversations.get').map(d => d.conversationId).sort()).toEqual(['c2', 'c9']);
+    expect(calls('messages.list').map(d => d.conversationId)).toEqual(['c2']);
+    expect(m.thread('c2').list.map(x => x.id)).toEqual(['b1', 'b2', 'b3']);
+    expect(m.convs.has('c9')).toBe(true);
+    expect(m.lastSeq()).toBe(13);
+    m.stop();
+  });
+
+  it('keeps a translation the phone has when the delivered message has none', async () => {
+    const m = await openAt(10);
+    const translation = {lang: 'en' as const, body: 'hello'};
+    m.receive({...history2[1], translation} as never);
+    feed = after => (after === 10 ? page([{type: 'message', message: {...reacted(), translation: null}, seq: 11}], 11) : page([], after));
+    await m.resync();
+    await flush();
+    expect(m.thread('c2').list.find(x => x.id === 'b2')).toMatchObject({translation});
+    expect(m.thread('c2').list.find(x => x.id === 'b2')!.reactions).toHaveLength(1);
     m.stop();
   });
 });

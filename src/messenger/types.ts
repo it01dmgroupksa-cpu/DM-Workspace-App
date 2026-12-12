@@ -89,6 +89,23 @@ export type Message = {
     voice: boolean;
   };
 };
+// One numbered change from the panel's change log (the panel's lib/messenger/changes.ts):
+// relay changes.since pages them, and the live stream carries the number (seq) on its message,
+// read and conversation events. A message arrives once, in its latest state.
+export type Change =
+  | {type: 'message'; message: Message; seq: number}
+  | {
+      type: 'read';
+      conversationId: string;
+      user: string;
+      readAt?: string;
+      deliveredAt?: string;
+      seq: number;
+    }
+  | {type: 'conversation'; conversationId: string; seq: number};
+// reset: the log no longer reaches back that far (or the number is past its newest): catch up
+// in full instead. more: another page follows, after last.
+export type ChangesPage = {changes: Change[]; last: number; more: boolean; reset: boolean};
 export type ActionButton = {
   id: string;
   label: string;

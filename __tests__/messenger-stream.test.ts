@@ -45,20 +45,28 @@ jest.mock('react-native-sse', () => ({
   default: jest.fn((url: string) => new MockSource(url)),
 }));
 
-import {createMessenger} from '../src/messenger/store';
+import {createMessenger, type Messenger} from '../src/messenger/store';
 
 const ME = 'sara@dm.sa';
 const originalState = AppState.currentState;
 let tickets = 0;
+// The panel's newest change number in bootstrap; undefined: an older panel.
+let seqNow: number | undefined;
+const calls = (op: string) =>
+  mockRelay.mock.calls.filter(([name]) => name === op).map(([, data]) => data);
 beforeEach(() => {
+  mockRelay.mockReset();
+  seqNow = undefined;
   jest.useFakeTimers();
   mockStreams.length = 0;
   tickets = 0;
   Object.defineProperty(AppState, 'currentState', {value: 'active', configurable: true});
-  mockRelay.mockImplementation(async op => {
+  mockRelay.mockImplementation(async (op, data) => {
     switch (op) {
       case 'bootstrap':
-        return {me: {user: ME, name: 'Sara'}, limits: {}, conversations: [], calls: []};
+        return {me: {user: ME, name: 'Sara'}, limits: {}, conversations: [], calls: [], seq: seqNow};
+      case 'changes.since':
+        return {changes: [], last: data.after, more: false, reset: false};
       case 'stream.ticket':
         tickets += 1;
         return {url: `https://panel/stream?t=${tickets}`};
@@ -117,6 +125,70 @@ describe('live stream', () => {
     await run(60_000);
     expect(mockStreams).toHaveLength(2);
     expect(mockStreams[1].closed).toBe(false);
+    m.stop();
+  });
+});
+
+describe('resuming the stream after the last change number', () => {
+  it('stream URL carries after', async () => {
+    // An older panel (no change numbers): the stream opens as before.
+    const old = createMessenger(ME, () => {});
+    await old.start();
+    await run(1_000);
+    expect(mockStreams[0].url).not.toMatch(/after=/);
+    old.stop();
+
+    mockStreams.length = 0;
+    seqNow = 42;
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    expect(mockStreams[0].url).toMatch(/[?&]after=42(&|$)/);
+    // Live changes move the number on; the next stream resumes after the newest applied.
+    mockStreams[0].emit('message', {type: 'message', message: {id: 'x'}, seq: 43});
+    mockStreams[0].emit('read', {type: 'read', conversationId: 'c1', user: 'omar@dm.sa', seq: 44});
+    mockStreams[0].emit('typing', {conversationId: 'c1', user: 'omar@dm.sa'});
+    expect(m.lastSeq()).toBe(44);
+    mockStreams[0].emit('error', {type: 'error'});
+    await run(2_000);
+    expect(mockStreams).toHaveLength(2);
+    expect(mockStreams[1].url).toMatch(/[?&]after=44(&|$)/);
+    m.stop();
+  });
+
+  it('ready on a resumed stream does not show syncing', async () => {
+    seqNow = 42;
+    let shown = false;
+    const seen: {m?: Messenger} = {};
+    const m = createMessenger(ME, () => {
+      const s = seen.m?.state;
+      if (s && s.syncing && (s.recovering || s.cached)) shown = true;
+    });
+    seen.m = m;
+    await m.start();
+    await run(2_000);
+    expect(m.state.connection).toBe('online');
+    // The stream dropped and came back, resuming: what it missed was replayed before "ready".
+    mockStreams[0].emit('error', {type: 'error'});
+    await run(5_000);
+    expect(mockStreams).toHaveLength(2);
+    expect(m.state.connection).toBe('online');
+    expect(shown).toBe(false);
+    expect(m.state.syncing).toBe(false);
+    expect(m.state.recovering).toBe(false);
+    expect(calls('conversations.list')).toHaveLength(0);
+    m.stop();
+  });
+
+  it('a reset on the stream runs the full catch-up', async () => {
+    seqNow = 42;
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    expect(calls('conversations.list')).toHaveLength(0);
+    mockStreams[0].emit('reset');
+    await run(1_000);
+    expect(calls('conversations.list')).toHaveLength(1);
     m.stop();
   });
 });
