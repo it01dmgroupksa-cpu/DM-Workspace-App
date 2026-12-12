@@ -1173,6 +1173,51 @@ describe('the chat cache on the phone, in chunks', () => {
     expect(await cache.around('c1', 'c1-nope')).toEqual([]);
     expect(await cache.around('zzz', 'c1-m60')).toEqual([]);
   });
+
+  it('around with the time reads only the chunk that holds it and its neighbours', async () => {
+    await save(createChatCache(ME, Infinity), {c1: range('c1', 0, 250)});
+    const cache = createChatCache(ME, Infinity);
+    await cache.load(); // the newest chunk (200..249) is held
+    const reads = AsyncStorage.getItem as jest.Mock<any>;
+    const chunkReads = () => reads.mock.calls.filter(([k]) => String(k).includes('thread.c1.')).length;
+    reads.mockClear();
+    // m10 is in the oldest chunk: that one and the next, none else.
+    await cache.around('c1', 'c1-m10', at(10));
+    expect(chunkReads()).toBe(2);
+    // Not on the phone, but its time is in the middle chunk: that chunk only (no neighbours).
+    reads.mockClear();
+    expect(await cache.around('c1', 'c1-nope', at(150))).toEqual([]);
+    expect(chunkReads()).toBe(1);
+    // A time the phone has no chunk for: nothing is read.
+    reads.mockClear();
+    expect(await cache.around('c1', 'c1-old', at(-5))).toEqual([]);
+    expect(chunkReads()).toBe(0);
+  });
+
+  it('a save does not wait for around', async () => {
+    await save(createChatCache(ME, Infinity), {c1: range('c1', 0, 250)});
+    const cache = createChatCache(ME, Infinity);
+    await cache.load();
+    const reads = AsyncStorage.getItem as jest.Mock<any>;
+    const real = reads.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>(done => (release = done));
+    reads.mockImplementation((async (key: string) => {
+      if (String(key).includes('thread.c1.')) await gate;
+      return real(key);
+    }) as any);
+    try {
+      const searching = cache.around('c1', 'c1-m10', at(10));
+      let saved = false;
+      const writing = save(cache, {c2: range('c2', 0, 3)}).then(() => (saved = true));
+      for (let i = 0; i < 300; i++) await Promise.resolve();
+      expect(saved).toBe(true);
+      release();
+      await Promise.all([searching, writing]);
+    } finally {
+      reads.mockImplementation(real);
+    }
+  });
 });
 
 describe('the Messenger and its saved history', () => {
@@ -1263,6 +1308,66 @@ describe('the Messenger and its saved history', () => {
     // A message the phone doesn't have, offline: nothing opens.
     expect(await m.loadMessages('c1', {around: 'm-9999'})).toBe(false);
     m.stop();
+  });
+
+  describe('opening a message by id', () => {
+    const chunkReads = () =>
+      (AsyncStorage.getItem as jest.Mock<any>).mock.calls.filter(([k]) =>
+        String(k).includes('thread.c1.'),
+      ).length;
+    const listed = () => mockRelay.mock.calls.filter(([op]) => op === 'messages.list');
+    const around = (m: any) => (op: string, data: any) =>
+      op === 'messages.list' && data.around
+        ? {messages: range(10, 40), more: false, newer: true}
+        : undefined;
+
+    it('online without its time goes straight to the panel and reads no saved chunk', async () => {
+      await savedHistory();
+      const m = await open();
+      (m.state as any).connection = 'online';
+      answering(around(m));
+      (AsyncStorage.getItem as jest.Mock<any>).mockClear();
+      expect(await m.loadMessages('c1', {around: 'm-20'})).toBe(true);
+      expect(chunkReads()).toBe(0);
+      expect(listed()).toHaveLength(1);
+      expect(listed()[0][1].around).toBe('m-20');
+      m.stop();
+    });
+
+    it('offline without its time uses the phone', async () => {
+      await savedHistory();
+      const m = await open();
+      (m.state as any).connection = 'offline';
+      answering(op => {
+        if (op === 'messages.list') throw Object.assign(new Error('No connection.'), {status: 0});
+        return undefined;
+      });
+      expect(await m.loadMessages('c1', {around: 'm-20'})).toBe(true);
+      expect(m.thread('c1').list.some(x => x.id === 'm-20')).toBe(true);
+      m.stop();
+    });
+
+    it('with its time, online, reads the phone’s chunks around it, then asks the panel, and keeps "more"', async () => {
+      await savedHistory();
+      const m = await open();
+      (m.state as any).connection = 'online';
+      answering(around(m));
+      (AsyncStorage.getItem as jest.Mock<any>).mockClear();
+      expect(await m.loadMessages('c1', {around: 'm-120', at: at(120)})).toBe(true);
+      expect(chunkReads()).toBeLessThanOrEqual(3);
+      expect(listed()).toHaveLength(1);
+      const th = m.thread('c1');
+      expect(th.list.some(x => x.id === 'm-120')).toBe(true);
+      expect(th.newer).toBe(true);
+      // The panel said nothing older, but the phone holds older chunks: scrolling back goes on.
+      expect(th.more).toBe(true);
+      // A message the phone doesn't have: at most the chunks around its time, then the panel.
+      (AsyncStorage.getItem as jest.Mock<any>).mockClear();
+      expect(await m.loadMessages('c1', {around: 'm-9999', at: at(120)})).toBe(true);
+      expect(chunkReads()).toBeLessThanOrEqual(3);
+      expect(listed()).toHaveLength(2);
+      m.stop();
+    });
   });
 
   it("a change to a message not in memory is written to the phone's copy, not shown out of place", async () => {

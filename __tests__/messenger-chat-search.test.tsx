@@ -186,7 +186,7 @@ describe('searching a chat', () => {
     await press(label('Older match'));
     expect(texts()).toContain('4 of 4');
     // Not on the phone: the chat loads the part of the history around it.
-    expect(mockMessenger.loadMessages).toHaveBeenCalledWith('d1', {around: 'old1'});
+    expect(mockMessenger.loadMessages).toHaveBeenCalledWith('d1', {around: 'old1', at: '2026-10-01T08:00:00.000Z'});
     // The oldest: ▲ stops there.
     expect(label('Older match').props.disabled).toBe(true);
     await press(label('Newer match'));

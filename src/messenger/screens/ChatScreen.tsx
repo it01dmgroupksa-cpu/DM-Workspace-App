@@ -417,13 +417,13 @@ export function ChatScreen({
   }, [rows, scrollTo]);
 
   const jumpTo = useCallback(
-    async (messageId: string) => {
+    async (messageId: string, at?: string) => {
       setHighlight(messageId);
       setTimeout(() => setHighlight(h => (h === messageId ? null : h)), 2200);
       const index = rows.findIndex(r => r.m?.id === messageId);
       if (index >= 0) return scrollTo(index, 0.5, true);
       pendingJump.current = messageId;
-      if (!(await messenger.loadMessages(id, {around: messageId}))) {
+      if (!(await messenger.loadMessages(id, {around: messageId, ...(at ? {at} : {})}))) {
         pendingJump.current = null;
         Alert.alert(t('app.name'), t('message.unavailable'));
       }
@@ -1041,7 +1041,7 @@ export function ChatScreen({
           onPress={() => {
             const shown = pinned5[pinIndex % pinned5.length];
             setPinIndex(pinIndex + 1);
-            jumpTo(shown.id);
+            jumpTo(shown.id, shown.createdAt);
           }}
           accessibilityLabel={t('pinned.message')}>
           <Ionicons name="pin" size={16} color={BRAND.accent} />
@@ -1280,7 +1280,7 @@ export function ChatScreen({
         onForward={m => setForwarding([m])}
         onGoTo={m => {
           setViewing(null);
-          jumpTo(m.id);
+          jumpTo(m.id, m.createdAt);
         }}
         overlay={viewing ? forwardModal : null}
       />

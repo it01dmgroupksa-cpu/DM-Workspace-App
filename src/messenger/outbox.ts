@@ -869,25 +869,44 @@ export function createChatCache(user: string, budget = storeBudget()) {
   }
 
   // The saved messages around one (a search hit, a quote) when it is in the phone's copy of the
-  // chat: its chunk with the one before and the one after, oldest first. `at` (its time) finds
-  // the chunk at once. [] when the phone doesn't have it. Never written back.
-  function around(id: string, messageId: string, at?: string): Promise<Message[]> {
-    return run(async () => {
+  // chat: its chunk with the one before and the one after, oldest first. With `at` (its time)
+  // only the chunk whose range holds that time is read (then its neighbours); without it every
+  // chunk may be read, newest first, so callers give it only when offline. [] when the phone
+  // doesn't have the message. Read-only and outside the write queue (a save never waits for
+  // it): it reads what the manifest listed when it started and changes nothing.
+  async function around(id: string, messageId: string, at?: string): Promise<Message[]> {
+    try {
       const chat = chats.get(id);
-      if (!chat) return [];
+      if (!chat || chat.legacy) {
+        const only = chat?.have.get('0');
+        return only && only.some(m => m.id === messageId) ? only : [];
+      }
+      const chunks = chat.chunks.slice();
+      const read = async (i: number): Promise<Message[] | null> => {
+        const e = chunks[i];
+        if (!e) return null;
+        const held = chat.have.get(e.id);
+        if (held) return held;
+        try {
+          const text = await unseal(await AsyncStorage.getItem(keyOf(chunkRecord(id, e.id))));
+          return text ? messagesOf(JSON.parse(text)) : null;
+        } catch {
+          return null;
+        }
+      };
       const t = at ? timeOf(at) : null;
-      for (let i = chat.chunks.length - 1; i >= 0; i--) {
-        const e = chat.chunks[i];
-        if (t !== null && (t < timeOf(e.first) || t > timeOf(e.last))) continue;
-        const list = await contentOf(id, chat, i, false);
-        if (!list) continue;
-        if (!list.some(m => m.id === messageId)) continue;
-        const before = i > 0 ? await contentOf(id, chat, i - 1, false) : null;
-        const after = i < chat.chunks.length - 1 ? await contentOf(id, chat, i + 1, false) : null;
+      for (let i = chunks.length - 1; i >= 0; i--) {
+        if (t !== null && (t < timeOf(chunks[i].first) || t > timeOf(chunks[i].last))) continue;
+        const list = await read(i);
+        if (!list || !list.some(m => m.id === messageId)) continue;
+        const before = i > 0 ? await read(i - 1) : null;
+        const after = i < chunks.length - 1 ? await read(i + 1) : null;
         return [...(before || []), ...list, ...(after || [])];
       }
-      return [];
-    }).catch(() => [] as Message[]);
+    } catch {
+      /* unreadable: the server is asked */
+    }
+    return [];
   }
 
   // A change to a message the chat doesn't hold in memory (an edit, a reaction, a deletion of

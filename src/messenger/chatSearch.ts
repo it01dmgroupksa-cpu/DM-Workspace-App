@@ -44,7 +44,7 @@ export function useChatSearch({
   list: Message[];
   loading: boolean;
   // Scrolls to a message, loading the history around it when it isn't loaded (ChatScreen).
-  jumpTo: (messageId: string) => void;
+  jumpTo: (messageId: string, at?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   // What was typed, a moment after typing stops (ChatSearchBar waits).
@@ -119,6 +119,8 @@ export function useChatSearch({
     return mergeHits<Hit>(local, mergeHits<Hit>(fromServer, fromDisk));
   }, [query, answered, local, server, saved, id, list, blocked]);
   const ids = useMemo(() => hits.map(h => h.id), [hits]);
+  const hitsRef = useRef(hits);
+  hitsRef.current = hits;
   const index = current ? ids.indexOf(current) : -1;
 
   // A new search starts at the newest match again.
@@ -139,7 +141,7 @@ export function useChatSearch({
   useEffect(() => {
     if (!current || loading || jumped.current === current) return;
     jumped.current = current;
-    jump.current(current);
+    jump.current(current, hitsRef.current.find(h => h.id === current)?.createdAt);
   }, [current, loading]);
 
   const step = useCallback(
