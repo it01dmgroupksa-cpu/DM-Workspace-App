@@ -39,6 +39,7 @@ import {
   openAgent,
   routeToAgent,
 } from './agent';
+import {searchCached} from './search';
 import {loadBlocked, saveBlocked, sendReport, syncBlockedCalls} from './blocks';
 import {createStickerLibrary, type CompanySticker, type Sticker} from './stickers/library';
 import type {
@@ -2329,6 +2330,10 @@ export function createMessenger(me: string, render: () => void) {
   }
   // ---------- blocking ----------
   const isBlocked = (user?: string | null) => !!user && blocked.has(user);
+  // The messages saved on this phone that match (newest first), read from disk: in one chat,
+  // or in all of them. Includes chats and history not loaded in memory.
+  const searchSaved = (query: string, conversationId?: string, limit = 50) =>
+    searchCached(chatCache.allMessages(conversationId), query, limit).catch(() => [] as Message[]);
   // Direct chats with blocked people: CallKit ends their calls without ringing.
   const blockedChats = () =>
     [...convs.values()]
@@ -2497,6 +2502,7 @@ export function createMessenger(me: string, render: () => void) {
     refreshPresence,
     refreshListPresence,
     isBlocked,
+    searchSaved,
     block,
     unblock,
     setActive(id: string | null) {
