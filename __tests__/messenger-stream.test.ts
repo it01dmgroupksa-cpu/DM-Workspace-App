@@ -47,7 +47,7 @@ jest.mock('react-native-sse', () => ({
 }));
 
 import {createMessenger, type Messenger} from '../src/messenger/store';
-import {createChatCache, saveSeq} from '../src/messenger/outbox';
+import {createChatCache} from '../src/messenger/outbox';
 
 const ME = 'sara@dm.sa';
 const originalState = AppState.currentState;
@@ -310,18 +310,21 @@ describe('saved history and the full catch-up', () => {
   let refuse = false;
   // How changes.since answers otherwise; null: the base server (nothing new).
   let since: ((after: number) => any) | null = null;
+  let listFails = false;
   beforeEach(async () => {
     seqNow = 42;
     refuse = false;
     since = null;
-    // c1's last 250 messages on the phone, in 3 chunks, and the number they were saved at.
+    listFails = false;
+    // c1's last 250 messages on the phone, in 3 chunks, whole up to change 42, and that number.
     await createChatCache(ME, Infinity).save({
       convs: new Map([['c1', c1]]),
       threads: new Map([['c1', range(0, 250)]]),
       chats: true,
       people: () => [],
+      seq: 42,
+      writeSeq: true,
     });
-    await saveSeq(ME, 42);
     const base = mockRelay.getMockImplementation()!;
     mockRelay.mockImplementation(async (op, data) => {
       switch (op) {
@@ -334,7 +337,10 @@ describe('saved history and the full catch-up', () => {
             throw Object.assign(new Error('This messenger operation is not available'), {status: 403});
           return since ? since(data.after) : base(op, data);
         case 'messages.list':
+          if (listFails) throw Object.assign(new Error('No connection.'), {status: 0});
           return {messages: range(200, 250), more: true, newer: false};
+        case 'conversations.get':
+          return {conversation: c1};
         default:
           return base(op, data);
       }
@@ -385,6 +391,7 @@ describe('saved history and the full catch-up', () => {
   });
 
   const manifest = async () => JSON.parse((await AsyncStorage.getItem(`${P}thread.c1`))!);
+  const stamp = async () => JSON.parse((await AsyncStorage.getItem(`${P}chats`))!).upTo || {};
   const chunk = async (id: string) =>
     JSON.parse((await AsyncStorage.getItem(`${P}thread.c1.${id}`))!).map((x: any) => x.id);
   // Starts, and lets the stream open without answering "ready" yet.
@@ -438,17 +445,17 @@ describe('saved history and the full catch-up', () => {
     expect(m.thread('c1').stale).toBe(false); // its newest chunk and every change after it
     mockStreams[0].emit('message', {message: message(251), seq: 44});
     await jest.advanceTimersByTimeAsync(3_000);
-    const {chunks, behind} = await manifest();
+    const {chunks} = await manifest();
     expect(chunks.map((c: any) => c.id)).toEqual(['0', '1', '2']);
-    expect(behind).toBeUndefined();
     expect(await chunk('2')).toEqual(range(200, 252).map(x => x.id));
+    expect((await stamp()).c1).toBe(44); // whole up to the change just applied
     m.stop();
   });
 
-  it('a chat whose saved copy fell behind stays stale after a complete catch-up', async () => {
-    const cache = createChatCache(ME, Infinity);
-    await cache.load();
-    await cache.behind('c1');
+  it('a chat whose saved copy is whole only up to an older number stays stale', async () => {
+    // Saved while its list wasn't being saved any more: stamped 30, the number saved is 42.
+    const list = JSON.parse((await AsyncStorage.getItem(`${P}chats`))!);
+    await AsyncStorage.setItem(`${P}chats`, JSON.stringify({...list, upTo: {c1: 30}}));
     const m = createMessenger(ME, () => {});
     await m.start();
     await run(1_000);
@@ -456,7 +463,90 @@ describe('saved history and the full catch-up', () => {
     mockStreams[0].emit('message', {message: message(250), seq: 43});
     await jest.advanceTimersByTimeAsync(3_000);
     expect(await chunk('2')).toEqual(range(200, 250).map(x => x.id)); // not saved with a gap
-    expect((await manifest()).behind).toBe(true);
+    expect((await stamp()).c1).toBe(30);
+    m.stop();
+  });
+
+  // One app start: started, settled, the saves done, stopped.
+  async function session(during?: (m: Messenger) => Promise<void> | void) {
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    await during?.(m);
+    await jest.advanceTimersByTimeAsync(3_000);
+    m.stop();
+    return m;
+  }
+  const seqSaved = async () => Number(await AsyncStorage.getItem(`${P}seq`));
+
+  it("after a start without a saved number, the next start doesn't trust the kept chunk", async () => {
+    await AsyncStorage.removeItem(`${P}seq`); // every phone's first start after this update
+    seqNow = 100; // m-250..m-299 came meanwhile, before change 100
+    const first = await session();
+    expect(first.thread('c1').stale).toBe(true);
+    expect(await seqSaved()).toBe(100);
+    expect((await stamp()).c1).toBe(0);
+    expect(await saved('0')).toBeNull(); // the reset kept only the newest chunk
+
+    seqNow = 101;
+    since = after =>
+      after === 100
+        ? {changes: [{type: 'message', message: message(300), seq: 101}], last: 101, more: false, reset: false}
+        : {changes: [], last: after, more: false, reset: false};
+    const second = await session();
+    expect(second.thread('c1').stale).toBe(true); // complete catch-up, but not whole up to 100
+    expect(await chunk('2')).toEqual(range(200, 250).map(x => x.id)); // no m-300 after m-249
+  });
+
+  it('after a reset catch-up, the next start does not trust the kept chunk', async () => {
+    seqNow = 100;
+    since = () => ({changes: [], last: 0, more: false, reset: true});
+    const first = await session();
+    expect(calls('conversations.list').length).toBeGreaterThan(0);
+    expect(first.thread('c1').stale).toBe(true);
+    expect(await seqSaved()).toBe(100);
+    expect((await stamp()).c1).toBe(0);
+
+    seqNow = 101;
+    since = after =>
+      after === 100
+        ? {changes: [{type: 'message', message: message(300), seq: 101}], last: 101, more: false, reset: false}
+        : {changes: [], last: after, more: false, reset: false};
+    const second = await session();
+    expect(second.thread('c1').stale).toBe(true);
+    expect(await chunk('2')).toEqual(range(200, 250).map(x => x.id));
+  });
+
+  it('a chat made stale again during the cold-start catch-up stays stale', async () => {
+    // A conversation change for c1 (a clear, members) whose reload fails.
+    listFails = true;
+    since = after =>
+      after === 42
+        ? {changes: [{type: 'conversation', conversationId: 'c1', seq: 43}], last: 43, more: false, reset: false}
+        : {changes: [], last: after, more: false, reset: false};
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    expect(calls('messages.list').length).toBeGreaterThan(0);
+    expect(m.lastSeq()).toBe(43);
+    expect(m.thread('c1').stale).toBe(true);
+    mockStreams[0].emit('message', {message: message(250), seq: 44});
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(await chunk('2')).toEqual(range(200, 250).map(x => x.id)); // the old list isn't saved
+    m.stop();
+  });
+
+  it("the panel's own failure, relayed by ERP, keeps saved history and the saved number", async () => {
+    since = () => {
+      throw Object.assign(new Error('The ERPNext operation could not be completed.'), {status: 417});
+    };
+    const m = await started();
+    expect(calls('changes.since')).toEqual([{after: 42}]);
+    expect(calls('conversations.list')).toHaveLength(0);
+    expect(m.lastSeq()).toBe(42);
+    expect(mockStreams[0].url).toMatch(/after=42(&|$)/);
+    expect(await saved('0')).not.toBeNull();
+    expect(await saved('1')).not.toBeNull();
     m.stop();
   });
 });
