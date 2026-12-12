@@ -871,6 +871,15 @@ describe('the Messenger and its saved history', () => {
     return raw === null ? null : JSON.parse(raw);
   };
   const ids = (list: Message[]) => list.map(x => x.id);
+  // A current panel: change numbers, and changes.since (nothing new by default).
+  beforeEach(() =>
+    answering(async (op, data) => {
+      if (op === 'bootstrap') return {...(await serve(op, data)), seq: 5};
+      if (op === 'changes.since') return {changes: [], last: data.after, more: false, reset: false};
+      return undefined;
+    }),
+  );
+  // c1's last 250 messages on the phone, and the change number they were saved at.
   async function savedHistory() {
     const convs = new Map<string, Conversation>(chatList().map(c => [c.id, c]));
     await createChatCache(ME, Infinity).save({
@@ -879,6 +888,7 @@ describe('the Messenger and its saved history', () => {
       chats: true,
       people: () => [],
     });
+    await saveSeq(ME, 5);
   }
 
   it('scrolling back reads the phone first, then the server', async () => {

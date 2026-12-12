@@ -47,6 +47,7 @@ jest.mock('react-native-sse', () => ({
 }));
 
 import {createMessenger, type Messenger} from '../src/messenger/store';
+import {createChatCache, saveSeq} from '../src/messenger/outbox';
 
 const ME = 'sara@dm.sa';
 const originalState = AppState.currentState;
@@ -283,6 +284,100 @@ describe('numbered changes on the stream that name a chat', () => {
     await jest.advanceTimersByTimeAsync(5 * 60_000 + 1_000);
     expect(calls('conversations.list')).toHaveLength(1);
     expect(m.lastSeq()).toBe(42);
+    m.stop();
+  });
+});
+
+describe('saved history and the full catch-up', () => {
+  const P = `messenger.${ME}.`;
+  const at = (n: number) => new Date(Date.UTC(2026, 10, 1) + n * 60_000).toISOString();
+  const message = (n: number) => ({
+    id: `m-${n}`,
+    conversationId: 'c1',
+    sender: 'omar@dm.sa',
+    kind: 'text' as const,
+    body: `message ${n}`,
+    createdAt: at(n),
+    reactions: [],
+  });
+  const range = (from: number, to: number) =>
+    Array.from({length: to - from}, (_, i) => message(from + i));
+  const c1 = {
+    id: 'c1', kind: 'direct' as const, title: '', peer: 'omar@dm.sa', role: 'member' as const,
+    pinned: false, archived: false, unread: 0, memberCount: 2, createdAt: at(0),
+    last: {id: 'm-249', sender: 'omar@dm.sa', kind: 'text', at: at(249)},
+  };
+  let refuse = false;
+  beforeEach(async () => {
+    seqNow = 42;
+    refuse = false;
+    // c1's last 250 messages on the phone, in 3 chunks, and the number they were saved at.
+    await createChatCache(ME, Infinity).save({
+      convs: new Map([['c1', c1]]),
+      threads: new Map([['c1', range(0, 250)]]),
+      chats: true,
+      people: () => [],
+    });
+    await saveSeq(ME, 42);
+    const base = mockRelay.getMockImplementation()!;
+    mockRelay.mockImplementation(async (op, data) => {
+      switch (op) {
+        case 'bootstrap':
+          return {me: {user: ME, name: 'Sara'}, limits: {}, conversations: [c1], calls: [], seq: seqNow};
+        case 'conversations.list':
+          return {conversations: [c1], seq: seqNow};
+        case 'changes.since':
+          if (refuse)
+            throw Object.assign(new Error('This messenger operation is not available'), {status: 403});
+          return base(op, data);
+        case 'messages.list':
+          return {messages: range(200, 250), more: true, newer: false};
+        default:
+          return base(op, data);
+      }
+    });
+  });
+  const saved = async (chunk: string) => AsyncStorage.getItem(`${P}thread.c1.${chunk}`);
+
+  it('the hourly full catch-up keeps saved history while exact changes work', async () => {
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    mockRelay.mockClear();
+    await jest.advanceTimersByTimeAsync(60 * 60_000 + 1_000);
+    expect(calls('conversations.list')).toHaveLength(1);
+    expect(calls('changes.since').length).toBeGreaterThan(0);
+    expect(await saved('0')).not.toBeNull();
+    expect(await saved('1')).not.toBeNull();
+    expect(await saved('2')).not.toBeNull();
+    m.stop();
+  });
+
+  it('a full catch-up because changes.since is refused resets saved history', async () => {
+    refuse = true;
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    expect(calls('changes.since')).toEqual([{after: 42}]);
+    expect(calls('conversations.list').length).toBeGreaterThan(0);
+    expect(await saved('0')).toBeNull();
+    expect(await saved('1')).toBeNull();
+    expect(await saved('2')).not.toBeNull(); // the newest chunk shows until the chat reloads
+    m.stop();
+  });
+
+  it('a start without a saved number resets saved history', async () => {
+    await AsyncStorage.removeItem(P + 'seq');
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    // Nothing to catch up from: the panel's number is taken (the stream's quiet check after
+    // "ready" starts from it).
+    expect(m.lastSeq()).toBe(42);
+    expect(calls('changes.since').every(d => d.after === 42)).toBe(true);
+    expect(await saved('0')).toBeNull();
+    expect(await saved('1')).toBeNull();
+    expect(await saved('2')).not.toBeNull();
     m.stop();
   });
 });
