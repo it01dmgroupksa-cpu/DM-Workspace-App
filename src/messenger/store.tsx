@@ -48,6 +48,7 @@ import type {
   ChangesPage,
   Conversation,
   FileInfo,
+  Hidden,
   Limits,
   Message,
   MessageLocation,
@@ -679,7 +680,20 @@ export function createMessenger(me: string, render: () => void) {
       if (c && change.user !== me && c.kind !== 'direct') queueConv(c.id, false);
       else onRead(change);
     } else if (change.type === 'conversation' && change.conversationId)
-      queueConv(change.conversationId, true);
+      // A message deleted for me elsewhere: only the row is asked for (its preview may change).
+      queueConv(change.conversationId, !hideHere(change.conversationId, change.hidden));
+  }
+  // A message deleted for me on another device: off the screen and out of what the phone saved,
+  // and kept out if an edit or reaction to it comes later. False when the change names none.
+  function hideHere(conversationId: string, h?: Hidden) {
+    if (!h?.id || typeof h.createdAt !== 'string') return false;
+    hidden.add(h.id);
+    const th = threads.get(conversationId);
+    if (th) th.list = th.list.filter(x => x.id !== h.id);
+    chatCache.unsave(conversationId, {id: h.id, conversationId, createdAt: h.createdAt} as Message);
+    refreshPinned({id: h.id, conversationId, deleted: true} as Message);
+    bump();
+    return true;
   }
   let deliveredTimer: ReturnType<typeof setTimeout> | null = null;
   function delivered() {
@@ -897,7 +911,7 @@ export function createMessenger(me: string, render: () => void) {
     source.addEventListener('conversation', e => {
       const d = data(e);
       if (!d.conversationId) return streamSeq(d.seq);
-      queueConv(d.conversationId, true);
+      queueConv(d.conversationId, !hideHere(d.conversationId, d.hidden));
       streamSeq(d.seq, true);
     });
     // The panel can't replay from the number given on the stream: more than it replays at
