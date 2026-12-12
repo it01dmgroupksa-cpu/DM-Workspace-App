@@ -229,9 +229,12 @@ export function createMessenger(me: string, render: () => void) {
   }
   function saveChats() {
     if (closed || !state.ready) return;
+    // A window of older history, or a chat not reloaded since the phone may have missed
+    // something (stale: restored at start, or after a full catch-up), isn't saved: its saved
+    // copy stays as it is until the panel's latest page replaces the list.
     const lists = new Map<string, Message[] | null>();
     for (const [id, th] of threads)
-      if (th.loaded) lists.set(id, th.newer ? null : th.list);
+      if (th.loaded) lists.set(id, th.newer || th.stale ? null : th.list);
     const chats = chatsChanged;
     chatsChanged = false;
     chatCache.save({
@@ -355,9 +358,9 @@ export function createMessenger(me: string, render: () => void) {
       (!c.last ||
         (c.last.id !== m.id && new Date(m.createdAt) >= new Date(c.last.at)));
     // A change to a message this chat doesn't hold in memory (older history saved on the
-    // phone), or while older history is on screen (that list isn't saved): the phone's saved
-    // copy is changed where it is. Nothing happens when the phone doesn't have it.
-    if (!known || th.newer) chatCache.patch(m.conversationId, m);
+    // phone), or to a list that isn't saved (older history on screen, a stale chat): the
+    // phone's saved copy is changed where it is. Nothing happens when the phone doesn't have it.
+    if (!known || th.newer || th.stale) chatCache.patch(m.conversationId, m);
     // Older than everything loaded, with more history before it: an edit, reaction or deletion
     // of a message not shown, not a new one. It isn't put in the middle of nowhere.
     const first = th.list.find(x => !x.pending && !x.failed);
@@ -1104,6 +1107,8 @@ export function createMessenger(me: string, render: () => void) {
     stickers.load();
     await restore();
     if (closed) return;
+    let resumeFrom = 0;
+    let bootSeq: number | undefined;
     try {
       const boot = await relay('bootstrap');
       state.me = boot.me;
@@ -1134,8 +1139,13 @@ export function createMessenger(me: string, render: () => void) {
       state.cached = false;
       state.error = '';
       bootTry = 0;
-      // The panel's newest change number when the chat list was read: the stream resumes after it.
-      noteSeq(boot.seq);
+      // The panel's newest change number when the chat list was read. With a number saved on
+      // the phone, the changes after that one are applied first (below): edits and deletions
+      // made while the app was closed reach the saved history instead of being skipped.
+      // Without one, the stream resumes after the panel's number.
+      resumeFrom = lastSeq;
+      bootSeq = boot.seq;
+      if (!resumeFrom) noteSeq(boot.seq);
       bump();
     } catch (error: any) {
       state.error = error.message;
@@ -1147,8 +1157,16 @@ export function createMessenger(me: string, render: () => void) {
     }
     loadDirectory();
     loadAgent();
-    connect();
     kick(true);
+    // The exact catch-up from the saved number (changes.since; a reset or a refusal falls back
+    // to the full one, as always). Only once it worked does the panel's number count; if it
+    // didn't, the stream resumes from the saved number and replays what was missed.
+    if (resumeFrom > 0) {
+      const caught = await resync(true);
+      if (closed) return;
+      if (caught) noteSeq(bootSeq);
+    }
+    connect();
   }
   // The CEO can talk to the CEO agent in the Durar Assistant chat. ERP and the panel decide
   // who may; for everyone else this changes nothing.
@@ -1252,9 +1270,9 @@ export function createMessenger(me: string, render: () => void) {
         if (mode === 'latest') showQueued(id);
         th.more = result.more;
         th.newer = !!result.newer;
+        th.stale = false; // only a list the panel replaced is up to date (and saved again)
       }
       th.loaded = true;
-      th.stale = false;
       return true;
     } catch (error: any) {
       state.error = error.message;

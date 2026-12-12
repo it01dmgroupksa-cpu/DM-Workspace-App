@@ -19,9 +19,13 @@ import RNBlobUtil from 'react-native-blob-util';
 import {
   backoff,
   createChatCache,
+  LARGE_STORE_BUDGET,
+  loadSeq,
   saveOutbox,
+  saveSeq,
   SMALL_STORE_BUDGET,
   transient,
+  utf8Bytes,
   wipe,
 } from '../src/messenger/outbox';
 import type {Conversation, Message} from '../src/messenger/types';
@@ -553,7 +557,7 @@ describe('the chat cache on the phone, in chunks', () => {
   });
 
   it('a new message rewrites only the newest chunk', async () => {
-    const cache = createChatCache(ME, false);
+    const cache = createChatCache(ME, Infinity);
     const list = range('c1', 0, 250);
     await save(cache, {c1: list});
     expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['0', '1', '2']);
@@ -564,7 +568,7 @@ describe('the chat cache on the phone, in chunks', () => {
   });
 
   it('the 101st message starts a new chunk', async () => {
-    const cache = createChatCache(ME, false);
+    const cache = createChatCache(ME, Infinity);
     const list = range('c1', 0, 100);
     await save(cache, {c1: list});
     expect((await read('thread.c1')).chunks).toHaveLength(1);
@@ -580,7 +584,7 @@ describe('the chat cache on the phone, in chunks', () => {
   });
 
   it('over 1,000 messages drops the oldest chunk', async () => {
-    const cache = createChatCache(ME, false);
+    const cache = createChatCache(ME, Infinity);
     const list = range('c1', 0, 1000);
     await save(cache, {c1: list});
     expect((await read('thread.c1')).chunks).toHaveLength(10);
@@ -597,8 +601,8 @@ describe('the chat cache on the phone, in chunks', () => {
   });
 
   it('loads only the newest chunk at start; loadOlder returns the one before', async () => {
-    await save(createChatCache(ME, false), {c1: range('c1', 0, 250)});
-    const cache = createChatCache(ME, false);
+    await save(createChatCache(ME, Infinity), {c1: range('c1', 0, 250)});
+    const cache = createChatCache(ME, Infinity);
     const loaded = await cache.load();
     expect(ids(loaded!.threads.get('c1')!)).toEqual(ids(range('c1', 200, 250)));
     expect(ids(await cache.loadOlder('c1', 'c1-m200', at(200)))).toEqual(
@@ -620,7 +624,7 @@ describe('the chat cache on the phone, in chunks', () => {
       JSON.stringify({conversations: [{...conv, id: 'c1'}], people: [], threads: ['c1']}),
     );
     await AsyncStorage.setItem(P + 'thread.c1', JSON.stringify(legacy));
-    const cache = createChatCache(ME, false);
+    const cache = createChatCache(ME, Infinity);
     const loaded = await cache.load();
     const list = loaded!.threads.get('c1')!;
     expect(ids(list)).toEqual(ids(legacy));
@@ -630,23 +634,25 @@ describe('the chat cache on the phone, in chunks', () => {
       chunks: [expect.objectContaining({id: '0', first: at(0), last: at(79)})],
     });
     expect(ids(await read('thread.c1.0'))).toEqual(ids(legacy));
-    const again = await createChatCache(ME, false).load();
+    const again = await createChatCache(ME, Infinity).load();
     expect(ids(again!.threads.get('c1')!)).toEqual(ids(legacy));
   });
 
-  it('small store: stays under 4 MB and the outbox still saves', async () => {
-    const cache = createChatCache(ME, true);
+  // The bytes the chat cache takes in the store (UTF-8, as SQLite keeps it).
+  const stored = async () => {
+    let total = 0;
+    for (const key of await AsyncStorage.getAllKeys())
+      if (key.startsWith(P + 'chats') || key.startsWith(P + 'thread.'))
+        total += Buffer.byteLength((await AsyncStorage.getItem(key))!, 'utf8');
+    return total;
+  };
+
+  it('small store: stays under its budget and the outbox still saves', async () => {
+    const cache = createChatCache(ME, SMALL_STORE_BUDGET);
     const chats: Record<string, Message[]> = {};
     const big = 'x'.repeat(1000);
     for (let i = 0; i < 60; i++) chats[`c${i}`] = range(`c${i}`, 0, 300, big);
     await save(cache, chats); // c0 is the busiest, c59 the quietest
-    const stored = async () => {
-      let total = 0;
-      for (const key of await AsyncStorage.getAllKeys())
-        if (key.startsWith(P + 'chats') || key.startsWith(P + 'thread.'))
-          total += (await AsyncStorage.getItem(key))!.length;
-      return total;
-    };
     expect(await stored()).toBeLessThanOrEqual(SMALL_STORE_BUDGET);
     expect(await stored()).toBeGreaterThan(SMALL_STORE_BUDGET * 0.8);
     // The busiest chat keeps its newest messages; the quietest went first.
@@ -672,8 +678,64 @@ describe('the chat cache on the phone, in chunks', () => {
     expect(await read('outbox')).toEqual([item]);
   });
 
+  it('the budget counts bytes: Arabic and emoji take more than a byte a character', async () => {
+    const mixed = 'مرحبا بكم 😀 hello ';
+    expect(utf8Bytes(mixed)).toBe(Buffer.byteLength(mixed, 'utf8'));
+    expect(utf8Bytes('\ud83d')).toBe(3); // half a pair on its own
+    const cache = createChatCache(ME, SMALL_STORE_BUDGET);
+    const chats: Record<string, Message[]> = {};
+    const arabic = 'السلام عليكم ورحمة الله 🌙✨ '.repeat(30);
+    for (let i = 0; i < 40; i++) chats[`c${i}`] = range(`c${i}`, 0, 300, arabic);
+    await save(cache, chats);
+    let characters = 0;
+    for (const key of await AsyncStorage.getAllKeys())
+      if (key.startsWith(P + 'chats') || key.startsWith(P + 'thread.'))
+        characters += (await AsyncStorage.getItem(key))!.length;
+    const bytes = await stored();
+    expect(bytes).toBeLessThanOrEqual(SMALL_STORE_BUDGET);
+    expect(bytes).toBeGreaterThan(SMALL_STORE_BUDGET * 0.8);
+    expect(characters).toBeLessThan(bytes * 0.7); // counting characters would overfill it
+    await saveOutbox(ME, []);
+    expect(await read('outbox')).toEqual([]);
+  });
+
+  it('the budget: 3.5 MB on Android before build 4, 30 MB after, counts only on iPhone', () => {
+    const budgetOn = (os: string, build4: boolean) => {
+      let budget = 0;
+      jest.isolateModules(() => {
+        jest.doMock('../src/messenger/nativeCalls', () => ({androidBuild4: build4}));
+        const {Platform: isolated} = require('react-native');
+        Object.defineProperty(isolated, 'OS', {value: os, configurable: true});
+        budget = require('../src/messenger/outbox').storeBudget();
+      });
+      jest.dontMock('../src/messenger/nativeCalls');
+      return budget;
+    };
+    expect(budgetOn('android', false)).toBe(3_500_000);
+    expect(SMALL_STORE_BUDGET).toBe(3_500_000);
+    expect(budgetOn('android', true)).toBe(30_000_000);
+    expect(LARGE_STORE_BUDGET).toBe(30_000_000);
+    expect(budgetOn('ios', true)).toBe(Infinity);
+  });
+
+  it('Android build 4 and later: the 30 MB budget trims as the small one does', async () => {
+    // 30 MB of messages: 40 chats x 1,000 messages of ~1 KB.
+    const cache = createChatCache(ME, LARGE_STORE_BUDGET);
+    const chats: Record<string, Message[]> = {};
+    const big = 'y'.repeat(900);
+    for (let i = 0; i < 40; i++) chats[`c${i}`] = range(`c${i}`, 0, 1000, big);
+    await save(cache, chats);
+    const bytes = await stored();
+    expect(bytes).toBeLessThanOrEqual(LARGE_STORE_BUDGET);
+    expect(bytes).toBeGreaterThan(LARGE_STORE_BUDGET * 0.9);
+    const busiest = await read('thread.c0');
+    expect(busiest.chunks).toHaveLength(10); // the busiest keep all their history
+    // The quietest lost their older chunks first.
+    expect((await read('thread.c39')).chunks).toHaveLength(1);
+  });
+
   it('a list that reaches into the newest chunk keeps the older chunks', async () => {
-    const cache = createChatCache(ME, false);
+    const cache = createChatCache(ME, Infinity);
     await save(cache, {c1: range('c1', 0, 250)});
     setItem.mockClear();
     // Only the latest 30 in memory (a fresh page from the server), and a new one.
@@ -686,7 +748,7 @@ describe('the chat cache on the phone, in chunks', () => {
   });
 
   it("a list that doesn't reach the saved messages replaces them all", async () => {
-    const cache = createChatCache(ME, false);
+    const cache = createChatCache(ME, Infinity);
     await save(cache, {c1: range('c1', 0, 250)});
     await save(cache, {c1: range('c1', 400, 410)});
     const {chunks} = await read('thread.c1');
@@ -697,7 +759,7 @@ describe('the chat cache on the phone, in chunks', () => {
   });
 
   it('patch rewrites only the chunk that holds the message', async () => {
-    const cache = createChatCache(ME, false);
+    const cache = createChatCache(ME, Infinity);
     await save(cache, {c1: range('c1', 0, 250)});
     setItem.mockClear();
     await cache.patch('c1', {...message('c1', 50), body: 'edited', editedAt: at(500)});
@@ -716,7 +778,7 @@ describe('the chat cache on the phone, in chunks', () => {
   });
 
   it('a reset keeps only what the panel gives next; a chat that is gone leaves the phone', async () => {
-    const cache = createChatCache(ME, false);
+    const cache = createChatCache(ME, Infinity);
     await save(cache, {c1: range('c1', 0, 250), c2: range('c2', 0, 150)});
     await cache.reset();
     expect(await read('thread.c1.0')).toBeNull();
@@ -735,7 +797,7 @@ describe('the chat cache on the phone, in chunks', () => {
   });
 
   it('clearing a chat drops what was saved for it', async () => {
-    const cache = createChatCache(ME, false);
+    const cache = createChatCache(ME, Infinity);
     await save(cache, {c1: range('c1', 0, 150)});
     await cache.drop('c1');
     expect((await AsyncStorage.getAllKeys()).filter(k => k.startsWith(P + 'thread.c1'))).toEqual(
@@ -745,17 +807,17 @@ describe('the chat cache on the phone, in chunks', () => {
 
   it('signing out removes every chunk', async () => {
     (RNBlobUtil.fs as any).unlink = jest.fn(async () => {});
-    await save(createChatCache(ME, false), {c1: range('c1', 0, 250)});
+    await save(createChatCache(ME, Infinity), {c1: range('c1', 0, 250)});
     await saveOutbox(ME, []);
     await wipe(ME);
     expect((await AsyncStorage.getAllKeys()).filter(k => k.startsWith(P))).toEqual([]);
   });
 
   it('a chunk that cannot be read is skipped, and the next save repairs the manifest', async () => {
-    await save(createChatCache(ME, false), {c1: range('c1', 0, 250), c2: range('c2', 0, 150)});
+    await save(createChatCache(ME, Infinity), {c1: range('c1', 0, 250), c2: range('c2', 0, 150)});
     await AsyncStorage.setItem(P + 'thread.c1.1', 'not json{');
     await AsyncStorage.setItem(P + 'thread.c2.1', 'not json{'); // c2's newest
-    const cache = createChatCache(ME, false);
+    const cache = createChatCache(ME, Infinity);
     const loaded = await cache.load();
     expect(ids(loaded!.threads.get('c1')!)).toEqual(ids(range('c1', 200, 250)));
     expect(loaded!.threads.has('c2')).toBe(false); // loads from the server
@@ -770,8 +832,8 @@ describe('the chat cache on the phone, in chunks', () => {
   });
 
   it('allMessages reads every saved chunk, one at a time', async () => {
-    await save(createChatCache(ME, false), {c1: range('c1', 0, 250), c2: range('c2', 0, 30)});
-    const cache = createChatCache(ME, false);
+    await save(createChatCache(ME, Infinity), {c1: range('c1', 0, 250), c2: range('c2', 0, 30)});
+    const cache = createChatCache(ME, Infinity);
     await cache.load();
     const seen: number[] = [];
     for await (const chunk of cache.allMessages()) seen.push(chunk.length);
@@ -793,12 +855,25 @@ describe('the Messenger and its saved history', () => {
   });
   const range = (from: number, to: number) =>
     Array.from({length: to - from}, (_, i) => message(from + i));
+  const chatList = (): Conversation[] => [
+    {...(conv as Conversation), last: {id: 'm-249', sender: 'omar@dm.sa', kind: 'text', at: at(249)}},
+    {...(conv as Conversation), id: 'c2', peer: 'mona@dm.sa'},
+  ];
+  // The test server, with some operations answered differently.
+  function answering(extra: (op: string, data: any) => any) {
+    mockRelay.mockImplementation(async (op, data) => {
+      const answer = await extra(op, data);
+      return answer !== undefined ? answer : serve(op, data);
+    });
+  }
+  const read = async (record: string) => {
+    const raw = await AsyncStorage.getItem(P + record);
+    return raw === null ? null : JSON.parse(raw);
+  };
+  const ids = (list: Message[]) => list.map(x => x.id);
   async function savedHistory() {
-    const convs = new Map<string, Conversation>([
-      ['c1', {...(conv as Conversation), last: {id: 'm-249', sender: 'omar@dm.sa', kind: 'text', at: at(249)}}],
-      ['c2', {...(conv as Conversation), id: 'c2', peer: 'mona@dm.sa'}],
-    ]);
-    await createChatCache(ME, false).save({
+    const convs = new Map<string, Conversation>(chatList().map(c => [c.id, c]));
+    await createChatCache(ME, Infinity).save({
       convs,
       threads: new Map([['c1', range(0, 250)]]),
       chats: true,
@@ -832,6 +907,98 @@ describe('the Messenger and its saved history', () => {
     expect(JSON.parse((await AsyncStorage.getItem(P + 'thread.c1.0'))!)[10]).toMatchObject({
       body: 'edited',
     });
+    m.stop();
+  });
+
+  it('a stale chat is never saved with a gap, and scrolling back past one asks the panel', async () => {
+    await savedHistory();
+    const m = await open(); // messages.list doesn't answer: the saved copy shows, stale
+    expect(m.thread('c1').stale).toBe(true);
+    // A new message for c1, not open, long after the saved ones: memory holds a gap.
+    m.receive(message(400));
+    await jest.advanceTimersByTimeAsync(3000);
+    await flush();
+    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['0', '1', '2']);
+    expect(ids(await read('thread.c1.2'))).toEqual(ids(range(200, 250)));
+
+    // c1 is opened: the panel's latest page (351..400) doesn't reach the saved messages.
+    answering((op, data) =>
+      op !== 'messages.list'
+        ? undefined
+        : data.before
+        ? {messages: range(301, 351), more: true}
+        : {messages: range(351, 401), more: true},
+    );
+    await m.loadMessages('c1');
+    await jest.advanceTimersByTimeAsync(3000);
+    await flush();
+    const {chunks} = await read('thread.c1');
+    expect(chunks).toHaveLength(1);
+    expect(ids(await read(`thread.c1.${chunks[0].id}`))).toEqual(ids(range(351, 401)));
+    // Scrolling back: the phone has nothing before m-351 any more; the panel is asked.
+    mockRelay.mockClear();
+    await m.loadMessages('c1', 'older');
+    const listed = mockRelay.mock.calls.filter(([op]) => op === 'messages.list');
+    expect(listed).toHaveLength(1);
+    expect(listed[0][1].before).toMatchObject({id: 'm-351'});
+    expect(m.thread('c1').list[0].id).toBe('m-301');
+    m.stop();
+  });
+
+  it('a cold start applies the changes since the saved number, to saved history too', async () => {
+    await savedHistory();
+    await saveSeq(ME, 10);
+    answering(async (op, data) => {
+      if (op === 'bootstrap') return {...(await serve(op, data)), seq: 20};
+      if (op === 'changes.since')
+        return data.after === 10
+          ? {
+              changes: [
+                {type: 'message', message: {...message(10), body: 'edited', editedAt: at(600)}, seq: 11},
+                {type: 'message', message: {...message(120), deleted: true, body: ''}, seq: 12},
+              ],
+              last: 12,
+              more: false,
+              reset: false,
+            }
+          : {changes: [], last: data.after, more: false, reset: false};
+      return undefined;
+    });
+    const m = await open();
+    await flush();
+    expect(mockRelay.mock.calls.filter(([op]) => op === 'changes.since')[0][1]).toEqual({after: 10});
+    // Older history on the phone (not in memory) has the edit and the deletion.
+    expect((await read('thread.c1.0'))[10]).toMatchObject({body: 'edited', editedAt: at(600)});
+    expect((await read('thread.c1.1'))[20]).toMatchObject({id: 'm-120', deleted: true});
+    expect(m.thread('c1').list.some(x => x.id === 'm-10')).toBe(false);
+    // Only then does the panel's number from the start count.
+    expect(m.lastSeq()).toBe(20);
+    await jest.advanceTimersByTimeAsync(3000);
+    await flush();
+    expect(await loadSeq(ME)).toBe(20);
+    m.stop();
+  });
+
+  it('a cold start whose saved number is too old resets the saved history', async () => {
+    await savedHistory();
+    await saveSeq(ME, 10);
+    answering(async (op, data) => {
+      if (op === 'bootstrap') return {...(await serve(op, data)), seq: 20};
+      if (op === 'changes.since') return {changes: [], last: 0, more: false, reset: true};
+      if (op === 'conversations.list') return {conversations: chatList(), seq: 30};
+      return undefined;
+    });
+    const m = await open();
+    await flush();
+    expect(mockRelay.mock.calls.filter(([op]) => op === 'conversations.list')).toHaveLength(1);
+    // Each chat keeps only its newest chunk until the panel reloads it.
+    expect(await read('thread.c1.0')).toBeNull();
+    expect(await read('thread.c1.1')).toBeNull();
+    expect(ids(await read('thread.c1.2'))).toEqual(ids(range(200, 250)));
+    expect(m.lastSeq()).toBe(30);
+    await jest.advanceTimersByTimeAsync(3000);
+    await flush();
+    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['2']);
     m.stop();
   });
 });
