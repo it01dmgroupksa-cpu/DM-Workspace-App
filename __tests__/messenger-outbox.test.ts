@@ -1880,6 +1880,40 @@ describe('the Messenger and its saved history', () => {
     expect((await AsyncStorage.getAllKeys()).filter(k => k.startsWith(P))).toEqual([]);
   });
 
+  it('a send, a draft or a copied file finishing after the sign-out wipe writes nothing back', async () => {
+    const fs = RNBlobUtil.fs as any;
+    fs.unlink = jest.fn(async () => {});
+    fs.isDir = jest.fn(async () => true);
+    fs.cp = jest.fn(async () => {});
+    let answer: (v: any) => void = () => {};
+    answering(async (op, data) => {
+      if (op === 'messages.send')
+        return new Promise(resolve => {
+          answer = () => resolve(serve(op, data));
+        });
+      return serve(op, data);
+    });
+    const m = await open();
+    await m.send('c1', 'on its way'); // queued, and the send is out
+    await flush();
+    saveOutbox(ME, [{clientId: 'x', conversationId: 'c1'} as any]); // a write already running
+    const {mockSignOutHandlers} = require('../src/messenger/session');
+    await Promise.all([...mockSignOutHandlers].map((fn: any) => fn(true)));
+    answer(null); // the send comes back: the queue would be saved again
+    m.setDraft('c1', 'typed after'); // the screen is still up
+    const file = m.sendFile('c1', {uri: 'file:///tmp/a.jpg', name: 'a.jpg', mime: 'image/jpeg', size: 10});
+    await file.catch(() => {});
+    await jest.advanceTimersByTimeAsync(5000);
+    await flush();
+    m.stop();
+    await flush();
+    expect((await AsyncStorage.getAllKeys()).filter(k => k.startsWith(P))).toEqual([]);
+    // The copy made for the queue after the wipe is removed again.
+    const copied = fs.cp.mock.calls.map(([, to]: any) => to);
+    expect(copied).toHaveLength(1);
+    expect(fs.unlink.mock.calls.map(([p]: any) => p)).toContain(copied[0]);
+  });
+
   it('a cold start whose saved number is too old resets the saved history', async () => {
     await savedHistory();
     await saveSeq(ME, 10);
