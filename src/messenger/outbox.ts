@@ -276,6 +276,33 @@ export function createChatCache(user: string, budget = storeBudget()) {
     sizes.delete(record);
     return write(keyOf(record), null);
   }
+  // Chats dropped from the phone because a write of theirs failed, whose records couldn't all
+  // be removed either: the records still there. While any is left no change number is written
+  // (the phone could keep text older than it, an edit or a deletion missing). A chat leaves
+  // once its records are removed (tried again by every save), a save writes its whole layout
+  // anew, or it is cleared or gone.
+  const unsettled = new Map<string, Set<string>>();
+  async function settle(id: string, left: Set<string>) {
+    const done = await Promise.all([...left].map(record => remove(record)));
+    [...left].forEach((record, i) => done[i] && left.delete(record));
+    if (left.size) unsettled.set(id, left);
+    else unsettled.delete(id);
+  }
+  // A chat whose write failed (a chunk, its manifest, a patch): the phone's copy may now be
+  // older than the change number about to be saved, and the chat may not be saved again soon
+  // (stale, or showing older history). It leaves the phone at once (its manifest and every
+  // chunk) and is forgotten here: it loads from the panel. records: every record it may have.
+  function forget(id: string, records: Iterable<string>) {
+    const chat = chats.get(id);
+    const left = new Set(unsettled.get(id) || []);
+    left.add(manifestRecord(id));
+    if (chat && !chat.legacy) for (const e of chat.chunks) left.add(chunkRecord(id, e.id));
+    for (const record of records) left.add(record);
+    chats.delete(id);
+    stamps.delete(id);
+    seen.delete(id);
+    return settle(id, left);
+  }
   // A chunk and every older one leave the phone (the rest stays one unbroken stretch of the
   // chat): that history loads from the server, and the manifest is written again by the next
   // save.
@@ -475,19 +502,21 @@ export function createChatCache(user: string, budget = storeBudget()) {
   function save(input: SaveInput) {
     return run(async () => {
       const onPhone = new Map<string, SavedChat | null>();
-      const progress = {writing: false};
+      const progress = {writing: false, laidOut: new Map<string, Message[]>()};
       try {
         await saveNow(input, onPhone, progress);
       } catch {
-        // Stopped partway (a seal refused): nothing it laid out counts as saved. Before any
-        // write, the chats it changed in memory are put back as the phone has them. Chats are
-        // marked saved (seen) and stamped only after their writes worked, so the next save
-        // lays them out and writes them again; the change number waits for a save that works.
-        if (!progress.writing)
+        // Stopped before writing (a seal refused): the chats it changed in memory are put back
+        // as the phone has them, and the ones whose live list it was laying out leave the
+        // phone, as when a write fails (their copy there may be older than the change number
+        // a later save writes). The change number waits for a save that works.
+        if (!progress.writing) {
           for (const [id, old] of onPhone) {
             if (old) chats.set(id, old);
             else chats.delete(id);
           }
+          for (const id of progress.laidOut.keys()) await forget(id, []);
+        }
         if (input.writeSeq) seqOwed = true;
         stampsSaved = NOT_SAVED;
       }
@@ -498,7 +527,9 @@ export function createChatCache(user: string, budget = storeBudget()) {
     // Chats as the phone holds them before this save changed them (null: not saved before),
     // put back when their writes fail, so what is in memory still matches the phone.
     onPhone: Map<string, SavedChat | null>,
-    progress: {writing: boolean},
+    // writing: the writes began. laidOut: the lists laid out, marked saved (seen) once their
+    // writes worked.
+    progress: {writing: boolean; laidOut: Map<string, Message[]>},
   ) {
     const {convs, threads} = input;
     // What this save writes: record -> text (null: removed), and the sealed text once sealed.
@@ -507,8 +538,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
     const planned = new Map<string, ChunkEntry>(); // chunk record -> its manifest entry
     // Chats whose saved copy is their live list after this save: whole up to input.seq.
     const live = new Set<string>();
-    // Lists laid out by this save: marked saved (seen) once their writes worked.
-    const laidOut = new Map<string, Message[]>();
+    const {laidOut} = progress;
     const keepOld = (id: string) => {
       if (onPhone.has(id)) return;
       const chat = chats.get(id);
@@ -735,11 +765,10 @@ export function createChatCache(user: string, budget = storeBudget()) {
     // writes before it are on the phone: an app stopped halfway never has a manifest naming a
     // chunk that isn't there yet (cleanUp removes unnamed chunks), nor a stamp or a number
     // newer than the chats it covers.
-    // A record that couldn't be written (a full store) keeps no fingerprint, so the next save
-    // writes it again. A chat whose chunk or manifest couldn't be written keeps its manifest on
-    // the phone as it was (its other changes wait too), is put back in memory as the phone has
-    // it, and is neither marked saved (seen) nor stamped: the next save lays it out and writes
-    // it again. Any failure, and the change number waits for a save that works.
+    // A chat whose chunk or manifest couldn't be written (a full store) leaves the phone in this
+    // same save (forget): its manifest and every chunk are removed and it loads from the panel.
+    // When even that fails it is unsettled, and no change number is written until it is gone.
+    // Any other failure, and the change number waits for a save that works.
     const chatOf = (record: string) => {
       const rest = record.slice(THREAD.length);
       const dot = rest.indexOf('.');
@@ -771,23 +800,20 @@ export function createChatCache(user: string, budget = storeBudget()) {
     const chunkWrite = (record: string) => isChunk(record) && plan.get(record) !== null;
     await issue(records.filter(chunkWrite));
     await issue(records.filter(record => !chunkWrite(record) && !failed.has(chatOf(record))));
+    // Unsettled chats: gone, or written anew whole by this save, they leave; otherwise their
+    // records are removed again.
+    for (const [id, left] of [...unsettled]) {
+      if (failed.has(id)) continue; // forgotten again below
+      if (!convs.has(id) || laidOut.has(id)) unsettled.delete(id);
+      else await settle(id, left);
+    }
     for (const id of failed) {
       live.delete(id);
       laidOut.delete(id);
-      seen.delete(id);
-      if (!chats.has(id) || !onPhone.has(id)) continue;
+      const records = [...plan.keys()].filter(r => r !== CHATS && chatOf(r) === id);
       const old = onPhone.get(id);
-      if (!old) {
-        chats.delete(id); // never saved: nothing of it is on the phone
-        stamps.delete(id);
-        continue;
-      }
-      // Chunks this save wrote may hold other messages now: read again when needed.
-      if (!old.legacy)
-        for (const record of plan.keys())
-          if (isChunk(record) && chatOf(record) === id)
-            old.have.delete(record.slice(record.lastIndexOf('.') + 1));
-      chats.set(id, old);
+      if (old && !old.legacy) for (const e of old.chunks) records.push(chunkRecord(id, e.id));
+      await forget(id, records);
     }
     if (failed.size) recent = recent.filter(id => chats.has(id));
     for (const id of recent) if (!failed.has(id)) chats.get(id)!.dirty = false;
@@ -805,7 +831,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
     if (typeof input.seq === 'number')
       for (const id of live) if (chats.has(id)) stamps.set(id, input.seq);
     if ((input.writeSeq || seqOwed) && typeof input.seq === 'number') {
-      if (ok && (await saveSeq(user, input.seq))) seqOwed = false;
+      if (ok && !unsettled.size && (await saveSeq(user, input.seq))) seqOwed = false;
       else seqOwed = true;
     }
   }
@@ -866,10 +892,9 @@ export function createChatCache(user: string, budget = storeBudget()) {
         const stored = await seal(text).catch(() => null);
         if (stored === null || !(await write(keyOf(record), stored, true))) {
           // Not written (a full store): the phone's copy would keep the old text after the
-          // change number moves on. That chunk and the older ones go (they load from the
-          // panel), and the chat is laid out again by the next save.
-          seen.delete(conversationId);
-          loseFrom(conversationId, chat, e);
+          // change number moves on. The chat leaves the phone (it loads from the panel), and
+          // its list is laid out anew by the next save that has it.
+          await forget(conversationId, []);
           return;
         }
         prints.set(record, fingerprint(text));
@@ -888,10 +913,15 @@ export function createChatCache(user: string, budget = storeBudget()) {
       const chat = chats.get(id);
       seen.delete(id);
       stamps.delete(id);
-      if (!chat) return;
-      chats.delete(id);
-      const writes: Promise<unknown>[] = [remove(manifestRecord(id))];
-      if (!chat.legacy) for (const e of chat.chunks) writes.push(remove(chunkRecord(id, e.id)));
+      // Cleared: it leaves the unsettled ones (what is left of it goes now, best effort).
+      const left = unsettled.get(id);
+      unsettled.delete(id);
+      const writes: Promise<unknown>[] = [...(left || [])].map(record => remove(record));
+      if (chat) {
+        chats.delete(id);
+        writes.push(remove(manifestRecord(id)));
+        if (!chat.legacy) for (const e of chat.chunks) writes.push(remove(chunkRecord(id, e.id)));
+      }
       await Promise.all(writes);
     });
   }

@@ -559,6 +559,10 @@ describe('the chat cache on the phone, in chunks', () => {
     setItem.mockImplementation(async (key: string, value: string) => {
       await AsyncStorage.multiSet([[key, value]]);
     });
+    // As setItem: the storage mock's own jest.fn keeps an implementation set on it.
+    (AsyncStorage.removeItem as jest.Mock<any>).mockImplementation(async (key: any) => {
+      await AsyncStorage.multiRemove([key]);
+    });
   });
 
   it('a new message rewrites only the newest chunk', async () => {
@@ -824,44 +828,124 @@ describe('the chat cache on the phone, in chunks', () => {
     return state;
   }
 
-  it("a chunk that can't be written: no change number, no stamp, and the next save writes it", async () => {
+  // Every record of a chat on the phone (its manifest and chunks).
+  const recordsOf = async (chat: string) =>
+    (await AsyncStorage.getAllKeys()).filter(k => k.startsWith(`${P}thread.${chat}`));
+  // Fails removals of the keys chosen while `on` is true.
+  function failingRemovals(fails: (key: string) => boolean) {
+    const state = {on: true};
+    jest.spyOn(AsyncStorage, 'removeItem').mockImplementation(async (key: string) => {
+      if (state.on && fails(key)) throw new Error('database or disk is full');
+      await AsyncStorage.multiRemove([key]);
+    });
+    return state;
+  }
+
+  it("a chunk that can't be written: the chat leaves the phone, and no change number that save", async () => {
     const cache = createChatCache(ME, Infinity);
     const list = range('c1', 0, 150);
     await saveAt(cache, list, 5);
-    const manifest = await read('thread.c1');
     const failing = failingWrites(key => key.endsWith('thread.c1.1'));
     const next = [...list, message('c1', 150)];
     await saveAt(cache, next, 7);
-    expect(await read('seq')).toBe(5); // not past the chunk that isn't on the phone
-    expect((await read('chats')).upTo).toEqual({c1: 5});
-    expect(ids(await read('thread.c1.1'))).toEqual(ids(range('c1', 100, 150)));
-    expect(await read('thread.c1')).toEqual(manifest); // still names what the phone has
-    // The store wrote nothing else meanwhile and asks again with the same list (and, having
-    // noted 7 as saved, without asking for the number).
+    expect(await read('seq')).toBe(5);
+    expect(await recordsOf('c1')).toEqual([]); // manifest and chunks gone: it loads from the panel
+    expect((await read('chats')).threads).toEqual([]);
+    expect((await read('chats')).upTo).toEqual({});
+    // The next save with its list writes it anew, whole, and the change number.
     failing.on = false;
-    setItem.mockClear();
     await saveAt(cache, next, 7, false);
-    expect(chunksWritten('c1')).toEqual(['thread.c1.1']);
+    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['0', '1']);
     expect(ids(await read('thread.c1.1'))).toEqual(ids(range('c1', 100, 151)));
-    expect((await read('thread.c1')).chunks[1].last).toBe(at(150));
     expect((await read('chats')).upTo).toEqual({c1: 7});
     expect(await read('seq')).toBe(7);
   });
 
-  it("a new chunk that can't be written isn't named by the manifest", async () => {
+  it("an edit whose chunk can't be written is never served stale, even when the chat isn't saved again", async () => {
     const cache = createChatCache(ME, Infinity);
-    const list = range('c1', 0, 100);
+    const list = range('c1', 0, 250);
     await saveAt(cache, list, 5);
-    const failing = failingWrites(key => key.endsWith('thread.c1.1'));
-    const next = [...list, message('c1', 100)];
-    await saveAt(cache, next, 7);
-    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['0']);
-    expect(await read('thread.c1.1')).toBeNull();
+    failingWrites(key => key.endsWith('thread.c1.1'));
+    const edited = list.map(m =>
+      m.id === 'c1-m120' ? {...m, body: 'edited', editedAt: at(300)} : m,
+    );
+    await saveAt(cache, edited, 7);
     expect(await read('seq')).toBe(5);
-    failing.on = false;
-    await saveAt(cache, next, 8);
+    // The chat goes stale (or shows older history): store.tsx passes null; the number moves on.
+    await cache.save({
+      convs: convsOf(['c1']),
+      threads: new Map([['c1', null]]),
+      chats: false,
+      people: () => [],
+      seq: 7,
+      writeSeq: false,
+    });
+    expect(await read('seq')).toBe(7);
+    // Next start: nothing of c1 on the phone, so scrolling back asks the panel.
+    const again = createChatCache(ME, Infinity);
+    const loaded = await again.load();
+    expect(loaded!.threads.has('c1')).toBe(false);
+    expect(await again.loadOlder('c1', 'c1-m200', at(200))).toEqual([]);
+    for (const key of await AsyncStorage.getAllKeys())
+      expect(await AsyncStorage.getItem(key)).not.toContain('message 120');
+  });
+
+  it("a chat that can't be removed either holds the change number back until it is", async () => {
+    const cache = createChatCache(ME, Infinity);
+    const list = range('c1', 0, 150);
+    await saveAt(cache, list, 5);
+    failingWrites(key => key.endsWith('thread.c1.1'));
+    const removals = failingRemovals(key => key.includes('thread.c1'));
+    await saveAt(cache, [...list, message('c1', 150)], 7);
+    expect(await read('seq')).toBe(5);
+    const stale = {
+      convs: convsOf(['c1']),
+      threads: new Map<string, Message[] | null>([['c1', null]]),
+      chats: false,
+      people: () => [],
+    };
+    await cache.save({...stale, seq: 8, writeSeq: true}); // a save that works otherwise
+    await cache.save({...stale, seq: 8, writeSeq: false});
+    expect(await read('seq')).toBe(5);
+    expect((await recordsOf('c1')).length).toBeGreaterThan(0);
+    removals.on = false;
+    await cache.save({...stale, seq: 9, writeSeq: true}); // removal tried again: done
+    expect(await recordsOf('c1')).toEqual([]);
+    expect(await read('seq')).toBe(9);
+  });
+
+  it('an unsettled chat written anew, whole, releases the change number', async () => {
+    const cache = createChatCache(ME, Infinity);
+    const list = range('c1', 0, 150);
+    await saveAt(cache, list, 5);
+    const writes = failingWrites(key => key.endsWith('thread.c1.1'));
+    failingRemovals(key => key.endsWith('thread.c1.0'));
+    const next = [...list, message('c1', 150)];
+    await saveAt(cache, next, 7);
+    expect(await read('seq')).toBe(5);
+    writes.on = false;
+    await saveAt(cache, next, 8); // its whole layout, written anew (over chunk 0 too)
     expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['0', '1']);
-    expect(ids(await read('thread.c1.1'))).toEqual(['c1-m100']);
+    expect(ids(await read('thread.c1.0'))).toEqual(ids(range('c1', 0, 100)));
+    expect(await read('seq')).toBe(8);
+  });
+
+  it('a chat that is cleared leaves the unsettled ones', async () => {
+    const cache = createChatCache(ME, Infinity);
+    const list = range('c1', 0, 150);
+    await saveAt(cache, list, 5);
+    failingWrites(key => key.endsWith('thread.c1.1'));
+    failingRemovals(key => key.endsWith('thread.c1'));
+    await saveAt(cache, [...list, message('c1', 150)], 7);
+    await cache.drop('c1');
+    await cache.save({
+      convs: convsOf(['c1']),
+      threads: new Map([['c1', null]]),
+      chats: false,
+      people: () => [],
+      seq: 8,
+      writeSeq: true,
+    });
     expect(await read('seq')).toBe(8);
   });
 
@@ -886,7 +970,7 @@ describe('the chat cache on the phone, in chunks', () => {
     expect(await read('seq')).toBe(7);
   });
 
-  it('a save stopped by a seal that fails: the same as a failed write', async () => {
+  it('a save stopped by a seal that fails: the chats it was laying out leave the phone', async () => {
     const box = require('../src/messenger/box');
     const original = box.seal;
     const cache = createChatCache(ME, Infinity);
@@ -900,24 +984,21 @@ describe('the chat cache on the phone, in chunks', () => {
     const next = [...list, message('c1', 150)];
     await expect(saveAt(cache, next, 7)).resolves.toBeUndefined(); // never rejects
     expect(await read('seq')).toBe(5);
-    expect((await read('chats')).upTo).toEqual({c1: 5});
-    expect(ids(await read('thread.c1.1'))).toEqual(ids(range('c1', 100, 150)));
+    expect(await recordsOf('c1')).toEqual([]);
     refuse = false;
-    setItem.mockClear();
     await saveAt(cache, next, 7, false);
-    expect(chunksWritten('c1')).toEqual(['thread.c1.1']);
+    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['0', '1']);
     expect(ids(await read('thread.c1.1'))).toEqual(ids(range('c1', 100, 151)));
     expect((await read('chats')).upTo).toEqual({c1: 7});
     expect(await read('seq')).toBe(7);
   });
 
-  it("a patch that can't be written drops that chunk and the older ones", async () => {
+  it("a patch that can't be written: the chat leaves the phone", async () => {
     const cache = createChatCache(ME, Infinity);
     await saveAt(cache, range('c1', 0, 250), 5);
     failingWrites(key => key.endsWith('thread.c1.1'));
     await cache.patch('c1', {...message('c1', 150), body: 'edited'});
-    expect(await read('thread.c1.0')).toBeNull();
-    expect(await read('thread.c1.1')).toBeNull(); // never its old text after the number moves
+    expect(await recordsOf('c1')).toEqual([]); // never its old text after the number moves
     await cache.save({
       convs: convsOf(['c1']),
       threads: new Map([['c1', null]]),
@@ -926,7 +1007,9 @@ describe('the chat cache on the phone, in chunks', () => {
       seq: 9,
       writeSeq: true,
     });
-    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['2']);
+    expect(await recordsOf('c1')).toEqual([]);
+    expect((await read('chats')).threads).toEqual([]);
+    expect(await read('seq')).toBe(9);
   });
 
   it('a copy from before chunks has no stamp, whatever the chat list says', async () => {

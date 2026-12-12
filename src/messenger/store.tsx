@@ -1072,6 +1072,9 @@ export function createMessenger(me: string, render: () => void) {
     } else {
       flushSave();
       endStream('background');
+      // Only failures in a row while open and online count (catchUpSince).
+      relayedFails = 0;
+      relayedFirstAt = 0;
       // A ticket for coming back: the stream then opens without asking for one first.
       if (state.ready && (!ticket || Date.now() - ticket.at > 30_000))
         streamTicket(true).catch(() => {});
@@ -1094,6 +1097,11 @@ export function createMessenger(me: string, render: () => void) {
     if (up) networkType = type;
     if (up === network && !switched) return;
     network = up;
+    if (!up) {
+      // Only failures in a row while online count (catchUpSince).
+      relayedFails = 0;
+      relayedFirstAt = 0;
+    }
     setConnection();
     if (up && state.foreground) {
       resetBackoff();
