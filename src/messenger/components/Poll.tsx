@@ -14,9 +14,9 @@ import {
 } from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
-import {personOf} from '../format';
 import {POLL_LIMITS, type Message, type Person} from '../types';
 import {dirStyle, fieldAlign, mirror, t} from '../i18n';
+import {PollVotesSheet} from './PollVotesSheet';
 
 // Polls, as in WhatsApp: the card inside a chat bubble, and the form that creates one.
 // The panel keeps the poll and its votes (lib/messenger/store.ts); every member's phone
@@ -64,21 +64,8 @@ export function PollCard({
   const mine = poll.votes.filter(v => v.user === me).map(v => v.option);
   const most = Math.max(1, ...options.map(o => o.users.length));
   const sending = !!m.pending || !!m.failed || m.id.startsWith('local-');
-  function showVotes() {
-    const lines = options
-      .filter(o => o.users.length)
-      .map(
-        o =>
-          `${o.text} (${o.users.length})\n` +
-          o.users
-            .map(u => '  • ' + (u === me ? t('you') : personOf(people, u).name))
-            .join('\n'),
-      );
-    Alert.alert(
-      t('poll.votes'),
-      lines.length ? lines.join('\n\n') : t('poll.no.votes.dot'),
-    );
-  }
+  const [votesOpen, setVotesOpen] = useState(false);
+  const showVotes = () => setVotesOpen(true);
   return (
     <View style={styles.card}>
       <Text style={styles.question}>{m.body}</Text>
@@ -89,6 +76,7 @@ export function PollCard({
           color={BRAND.muted}
         />
         <Text style={styles.kind}>
+          {poll.anonymous ? `${t('poll.anonymous')} · ` : ''}
           {poll.multiple ? t('poll.select.many') : t('poll.select.one')}
         </Text>
       </View>
@@ -147,6 +135,12 @@ export function PollCard({
             : t('poll.no.votes')}
         </Text>
       </Pressable>
+      <PollVotesSheet
+        message={votesOpen ? m : null}
+        me={me}
+        people={people}
+        onClose={() => setVotesOpen(false)}
+      />
     </View>
   );
 }

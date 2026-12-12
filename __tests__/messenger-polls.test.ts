@@ -65,3 +65,34 @@ describe('Messenger polls', () => {
     expect(preview(c, 'me@x', new Map())).toBe('📊 Poll: Lunch?');
   });
 });
+
+describe('Poll votes sheet', () => {
+  const {voteSections} = require('../src/messenger/components/PollVotesSheet');
+  it('lists voters per option, me first then newest, with bars against the top option', () => {
+    const m = poll([
+      {user: 'a@x', option: 0, at: '2026-12-12T08:00:00Z'},
+      {user: 'b@x', option: 0, at: '2026-12-12T09:00:00Z'},
+      {user: 'me@x', option: 0, at: '2026-12-12T07:00:00Z'},
+      {user: 'c@x', option: 1, at: '2026-12-12T09:30:00Z'},
+    ] as any);
+    const {sections, hidden, people} = voteSections(m, 'me@x');
+    expect(hidden).toBe(false);
+    expect(people).toBe(4);
+    expect(sections[0].voters.map((v: any) => v.user)).toEqual(['me@x', 'b@x', 'a@x']);
+    expect(sections[0].share).toBe(1);
+    expect(sections[1].share).toBeCloseTo(1 / 3);
+  });
+  it('shows a member of an anonymous poll only the counts and their own vote', () => {
+    const m = poll([
+      {user: 'anonymous-1', option: 0},
+      {user: 'me@x', option: 0},
+      {user: 'anonymous-2', option: 1},
+    ]);
+    m.poll = {...m.poll!, anonymous: true, seeVoters: false};
+    const {sections, hidden} = voteSections(m, 'me@x');
+    expect(hidden).toBe(true);
+    expect(sections.map((s: any) => s.count)).toEqual([2, 1]);
+    expect(sections[0].voters.map((v: any) => v.user)).toEqual(['me@x']);
+    expect(sections[1].voters).toEqual([]);
+  });
+});
