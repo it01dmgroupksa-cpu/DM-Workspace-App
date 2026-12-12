@@ -183,15 +183,20 @@ describe('resuming the stream after the last change number', () => {
     m.stop();
   });
 
-  it('a reset on the stream runs the full catch-up', async () => {
+  it('a reset on the stream runs the exact catch-up from the last number, then resumes after it', async () => {
     seqNow = 42;
     const m = createMessenger(ME, () => {});
     await m.start();
     await run(1_000);
-    expect(calls('conversations.list')).toHaveLength(0);
+    mockRelay.mockClear();
     mockStreams[0].emit('reset');
     await run(1_000);
-    expect(calls('conversations.list')).toHaveLength(1);
+    expect(calls('changes.since')[0]).toEqual({after: 42});
+    expect(calls('conversations.list')).toHaveLength(0);
+    expect(m.lastSeq()).toBe(42);
+    expect(mockStreams[0].closed).toBe(true);
+    expect(mockStreams).toHaveLength(2);
+    expect(mockStreams[1].url).toMatch(/[?&]after=42(&|$)/);
     m.stop();
   });
 });
@@ -533,6 +538,156 @@ describe('saved history and the full catch-up', () => {
     mockStreams[0].emit('message', {message: message(250), seq: 44});
     await jest.advanceTimersByTimeAsync(3_000);
     expect(await chunk('2')).toEqual(range(200, 250).map(x => x.id)); // the old list isn't saved
+    m.stop();
+  });
+
+  const relayed = () =>
+    Object.assign(new Error('The ERPNext operation could not be completed.'), {status: 417});
+
+  it('the panel failing 3 times in a row counts as a refusal: the full catch-up', async () => {
+    since = () => {
+      throw relayed();
+    };
+    const m = await started(); // the cold-start catch-up: 1
+    await m.resync(); // 2
+    expect(calls('conversations.list')).toHaveLength(0);
+    expect(await saved('0')).not.toBeNull();
+    expect(await m.resync()).toBe(true); // 3: the full catch-up
+    expect(calls('changes.since')).toHaveLength(3);
+    expect(calls('conversations.list')).toHaveLength(1);
+    expect(await saved('0')).toBeNull(); // changes were skipped: saved history can't be trusted
+    expect(await saved('1')).toBeNull();
+    // Refused for a while: full catch-ups, without asking for changes.
+    mockRelay.mockClear();
+    await m.resync();
+    expect(calls('changes.since')).toHaveLength(0);
+    expect(calls('conversations.list')).toHaveLength(1);
+    m.stop();
+  });
+
+  it('an answer between the failures starts the count again', async () => {
+    const script = ['fail', 'ok', 'fail', 'fail', 'ok', 'fail', 'fail', 'fail'];
+    let n = 0;
+    since = after => {
+      if (script[n++] === 'fail') throw relayed();
+      return {changes: [], last: after, more: false, reset: false};
+    };
+    const m = await started(); // fail
+    for (let i = 0; i < 6; i++) await m.resync(); // ok, fail, fail, ok, fail, fail
+    expect(calls('changes.since')).toHaveLength(7);
+    expect(calls('conversations.list')).toHaveLength(0);
+    expect(await saved('0')).not.toBeNull();
+    await m.resync(); // the third in a row
+    expect(calls('conversations.list')).toHaveLength(1);
+    m.stop();
+  });
+
+  it('the panel failing for 15 minutes counts as a refusal too', async () => {
+    since = () => {
+      throw relayed();
+    };
+    const m = await started(); // 1
+    jest.setSystemTime(Date.now() + 15 * 60_000);
+    await m.resync(); // 2, but 15 minutes after the first
+    expect(calls('changes.since')).toHaveLength(2);
+    expect(calls('conversations.list')).toHaveLength(1);
+    m.stop();
+  });
+
+  it('without a network the failures are not counted', async () => {
+    const NetInfo = require('@react-native-community/netinfo');
+    const listen = NetInfo.addEventListener as jest.Mock<any>;
+    since = () => {
+      throw relayed();
+    };
+    const m = await started(); // 1
+    const report = listen.mock.calls.at(-1)![0] as (info: any) => void;
+    report({isConnected: false, isInternetReachable: false, type: 'none'});
+    await m.resync();
+    await m.resync();
+    expect(calls('conversations.list')).toHaveLength(0);
+    m.stop();
+  });
+
+  it('a reset on the stream after a long time away: the exact catch-up, saved history kept', async () => {
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    expect(m.lastSeq()).toBe(42);
+    // More than the stream replays: changes.since brings them all.
+    seqNow = 2_500;
+    since = after =>
+      after === 42
+        ? {changes: [{type: 'message', message: message(250), seq: 43}], last: 2_500, more: false, reset: false}
+        : {changes: [], last: after, more: false, reset: false};
+    mockRelay.mockClear();
+    mockStreams[0].emit('reset');
+    await run(1_000);
+    expect(calls('changes.since')[0]).toEqual({after: 42});
+    expect(calls('conversations.list')).toHaveLength(0);
+    expect(m.lastSeq()).toBe(2_500);
+    expect(await saved('0')).not.toBeNull(); // no reset of saved history
+    expect(await saved('1')).not.toBeNull();
+    expect(m.thread('c1').list.at(-1)?.id).toBe('m-250');
+    expect(mockStreams[0].closed).toBe(true);
+    expect(mockStreams).toHaveLength(2);
+    expect(mockStreams[1].url).toMatch(/[?&]after=2500(&|$)/);
+    m.stop();
+  });
+
+  it('a reset on the stream that changes.since confirms runs the full catch-up', async () => {
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    seqNow = 100;
+    since = after =>
+      after === 42
+        ? {changes: [], last: 0, more: false, reset: true}
+        : {changes: [], last: after, more: false, reset: false};
+    mockRelay.mockClear();
+    mockStreams[0].emit('reset');
+    await run(1_000);
+    expect(calls('changes.since')[0]).toEqual({after: 42});
+    expect(calls('conversations.list')).toHaveLength(1);
+    expect(await saved('0')).toBeNull();
+    expect(await saved('1')).toBeNull();
+    expect(m.lastSeq()).toBe(100);
+    expect(mockStreams[1].url).toMatch(/[?&]after=100(&|$)/);
+    m.stop();
+  });
+
+  it("a reset on the stream whose catch-up fails keeps saved history and tries again later", async () => {
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    since = () => {
+      throw Object.assign(new Error('No connection.'), {status: 0});
+    };
+    mockRelay.mockClear();
+    mockStreams[0].emit('reset');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(calls('conversations.list')).toHaveLength(0);
+    expect(m.lastSeq()).toBe(42);
+    expect(await saved('0')).not.toBeNull();
+    expect(mockStreams).toHaveLength(1); // not at once
+    await run(2_000);
+    expect(mockStreams).toHaveLength(2); // as after a drop
+    expect(mockStreams[1].url).toMatch(/[?&]after=42(&|$)/);
+    m.stop();
+  });
+
+  it('a full catch-up that skipped changes marks the open chat stale when it cannot reload', async () => {
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    m.setActive('c1');
+    await m.loadMessages('c1');
+    expect(m.thread('c1').stale).toBeFalsy();
+    refuse = true;
+    listFails = true;
+    await m.resync();
+    expect(calls('conversations.list').length).toBeGreaterThan(0);
+    expect(m.thread('c1').stale).toBe(true); // not saved with what it may miss
     m.stop();
   });
 
