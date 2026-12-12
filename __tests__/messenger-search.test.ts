@@ -214,4 +214,18 @@ describe('searching what is saved on the phone', () => {
     expect(found).toHaveLength(5);
     expect(read).toBe(3);
   });
+  it('stops at the next chunk once cancelled', async () => {
+    let read = 0;
+    const source: AsyncIterable<Message[]> = {
+      async *[Symbol.asyncIterator]() {
+        for (let i = 0; i < 10; i++) {
+          read++;
+          yield [msg({id: `s${i}`, body: 'report'})];
+        }
+      },
+    };
+    let stale = false;
+    await searchCached(source, 'report', 50, () => (stale = read >= 2));
+    expect(read).toBe(2);
+  });
 });

@@ -1138,6 +1138,41 @@ describe('the chat cache on the phone, in chunks', () => {
     for await (const chunk of cache.allMessages()) seen.push(chunk.length);
     expect(seen).toEqual([50, 100, 100, 30]);
   });
+
+  it('allMessages stops reading chunks once the search is stale', async () => {
+    await save(createChatCache(ME, Infinity), {c1: range('c1', 0, 250), c2: range('c2', 0, 30)});
+    const cache = createChatCache(ME, Infinity);
+    await cache.load();
+    // The storage mock's own jest.fn: counted, not replaced.
+    const reads = AsyncStorage.getItem as jest.Mock<any>;
+    reads.mockClear();
+    let stale = false;
+    const seen: number[] = [];
+    for await (const chunk of cache.allMessages(undefined, () => stale)) {
+      seen.push(chunk.length);
+      stale = true;
+    }
+    // The newest chunk of the busiest chat was held in memory; one more may be read, no more.
+    expect(seen.length).toBeLessThanOrEqual(1);
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(1);
+    // One chat only.
+    const only: number[] = [];
+    for await (const chunk of cache.allMessages('c2')) only.push(chunk.length);
+    expect(only).toEqual([30]);
+  });
+
+  it('around gives the chunk with a message and its neighbours, oldest first', async () => {
+    await save(createChatCache(ME, Infinity), {c1: range('c1', 0, 250)});
+    const cache = createChatCache(ME, Infinity);
+    await cache.load();
+    // Chunks: 0..99, 100..199, 200..249. The middle one has both neighbours.
+    expect(ids(await cache.around('c1', 'c1-m150', at(150)))).toEqual(ids(range('c1', 0, 250)));
+    expect(ids(await cache.around('c1', 'c1-m150'))).toEqual(ids(range('c1', 0, 250)));
+    expect(ids(await cache.around('c1', 'c1-m10', at(10)))).toEqual(ids(range('c1', 0, 200)));
+    expect(ids(await cache.around('c1', 'c1-m220', at(220)))).toEqual(ids(range('c1', 100, 250)));
+    expect(await cache.around('c1', 'c1-nope')).toEqual([]);
+    expect(await cache.around('zzz', 'c1-m60')).toEqual([]);
+  });
 });
 
 describe('the Messenger and its saved history', () => {
@@ -1205,6 +1240,28 @@ describe('the Messenger and its saved history', () => {
     await m.loadMessages('c1', 'older');
     expect(listed()).toHaveLength(1);
     expect(listed()[0][1].before).toMatchObject({id: 'm-0'});
+    m.stop();
+  });
+
+  it('opening a message that is only on the phone shows the phone’s window, also offline, never saved as live', async () => {
+    await savedHistory();
+    const m = await open();
+    answering(op => {
+      if (op === 'messages.list') throw Object.assign(new Error('No connection.'), {status: 0});
+      return undefined;
+    });
+    const before = await read('thread.c1');
+    expect(await m.loadMessages('c1', {around: 'm-20'})).toBe(true);
+    const th = m.thread('c1');
+    expect(th.list.some(x => x.id === 'm-20')).toBe(true);
+    expect(th.newer).toBe(true);
+    expect(th.list[0].id).toBe('m-0');
+    // Not the live list: nothing is written for it.
+    await jest.advanceTimersByTimeAsync(3000);
+    await flush();
+    expect(await read('thread.c1')).toEqual(before);
+    // A message the phone doesn't have, offline: nothing opens.
+    expect(await m.loadMessages('c1', {around: 'm-9999'})).toBe(false);
     m.stop();
   });
 

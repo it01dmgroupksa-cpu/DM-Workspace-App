@@ -26,6 +26,8 @@ export type ServerHit = Hit & {
   file?: string | null;
   match?: 'text' | 'file';
 };
+// How long typing pauses before the chat's saved messages are read.
+const SCAN_WAIT = 250;
 const NO_HITS: Hit[] = [];
 const NO_IDS: ReadonlySet<string> = new Set();
 
@@ -75,9 +77,17 @@ export function useChatSearch({
   useEffect(() => {
     if (!query) return;
     let live = true;
-    messenger.searchSaved(query, id).then(list => live && setSaved({query, id, list}));
+    // Waits for typing to pause; a stale scan stops at its next chunk.
+    const timer = setTimeout(
+      () =>
+        messenger
+          .searchSaved(query, id, () => !live)
+          .then(list => live && setSaved({query, id, list})),
+      SCAN_WAIT,
+    );
     return () => {
       live = false;
+      clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, id]);

@@ -1345,6 +1345,22 @@ export function createMessenger(me: string, render: () => void) {
           return true;
         }
       }
+      // A message found on the phone (a saved search hit) opens from the phone's copy first:
+      // a window of older history (never saved as the live list), also offline. The server's
+      // page then adds to it when it answers.
+      let fromPhone = false;
+      if (typeof mode === 'object' && 'around' in mode) {
+        const saved = (await chatCache.around(id, mode.around)).filter(m => !hidden.has(m.id));
+        if (saved.length && threads.get(id) === th) {
+          th.list = saved;
+          th.gen = (th.gen || 0) + 1;
+          th.more = true;
+          th.newer = true;
+          th.loaded = true;
+          fromPhone = true;
+          bump();
+        }
+      }
       const result = await relay('messages.list', {
         conversationId: id,
         ...(mode === 'older' && cursor ? {before: cursor} : {}),
@@ -1356,7 +1372,11 @@ export function createMessenger(me: string, render: () => void) {
       });
       mergePeople(result.people);
       if (result.conversation) mergeConv(result.conversation);
-      if (mode === 'older' || mode === 'newer') {
+      if (fromPhone) {
+        result.messages.forEach(upsert);
+        th.more = result.more;
+        th.newer = !!result.newer;
+      } else if (mode === 'older' || mode === 'newer') {
         result.messages.forEach(upsert);
         if (mode === 'older') th.more = result.more;
         else th.newer = result.newer;
@@ -1371,6 +1391,9 @@ export function createMessenger(me: string, render: () => void) {
       th.loaded = true;
       return true;
     } catch (error: any) {
+      // The phone's fromPhone is shown already: offline, that is the answer.
+      if (typeof mode === 'object' && 'around' in mode && th.newer && th.list.some(m => m.id === mode.around))
+        return true;
       state.error = error.message;
       return false;
     } finally {
@@ -2333,8 +2356,11 @@ export function createMessenger(me: string, render: () => void) {
   const isBlocked = (user?: string | null) => !!user && blocked.has(user);
   // The messages saved on this phone that match (newest first), read from disk: in one chat,
   // or in all of them. Includes chats and history not loaded in memory.
-  const searchSaved = (query: string, conversationId?: string, limit = 50) =>
-    searchCached(chatCache.allMessages(conversationId), query, limit).catch(() => [] as Message[]);
+  // `cancelled` stops a stale search at its next chunk.
+  const searchSaved = (query: string, conversationId?: string, cancelled?: () => boolean) =>
+    searchCached(chatCache.allMessages(conversationId, cancelled), query, 50, cancelled).catch(
+      () => [] as Message[],
+    );
   // Direct chats with blocked people: CallKit ends their calls without ringing.
   const blockedChats = () =>
     [...convs.values()]
