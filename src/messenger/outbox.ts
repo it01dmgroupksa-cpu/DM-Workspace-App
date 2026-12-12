@@ -119,8 +119,8 @@ type Cached = {
   threads: string[];
 };
 // One chunk of a chat's saved messages, as the chat's manifest lists it: the time of its
-// first and last message (so a message is found without reading every chunk) and how much
-// it takes on the phone (sealed), for the small store's budget.
+// first and last message (so a message is found without reading every chunk) and how many
+// bytes it takes on the phone (sealed), for the store's budget.
 type ChunkEntry = {id: string; first: string; last: string; size?: number};
 type SavedChat = {
   chunks: ChunkEntry[]; // oldest first
@@ -134,10 +134,12 @@ type SavedChat = {
   // The manifest record needs writing.
   dirty?: boolean;
 };
-// Up to 300 chats keep up to 1,000 messages each, in chunks of 100. Android builds before
-// versionCode 4 have a 6 MB store (AsyncStorage_db_size_in_MB came with 4), shared with the
-// outgoing queue and drafts: there the chat cache stops at 4 MB of stored text, the quietest
-// chats losing their oldest chunks first.
+// Up to 300 chats keep up to 1,000 messages each, in chunks of 100. On Android the store is
+// one SQLite file with a size cap, shared with the outgoing queue, drafts and everything else:
+// builds before versionCode 4 have 6 MB (AsyncStorage_db_size_in_MB came with 4), later ones
+// 50 MB (android/gradle.properties). A full store makes every write fail, the outgoing queue's
+// too, so the chat cache stops well short of it (3.5 MB and 30 MB of stored bytes), the
+// quietest chats losing their oldest chunks first. iPhone has no such cap: the counts only.
 export function androidSmallStore() {
   if (Platform.OS !== 'android') return false;
   try {
@@ -150,7 +152,44 @@ const CHUNK = 100;
 const SAVED_CHATS = 300;
 const SAVED_MESSAGES = 1000;
 const MAX_CHUNKS = Math.ceil(SAVED_MESSAGES / CHUNK);
-export const SMALL_STORE_BUDGET = 4_000_000;
+export const SMALL_STORE_BUDGET = 3_500_000;
+export const LARGE_STORE_BUDGET = 30_000_000;
+export function storeBudget() {
+  if (Platform.OS !== 'android') return Infinity;
+  return androidSmallStore() ? SMALL_STORE_BUDGET : LARGE_STORE_BUDGET;
+}
+// The bytes a stored text takes (UTF-8, as SQLite keeps it): Arabic takes 2 per letter, an
+// emoji 4. Sealed text is plain ASCII, one byte a character.
+export function utf8Bytes(text: string) {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      const d = text.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d <= 0xdfff) {
+        n += 4; // a pair: one character outside the basic plane
+        i++;
+      } else n += 3;
+    } else n += 3;
+  }
+  return n;
+}
+// Runs fn over the items, at most `size` at a time, keeping their order in the answers: at
+// start, opening saved records is a native call each, so they go several at once.
+async function inPool<T, R>(items: readonly T[], fn: (item: T) => Promise<R>, size = 8) {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({length: Math.min(size, items.length)}, worker));
+  return out;
+}
 // A short fingerprint of what a record holds: the same text is not written again.
 function fingerprint(text: string) {
   let h = 5381;
@@ -184,10 +223,10 @@ function messagesOf(value: unknown): Message[] | null {
 // goes. At start only each chat's newest chunk is read (load); older ones are read when the
 // chat is scrolled back (loadOlder), and changes to them are written where they are (patch).
 // Every operation runs one after another, so the manifests in memory always match the phone.
-export function createChatCache(user: string, small = androidSmallStore()) {
+export function createChatCache(user: string, budget = storeBudget()) {
   const seen = new Map<string, Message[]>(); // chat -> the list last saved (or loaded)
   const prints = new Map<string, string>(); // record -> fingerprint of what it holds
-  const sizes = new Map<string, number>(); // chats record and manifests -> stored length
+  const sizes = new Map<string, number>(); // chats record and manifests -> stored bytes
   const chats = new Map<string, SavedChat>();
   let saved: string[] = []; // the chats whose messages are on the phone, busiest first
   const threadKey = prefix(user) + THREAD;
@@ -244,7 +283,7 @@ export function createChatCache(user: string, small = androidSmallStore()) {
         const stored = await AsyncStorage.getItem(prefix(user) + CHATS);
         raw = await unseal(stored);
         list = raw ? (JSON.parse(raw) as Cached) : null;
-        if (stored) sizes.set(CHATS, stored.length);
+        if (stored) sizes.set(CHATS, utf8Bytes(stored));
       } catch {
         return null; // unreadable (an older app version): start from the server
       }
@@ -262,18 +301,21 @@ export function createChatCache(user: string, small = androidSmallStore()) {
       } catch {
         /* the chat list alone */
       }
-      for (const [key, stored] of manifests) {
+      // Opened several at a time (each is a native call).
+      const opened = await inPool(manifests, ([, stored]) =>
+        unseal(stored).catch(() => null),
+      );
+      for (const [n, [key, stored]] of manifests.entries()) {
         const id = key.slice(threadKey.length);
-        let text: string | null = null;
+        const text = opened[n];
         let value: any;
         try {
-          text = await unseal(stored);
           value = text ? JSON.parse(text) : null;
         } catch {
           continue; // that chat loads from the server
         }
         if (!text || !stored) continue;
-        sizes.set(manifestRecord(id), stored.length);
+        sizes.set(manifestRecord(id), utf8Bytes(stored));
         prints.set(manifestRecord(id), fingerprint(text));
         if (Array.isArray(value)) {
           // Saved before chunks: the latest messages in one record, read as one chunk.
@@ -315,13 +357,17 @@ export function createChatCache(user: string, small = androidSmallStore()) {
         /* those chats load from the server */
       }
       const read = new Map(pairs.map(([key, value]) => [key, value] as const));
+      const texts = new Map<string, string | null>();
+      await inPool(newest, async record => {
+        texts.set(record, await unseal(read.get(keyOf(record)) ?? null).catch(() => null));
+      });
       for (const [id, chat] of chats) {
         if (chat.legacy) continue;
         const entry = lastOf(chat.chunks);
         const record = chunkRecord(id, entry.id);
         let messages: Message[] | null = null;
         try {
-          const text = await unseal(read.get(keyOf(record)) ?? null);
+          const text = texts.get(record) ?? null;
           messages = text ? messagesOf(JSON.parse(text)) : null;
           if (messages && text) prints.set(record, fingerprint(text));
         } catch {
@@ -526,8 +572,8 @@ export function createChatCache(user: string, small = androidSmallStore()) {
         const stored = await seal(text);
         sealed.set(record, stored);
         const entry = planned.get(record);
-        if (entry) entry.size = stored.length;
-        else sizes.set(record, stored.length);
+        if (entry) entry.size = utf8Bytes(stored);
+        else sizes.set(record, utf8Bytes(stored));
       }
     }
     function planManifests() {
@@ -562,15 +608,15 @@ export function createChatCache(user: string, small = androidSmallStore()) {
       }
       return n;
     };
-    // Over the small store's budget: the quietest chats lose their oldest chunks first, then
-    // whole quiet chats go. The outgoing queue and drafts are never touched.
+    // Over the store's budget: the quietest chats lose their oldest chunks first, then whole
+    // quiet chats go. The outgoing queue and drafts are never touched.
     function trim() {
       const quiet = [...recent].sort(
         (a, b) => lastAt(convs.get(a)) - lastAt(convs.get(b)),
       );
       for (const id of quiet) {
         const chat = chats.get(id)!;
-        while (chat.chunks.length > 1 && total() > SMALL_STORE_BUDGET) {
+        while (chat.chunks.length > 1 && total() > budget) {
           const e = chat.chunks.shift()!;
           chat.have.delete(e.id);
           planned.delete(chunkRecord(id, e.id));
@@ -579,7 +625,7 @@ export function createChatCache(user: string, small = androidSmallStore()) {
         }
       }
       for (const id of quiet) {
-        if (total() <= SMALL_STORE_BUDGET) break;
+        if (total() <= budget) break;
         dropChat(id); // seen stays: it is saved again only once it changes
       }
       recent = recent.filter(id => chats.has(id));
@@ -590,7 +636,7 @@ export function createChatCache(user: string, small = androidSmallStore()) {
       await sealPlanned();
       planChats();
       await sealPlanned();
-      if (!small || pass >= 3 || total() <= SMALL_STORE_BUDGET) break;
+      if (!Number.isFinite(budget) || pass >= 3 || total() <= budget) break;
       trim();
     }
 
@@ -668,8 +714,8 @@ export function createChatCache(user: string, small = androidSmallStore()) {
         if (prints.get(record) === fingerprint(text)) return;
         const stored = await seal(text);
         prints.set(record, fingerprint(text));
-        if (e.size !== stored.length) {
-          e.size = stored.length;
+        if (e.size !== utf8Bytes(stored)) {
+          e.size = utf8Bytes(stored);
           chat.dirty = true; // the manifest's size, with the next save
         }
         await write(keyOf(record), stored, true);

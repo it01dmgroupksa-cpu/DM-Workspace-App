@@ -178,6 +178,9 @@ describe('saving chats on the phone', () => {
     setItem.mockClear();
     removeItem.mockClear();
     await m.resync();
+    // The full catch-up left the chats not open stale (their saved copies wait until they are
+    // reloaded): c1 is opened again, and reads the same.
+    await m.loadMessages('c1');
     await jest.advanceTimersByTimeAsync(3000);
     await flush();
     expect(written()).toEqual([]);
