@@ -308,9 +308,12 @@ describe('saved history and the full catch-up', () => {
     last: {id: 'm-249', sender: 'omar@dm.sa', kind: 'text', at: at(249)},
   };
   let refuse = false;
+  // How changes.since answers otherwise; null: the base server (nothing new).
+  let since: ((after: number) => any) | null = null;
   beforeEach(async () => {
     seqNow = 42;
     refuse = false;
+    since = null;
     // c1's last 250 messages on the phone, in 3 chunks, and the number they were saved at.
     await createChatCache(ME, Infinity).save({
       convs: new Map([['c1', c1]]),
@@ -329,7 +332,7 @@ describe('saved history and the full catch-up', () => {
         case 'changes.since':
           if (refuse)
             throw Object.assign(new Error('This messenger operation is not available'), {status: 403});
-          return base(op, data);
+          return since ? since(data.after) : base(op, data);
         case 'messages.list':
           return {messages: range(200, 250), more: true, newer: false};
         default:
@@ -378,6 +381,82 @@ describe('saved history and the full catch-up', () => {
     expect(await saved('0')).toBeNull();
     expect(await saved('1')).toBeNull();
     expect(await saved('2')).not.toBeNull();
+    m.stop();
+  });
+
+  const manifest = async () => JSON.parse((await AsyncStorage.getItem(`${P}thread.c1`))!);
+  const chunk = async (id: string) =>
+    JSON.parse((await AsyncStorage.getItem(`${P}thread.c1.${id}`))!).map((x: any) => x.id);
+  // Starts, and lets the stream open without answering "ready" yet.
+  async function started() {
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await jest.advanceTimersByTimeAsync(0);
+    return m;
+  }
+
+  it('a cold-start catch-up stopped at the page cap keeps its own number, not the panel\'s', async () => {
+    seqNow = 100_000;
+    since = after => ({changes: [], last: after + 1, more: true, reset: false});
+    const m = await started();
+    expect(calls('changes.since')).toHaveLength(40);
+    expect(m.lastSeq()).toBe(82); // 42 + 40 pages, not 100,000
+    expect(mockStreams[0].url).toMatch(/after=82(&|$)/);
+    expect(m.thread('c1').stale).toBe(true); // not known to be whole
+    expect(await saved('0')).not.toBeNull();
+    m.stop();
+  });
+
+  it('a changes.since that fails on the network keeps saved history and the saved number', async () => {
+    since = () => {
+      throw Object.assign(new Error('Bad gateway'), {status: 502});
+    };
+    const m = await started();
+    expect(calls('changes.since')).toEqual([{after: 42}]);
+    expect(calls('conversations.list')).toHaveLength(0);
+    expect(m.lastSeq()).toBe(42);
+    expect(mockStreams[0].url).toMatch(/after=42(&|$)/);
+    expect(await saved('0')).not.toBeNull();
+    expect(await saved('1')).not.toBeNull();
+    expect(m.thread('c1').stale).toBe(true);
+    m.stop();
+  });
+
+  it('after a complete cold-start catch-up, a new message in a chat not opened is saved', async () => {
+    since = after =>
+      after === 42
+        ? {
+            changes: [{type: 'message', message: message(250), seq: 43}],
+            last: 43,
+            more: false,
+            reset: false,
+          }
+        : {changes: [], last: after, more: false, reset: false};
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    expect(m.thread('c1').stale).toBe(false); // its newest chunk and every change after it
+    mockStreams[0].emit('message', {message: message(251), seq: 44});
+    await jest.advanceTimersByTimeAsync(3_000);
+    const {chunks, behind} = await manifest();
+    expect(chunks.map((c: any) => c.id)).toEqual(['0', '1', '2']);
+    expect(behind).toBeUndefined();
+    expect(await chunk('2')).toEqual(range(200, 252).map(x => x.id));
+    m.stop();
+  });
+
+  it('a chat whose saved copy fell behind stays stale after a complete catch-up', async () => {
+    const cache = createChatCache(ME, Infinity);
+    await cache.load();
+    await cache.behind('c1');
+    const m = createMessenger(ME, () => {});
+    await m.start();
+    await run(1_000);
+    expect(m.thread('c1').stale).toBe(true);
+    mockStreams[0].emit('message', {message: message(250), seq: 43});
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(await chunk('2')).toEqual(range(200, 250).map(x => x.id)); // not saved with a gap
+    expect((await manifest()).behind).toBe(true);
     m.stop();
   });
 });
