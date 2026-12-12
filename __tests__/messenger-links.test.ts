@@ -48,6 +48,7 @@ const originalState = AppState.currentState;
 let listed: any[] = [];
 const asked: string[][] = [];
 let relayKnowsLinks = true;
+let relayKnowsPreviews = true;
 function server() {
   mockRelay.mockImplementation(async (op, data) => {
     switch (op) {
@@ -64,7 +65,10 @@ function server() {
         const files: Record<string, any> = {};
         for (const id of data.messageIds)
           files[id] = {id: `f-${id}`, url: signed(id, Date.now() + 24 * HOUR, 'fresh'), expiresAt: new Date(Date.now() + 24 * HOUR).toISOString()};
-        return {files};
+        const links: Record<string, any> = {};
+        for (const id of data.messageIds)
+          links[id] = {url: `https://panel.example.com/img/${id}.fresh`, expiresAt: new Date(Date.now() + 24 * HOUR).toISOString()};
+        return relayKnowsPreviews ? {files, links} : {files};
       }
       default:
         throw Object.assign(new Error('offline'), {status: 0});
@@ -90,6 +94,7 @@ beforeEach(async () => {
   listed = [];
   asked.length = 0;
   relayKnowsLinks = true;
+  relayKnowsPreviews = true;
   mockRelay.mockReset();
   server();
 });
@@ -164,6 +169,46 @@ describe('fresh file links in an open chat', () => {
     m.setActive('g1');
     await flush();
     expect(m.thread('g1').list[0].file?.url).toContain('.listed');
+    m.stop();
+  });
+});
+
+describe('link preview pictures', () => {
+  const textWithPreview = (id: string, expiresMs: number) => ({
+    ...photo(id, ''),
+    file: null,
+    kind: 'text',
+    body: 'see https://example.com',
+    link: {
+      url: 'https://example.com',
+      title: 'T',
+      description: null,
+      site: 'example.com',
+      image: {url: `https://panel.example.com/img/${id}.old`, expiresAt: new Date(expiresMs).toISOString()},
+    },
+  });
+
+  it('asks for a preview picture near expiry and replaces link.image', async () => {
+    listed = [textWithPreview('p1', Date.now() + 30 * 60_000), textWithPreview('p2', Date.now() + 20 * HOUR)];
+    const m = await open();
+    m.setActive('g1');
+    await flush();
+    expect(asked).toEqual([['p1']]);
+    const list = m.thread('g1').list;
+    expect(list[0].link?.image?.url).toMatch(/p1\.fresh$/);
+    expect(list[0].link?.title).toBe('T'); // the rest of the preview stays
+    expect(list[1].link?.image?.url).toMatch(/p2\.old$/);
+    m.stop();
+  });
+
+  it('leaves the picture alone when an older panel returns no links', async () => {
+    relayKnowsPreviews = false;
+    listed = [textWithPreview('p1', Date.now() + 30 * 60_000)];
+    const m = await open();
+    m.setActive('g1');
+    await flush();
+    expect(asked).toEqual([['p1']]);
+    expect(m.thread('g1').list[0].link?.image?.url).toMatch(/p1\.old$/);
     m.stop();
   });
 });

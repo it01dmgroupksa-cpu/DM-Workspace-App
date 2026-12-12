@@ -55,7 +55,7 @@ import type {
 } from './types';
 import {coordsText} from './location';
 import {t} from './i18n';
-import {linkExpiring} from './links';
+import {linkExpiring, previewImageExpiring} from './links';
 
 type Thread = {
   // Replaced, never changed in place: a new list means something in it changed, which is
@@ -1939,16 +1939,28 @@ export function createMessenger(me: string, render: () => void) {
   const linkRefresh = new Map<string, Promise<void>>(); // chat -> a refresh under way
   const forcedAt = new Map<string, number>(); // message -> when its link was last forced
   let linkOperation = true; // false: the ERP relay is older than files.link
-  function applyFiles(conversationId: string, files: Record<string, FileInfo>) {
+  type PreviewImages = Record<string, {url: string; expiresAt: string}>;
+  function applyFiles(
+    conversationId: string,
+    files: Record<string, FileInfo>,
+    links: PreviewImages = {},
+  ) {
     // A new list with the changed messages, or null when none changed. The thread's list is
     // replaced, never changed in place (see Thread), so the chat redraws those bubbles.
     const merge = (list: Message[]) => {
       let copy: Message[] | null = null;
       for (let i = 0; i < list.length; i++) {
         const file = files[list[i].id];
-        if (!file || !list[i].file) continue;
+        const image = links[list[i].id];
+        const newFile = !!file && !!list[i].file;
+        const newImage = !!image?.url && !!list[i].link;
+        if (!newFile && !newImage) continue;
         copy ||= list.slice();
-        copy[i] = {...list[i], file: {...list[i].file!, ...file}};
+        copy[i] = {
+          ...list[i],
+          ...(newFile ? {file: {...list[i].file!, ...file}} : null),
+          ...(newImage ? {link: {...list[i].link!, image: {url: image.url, expiresAt: image.expiresAt}}} : null),
+        };
       }
       return copy;
     };
@@ -1964,22 +1976,28 @@ export function createMessenger(me: string, render: () => void) {
   // the chat's latest page brings fresh links for the messages it has.
   async function loadLinks(conversationId: string, ids: string[]) {
     const files: Record<string, FileInfo> = {};
+    const links: PreviewImages = {};
     try {
       if (!linkOperation) throw withStatus('This messenger operation is not available', 403);
       for (let i = 0; i < ids.length; i += 200) {
-        const result = await relay<{files: Record<string, FileInfo>}>('files.link', {
+        const result = await relay<{files: Record<string, FileInfo>; links?: PreviewImages}>('files.link', {
           conversationId,
           messageIds: ids.slice(i, i + 200),
         });
         Object.assign(files, result.files);
+        if (result.links) Object.assign(links, result.links); // an older panel has none
       }
     } catch (error: any) {
       if (!/operation is not available/i.test(error?.message || '')) throw error;
       linkOperation = false;
       const {messages} = await relay<{messages: Message[]}>('messages.list', {conversationId});
-      for (const m of messages) if (m.file && ids.includes(m.id)) files[m.id] = m.file;
+      for (const m of messages) {
+        if (!ids.includes(m.id)) continue;
+        if (m.file) files[m.id] = m.file;
+        if (m.link?.image) links[m.id] = m.link.image;
+      }
     }
-    applyFiles(conversationId, files);
+    applyFiles(conversationId, files, links);
     return files;
   }
   const hasLink = (m: Message) =>
@@ -1991,7 +2009,11 @@ export function createMessenger(me: string, render: () => void) {
     const ids = [
       ...new Set(
         [...thread(conversationId).list, ...(pins.get(conversationId) || [])]
-          .filter(m => hasLink(m) && linkExpiring(m.file, now))
+          .filter(
+            m =>
+              (hasLink(m) && linkExpiring(m.file, now)) ||
+              (!m.pending && !m.failed && !m.deleted && !m.id.startsWith('local-') && previewImageExpiring(m, now)),
+          )
           .map(m => m.id),
       ),
     ];

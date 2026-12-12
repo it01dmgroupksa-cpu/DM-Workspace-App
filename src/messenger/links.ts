@@ -1,4 +1,6 @@
-import type {FileInfo} from './types';
+import type {FileInfo, Message} from './types';
+
+type Linked = {url?: string; expiresAt?: string};
 
 // The panel signs each file link for one viewer, and the link stops working when it expires
 // (lib/messenger/store.ts signedFileLink: at least 18 hours; an older panel gave 1 hour). The
@@ -29,7 +31,7 @@ function base64url(text: string) {
 // When this file's link stops working (ms since 1970): the panel's expiresAt, or the expiry
 // written inside the signed token of an older panel's link. Null for a link with no expiry
 // (a file still on this phone).
-export function linkExpiry(file?: FileInfo | null): number | null {
+export function linkExpiry(file?: Linked | null): number | null {
   if (!file?.url) return null;
   if (file.expiresAt) {
     const at = Date.parse(file.expiresAt);
@@ -47,7 +49,12 @@ export function linkExpiry(file?: FileInfo | null): number | null {
 }
 
 // The link runs out within `margin` (or has already).
-export function linkExpiring(file: FileInfo | null | undefined, now = Date.now(), margin = REFRESH_MARGIN) {
+export function linkExpiring(file: Linked | null | undefined, now = Date.now(), margin = REFRESH_MARGIN) {
   const at = linkExpiry(file);
   return at !== null && at - now < margin;
+}
+
+// A text message's link-preview picture runs out within `margin` (or has already).
+export function previewImageExpiring(m: Pick<Message, 'link'>, now = Date.now(), margin = REFRESH_MARGIN) {
+  return !!m.link?.image && linkExpiring(m.link.image, now, margin);
 }
