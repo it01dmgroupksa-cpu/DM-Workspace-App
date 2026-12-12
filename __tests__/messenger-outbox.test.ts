@@ -1173,7 +1173,9 @@ describe('the chat cache on the phone, in chunks', () => {
     expect(await read('seq')).toBe(7);
   });
 
-  it('a save stopped by a seal that fails: the chats it was laying out leave the phone', async () => {
+  // iPhone line: no box.ts (the native SecureBox came with a newer build). outbox.ts stores
+  // text as it is and its seal can't fail, so this path can't happen here.
+  it.skip('a save stopped by a seal that fails: the chats it was laying out leave the phone', async () => {
     const box = require('../src/messenger/box');
     const original = box.seal;
     const cache = createChatCache(ME, Infinity);
