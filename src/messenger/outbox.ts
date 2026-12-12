@@ -128,6 +128,10 @@ type SavedChat = {
   replace?: boolean;
   // The manifest record needs writing.
   dirty?: boolean;
+  // Saved in the manifest: messages came that the saved copy doesn't have (the chat's list
+  // wasn't being saved), so its newest chunk is no longer the chat's live end. It shows as
+  // stale until the panel's latest page is saved over it.
+  behind?: boolean;
 };
 // Up to 300 chats keep up to 1,000 messages each, in chunks of 100. On Android the store is
 // one SQLite file with a size cap, shared with the outgoing queue, drafts and everything else:
@@ -235,6 +239,8 @@ export function createChatCache(user: string, budget = storeBudget()) {
     queue = next.catch(() => {});
     return next;
   }
+  const manifestText = (chat: SavedChat) =>
+    JSON.stringify({chunks: chat.chunks, ...(chat.behind ? {behind: true} : {})});
   function remove(record: string) {
     prints.delete(record);
     sizes.delete(record);
@@ -339,7 +345,8 @@ export function createChatCache(user: string, budget = storeBudget()) {
             last: e.last,
             ...(typeof e.size === 'number' ? {size: e.size} : {}),
           })) as ChunkEntry[];
-        if (entries.length) chats.set(id, {chunks: entries, have: new Map()});
+        if (entries.length)
+          chats.set(id, {chunks: entries, have: new Map(), ...(value.behind ? {behind: true} : {})});
       }
       // Each chat's newest chunk, all in one read.
       const newest = [...chats]
@@ -395,6 +402,8 @@ export function createChatCache(user: string, budget = storeBudget()) {
         conversations: list.conversations,
         people: list.people || [],
         threads,
+        // Chats whose saved copy fell behind their live end: not to be trusted as up to date.
+        behind: new Set(ids.filter(id => chats.get(id)?.behind)),
       };
     });
   }
@@ -462,7 +471,8 @@ export function createChatCache(user: string, budget = storeBudget()) {
     // saved chunk (one unbroken stretch), it replaces the saved messages from where it starts
     // and the older chunks stay; otherwise (a gap that can't be proven filled) it replaces
     // them all.
-    async function relayout(id: string, list: Message[]) {
+    // current: the list is the chat's live end (not a legacy copy being rewritten as it is).
+    async function relayout(id: string, list: Message[], current = true) {
       const messages = settledOf(list);
       let chat = chats.get(id);
       if (!chat) {
@@ -533,6 +543,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
       chat.chunks = kept.concat(entries);
       chat.legacy = false;
       chat.replace = false;
+      if (current) chat.behind = false;
       chat.dirty = true;
     }
 
@@ -550,7 +561,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
       if (list && seen.get(id) !== list) {
         seen.set(id, list);
         await relayout(id, list);
-      } else if (chat?.legacy) await relayout(id, chat.have.get('0') || []);
+      } else if (chat?.legacy) await relayout(id, chat.have.get('0') || [], false);
     }
     // Chats no longer among the busiest, or with nothing left: their messages leave the phone.
     const top = new Set(busiest);
@@ -574,7 +585,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
     function planManifests() {
       for (const id of recent) {
         const chat = chats.get(id)!;
-        if (chat.dirty) put(manifestRecord(id), JSON.stringify({chunks: chat.chunks}));
+        if (chat.dirty) put(manifestRecord(id), manifestText(chat));
       }
     }
     function planChats() {
@@ -719,6 +730,25 @@ export function createChatCache(user: string, budget = storeBudget()) {
     }).catch(() => {});
   }
 
+  // Messages came for a chat whose list isn't saved (stale, older history on screen, not
+  // loaded): its saved copy is no longer at the chat's live end. Noted in its manifest at once,
+  // so a later start doesn't take that copy plus the changes after the saved number as the
+  // whole chat. Cleared when the panel's latest page is saved over it.
+  function behind(id: string): Promise<void> {
+    return run(async () => {
+      const chat = chats.get(id);
+      if (!chat || chat.behind) return;
+      chat.behind = true;
+      if (chat.legacy) return; // written in chunks, with the mark, by the next save
+      const record = manifestRecord(id);
+      const text = manifestText(chat);
+      const stored = await seal(text);
+      prints.set(record, fingerprint(text));
+      sizes.set(record, utf8Bytes(stored));
+      await write(keyOf(record), stored, true);
+    }).catch(() => {});
+  }
+
   // A chat cleared: everything saved for it goes now; what the panel gives next is saved.
   function drop(id: string): Promise<void> {
     return run(async () => {
@@ -789,7 +819,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
     return iterable as AsyncIterable<Message[]>;
   }
 
-  return {load, save, loadOlder, patch, drop, reset, allMessages};
+  return {load, save, loadOlder, patch, behind, drop, reset, allMessages};
 }
 // The directory as the server last sent it: only what the lists show (no presence), and
 // when it came (ms; 0 when unknown), so it is asked for again only when it is old.

@@ -336,6 +336,16 @@ export function createMessenger(me: string, render: () => void) {
     }
     th.list = list;
   }
+  // During the cold-start catch-up the chats it reaches are only gathered (boot): a complete
+  // catch-up makes their restored lists whole again.
+  let behindHeld: Set<string> | null = null;
+  function markBehind(id: string) {
+    if (behindHeld) behindHeld.add(id);
+    else chatCache.behind(id);
+  }
+  // Chats restored at start whose saved copy was at their live end when the change number was
+  // saved: once every change after that number is applied, their lists are whole.
+  const restoredWhole = new Set<string>();
   function mergeConv(c: Conversation) {
     convs.set(c.id, {...convs.get(c.id), ...c});
   }
@@ -366,6 +376,8 @@ export function createMessenger(me: string, render: () => void) {
     const first = th.list.find(x => !x.pending && !x.failed);
     const older =
       !known && th.loaded && th.more && !!first && new Date(m.createdAt) < new Date(first.createdAt);
+    // A new message for a chat whose list isn't saved: its saved copy falls behind.
+    if (!known && !older && (!th.loaded || th.stale || th.newer)) markBehind(m.conversationId);
     // While older history is on screen, a new message waits for "jump to latest".
     if ((known || !th.newer) && !older) upsert(m);
     refreshPinned(m);
@@ -870,6 +882,9 @@ export function createMessenger(me: string, render: () => void) {
   let needFull = false;
   // A full catch-up without a reset is wanted (a chat came back gone, the hourly check).
   let wantFull = false;
+  // Whether the last exact catch-up reached the panel's newest change (not stopped at
+  // CHANGE_PAGES, not fallen back to the full one).
+  let sinceDone = false;
   // When an older ERP relay refused changes.since: full catch-ups only, for SINCE_RETRY.
   let sinceRefusedAt = 0;
   const sinceRefused = () => !!sinceRefusedAt && Date.now() - sinceRefusedAt < SINCE_RETRY;
@@ -908,13 +923,17 @@ export function createMessenger(me: string, render: () => void) {
   // answer.
   async function catchUpSince(): Promise<boolean> {
     let after = lastSeq;
+    sinceDone = false;
     try {
       for (let pages = 0; pages < CHANGE_PAGES; pages++) {
         let page: ChangesPage;
         try {
           page = await relay<ChangesPage>('changes.since', {after});
         } catch (error) {
-          if (!transient(error)) sinceRefusedAt = Date.now();
+          // No network, a timeout, the panel busy: the next catch-up tries again from lastSeq
+          // (and the stream resumes from it). Only a refusal means the full catch-up.
+          if (transient(error)) return false;
+          sinceRefusedAt = Date.now();
           return catchUp();
         }
         if (!page || page.reset || !Array.isArray(page.changes)) {
@@ -926,7 +945,11 @@ export function createMessenger(me: string, render: () => void) {
         if (!(await applyConvs())) return false;
         noteSeq(page.last);
         bump();
-        if (!page.more || !(page.last > after)) break;
+        if (!page.more) {
+          sinceDone = true; // every change up to the panel's newest is applied
+          break;
+        }
+        if (!(page.last > after)) break;
         after = page.last;
       }
       if (state.limits.callsEnabled) await syncCalls();
@@ -1090,6 +1113,7 @@ export function createMessenger(me: string, render: () => void) {
           th.loaded = true;
           th.stale = true;
           th.more = true;
+          if (!cache.behind.has(id)) restoredWhole.add(id);
         }
       }
       state.cached = true;
@@ -1173,10 +1197,29 @@ export function createMessenger(me: string, render: () => void) {
     // to the full one, as always). Only once it worked does the panel's number count; if it
     // didn't, the stream resumes from the saved number and replays what was missed.
     if (resumeFrom > 0) {
+      behindHeld = new Set();
       const caught = await resync(true);
+      const reached = behindHeld;
+      behindHeld = null;
       if (closed) return;
-      if (caught) noteSeq(bootSeq);
+      if (caught && sinceDone) {
+        // Every change since the saved number is applied: the panel's number counts, and the
+        // chats restored from the phone are whole (their newest chunk and every change after
+        // it), so they are saved again as messages come.
+        noteSeq(bootSeq);
+        for (const id of restoredWhole) {
+          const th = threads.get(id);
+          if (th?.loaded && th.stale) th.stale = false;
+        }
+        bump();
+      }
+      // Chats the catch-up gave new messages that are still not saved: behind.
+      for (const id of reached) {
+        const th = threads.get(id);
+        if (!th?.loaded || th.stale || th.newer) chatCache.behind(id);
+      }
     }
+    restoredWhole.clear();
     connect();
   }
   // The CEO can talk to the CEO agent in the Durar Assistant chat. ERP and the panel decide

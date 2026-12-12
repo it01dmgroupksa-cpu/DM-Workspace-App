@@ -922,13 +922,21 @@ describe('the Messenger and its saved history', () => {
 
   it('a stale chat is never saved with a gap, and scrolling back past one asks the panel', async () => {
     await savedHistory();
-    const m = await open(); // messages.list doesn't answer: the saved copy shows, stale
+    // The catch-up at start can't reach the panel: the saved copy shows, stale.
+    answering(async (op, data) => {
+      if (op === 'bootstrap') return {...(await serve(op, data)), seq: 5};
+      if (op === 'changes.since') throw offline();
+      return undefined;
+    });
+    const m = await open();
     expect(m.thread('c1').stale).toBe(true);
     // A new message for c1, not open, long after the saved ones: memory holds a gap.
     m.receive(message(400));
     await jest.advanceTimersByTimeAsync(3000);
     await flush();
-    expect((await read('thread.c1')).chunks.map((c: any) => c.id)).toEqual(['0', '1', '2']);
+    const manifest = await read('thread.c1');
+    expect(manifest.chunks.map((c: any) => c.id)).toEqual(['0', '1', '2']);
+    expect(manifest.behind).toBe(true); // the saved copy is no longer the chat's live end
     expect(ids(await read('thread.c1.2'))).toEqual(ids(range(200, 250)));
 
     // c1 is opened: the panel's latest page (351..400) doesn't reach the saved messages.
@@ -942,9 +950,10 @@ describe('the Messenger and its saved history', () => {
     await m.loadMessages('c1');
     await jest.advanceTimersByTimeAsync(3000);
     await flush();
-    const {chunks} = await read('thread.c1');
-    expect(chunks).toHaveLength(1);
-    expect(ids(await read(`thread.c1.${chunks[0].id}`))).toEqual(ids(range(351, 401)));
+    const reloaded = await read('thread.c1');
+    expect(reloaded.chunks).toHaveLength(1);
+    expect(reloaded.behind).toBeUndefined();
+    expect(ids(await read(`thread.c1.${reloaded.chunks[0].id}`))).toEqual(ids(range(351, 401)));
     // Scrolling back: the phone has nothing before m-351 any more; the panel is asked.
     mockRelay.mockClear();
     await m.loadMessages('c1', 'older');
