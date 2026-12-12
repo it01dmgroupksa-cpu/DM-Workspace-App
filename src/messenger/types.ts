@@ -90,6 +90,9 @@ export type Message = {
   // Only on this phone, until the panel confirms.
   pending?: boolean;
   failed?: boolean;
+  // Only on this phone: put there from a notification, until the panel's own copy replaces it.
+  // Never saved.
+  seeded?: boolean;
   error?: string; // why the server refused it
   upload?: {
     uri: string;

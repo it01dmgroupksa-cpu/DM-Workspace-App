@@ -330,6 +330,8 @@ export function createMessenger(me: string, render: () => void) {
         pending: m.pending || false,
         failed: m.failed || false,
       };
+      // The panel's copy of a message the phone only had from a notification: it replaces it.
+      if (!m.seeded) delete next.seeded;
       if (
         !('translation' in m) &&
         m.editedAt &&
@@ -371,11 +373,14 @@ export function createMessenger(me: string, render: () => void) {
     if (hidden.has(m.id)) return;
     notePerson(m.sender);
     const th = thread(m.conversationId);
-    const known = th.list.some(x => x.id === m.id);
+    // A message only seeded from a notification isn't known yet: the panel's copy still counts
+    // as new (the seed moved the chat list's last message, never the unread count).
+    const had = th.list.find(x => x.id === m.id);
+    const known = !!had && !had.seeded;
     const fresh =
       !known &&
       (!c.last ||
-        (c.last.id !== m.id && new Date(m.createdAt) >= new Date(c.last.at)));
+        ((c.last.id !== m.id || !!had) && new Date(m.createdAt) >= new Date(c.last.at)));
     // A change to a message this chat doesn't hold in memory (older history saved on the
     // phone), or to a list that isn't saved (older history on screen, a stale chat): the
     // phone's saved copy is changed where it is. Nothing happens when the phone doesn't have it.
@@ -426,6 +431,29 @@ export function createMessenger(me: string, render: () => void) {
     // An archived chat stays archived when a message comes or I send one (WhatsApp's "Keep
     // chats archived"); its unread messages count on the Archived row, not the app badge.
     bump();
+  }
+  // A message a notification carried, put in its chat at once (also offline), as only a local
+  // copy: never saved (the chat cache skips it), never moves a change number, stamp or unread
+  // count, and replaced whole by the panel's own copy. A chat the phone doesn't know yet, or
+  // one showing older history, gets nothing; the chat itself loads from the panel.
+  function seed(m: Message) {
+    const c = convs.get(m.conversationId);
+    if (!c || hidden.has(m.id)) return;
+    const th = thread(m.conversationId);
+    if (th.list.some(x => x.id === m.id)) return;
+    const first = th.list.find(x => !x.pending && !x.failed);
+    const older =
+      th.loaded && th.more && !!first && new Date(m.createdAt) < new Date(first.createdAt);
+    if (!th.newer && !older) upsert({...m, seeded: true});
+    if (!c.last || (c.last.id !== m.id && new Date(m.createdAt) >= new Date(c.last.at)))
+      c.last = {
+        id: m.id,
+        sender: m.sender,
+        kind: m.kind,
+        body: m.body,
+        at: m.createdAt,
+      };
+    render();
   }
   function onTyping({
     conversationId,
@@ -2497,6 +2525,7 @@ export function createMessenger(me: string, render: () => void) {
     // The panel's number of the last change applied here (0: none yet, or an older panel).
     lastSeq: () => lastSeq,
     noteSeq,
+    seed,
     loadDirectory,
     loadMessages,
     loadUnread,
