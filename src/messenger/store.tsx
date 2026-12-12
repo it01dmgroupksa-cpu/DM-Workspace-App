@@ -108,6 +108,8 @@ const CHANGE_PAGES = 40;
 // Stream changes that name a chat are gathered this long, then asked for together; a failed
 // round tries again after FLUSH_RETRY.
 const FLUSH_AFTER = 250;
+// Seeded messages of chats not known yet that wait for the chat list.
+const SEEDS_KEPT = 20;
 const FLUSH_RETRY = 5_000;
 // Tries in a row (with a network) before a chat that won't answer is left for later.
 const CONV_TRIES = 3;
@@ -373,14 +375,15 @@ export function createMessenger(me: string, render: () => void) {
     if (hidden.has(m.id)) return;
     notePerson(m.sender);
     const th = thread(m.conversationId);
-    // A message only seeded from a notification isn't known yet: the panel's copy still counts
-    // as new (the seed moved the chat list's last message, never the unread count).
+    // A message only seeded from a notification isn't known yet, and the last message a seed
+    // wrote doesn't count as the panel's: the panel's copy is still new to the unread count
+    // unless the panel's own chat row already named it (which replaced that last message).
     const had = th.list.find(x => x.id === m.id);
     const known = !!had && !had.seeded;
     const fresh =
       !known &&
       (!c.last ||
-        ((c.last.id !== m.id || !!had) && new Date(m.createdAt) >= new Date(c.last.at)));
+        ((c.last.id !== m.id || seededLast.get(c.id) === c.last) && new Date(m.createdAt) >= new Date(c.last.at)));
     // A change to a message this chat doesn't hold in memory (older history saved on the
     // phone), or to a list that isn't saved (older history on screen, a stale chat): the
     // phone's saved copy is changed where it is. Nothing happens when the phone doesn't have it.
@@ -434,9 +437,32 @@ export function createMessenger(me: string, render: () => void) {
   }
   // A message a notification carried, put in its chat at once (also offline), as only a local
   // copy: never saved (the chat cache skips it), never moves a change number, stamp or unread
-  // count, and replaced whole by the panel's own copy. A chat the phone doesn't know yet, or
-  // one showing older history, gets nothing; the chat itself loads from the panel.
+  // count, and replaced whole by the panel's own copy. A chat showing older history gets it in
+  // the chat list's last message only. A chat the phone doesn't know waits (up to SEEDS_KEPT
+  // messages) for the saved chats and the panel's list, then is dropped if still unknown.
+  // The last message a seed wrote (in memory only, never saved): when the panel's copy comes
+  // while c.last is still that very object, the message is still new to the unread count.
+  const seededLast = new Map<string, Conversation['last']>();
+  let waitingSeeds: Message[] = [];
   function seed(m: Message) {
+    if (state.ready && !state.cached && !convs.has(m.conversationId)) return;
+    if (!state.ready || !convs.has(m.conversationId)) {
+      if (!waitingSeeds.some(x => x.id === m.id))
+        waitingSeeds = [...waitingSeeds, m].slice(-SEEDS_KEPT);
+      return;
+    }
+    place(m);
+  }
+  // Seeds that waited: the ones whose chat is known now go in; at the end of the panel's
+  // answer (final) the rest are dropped.
+  function placeWaiting(final: boolean) {
+    const rest: Message[] = [];
+    for (const m of waitingSeeds)
+      if (convs.has(m.conversationId)) place(m);
+      else if (!final) rest.push(m);
+    waitingSeeds = rest;
+  }
+  function place(m: Message) {
     const c = convs.get(m.conversationId);
     if (!c || hidden.has(m.id)) return;
     const th = thread(m.conversationId);
@@ -445,7 +471,7 @@ export function createMessenger(me: string, render: () => void) {
     const older =
       th.loaded && th.more && !!first && new Date(m.createdAt) < new Date(first.createdAt);
     if (!th.newer && !older) upsert({...m, seeded: true});
-    if (!c.last || (c.last.id !== m.id && new Date(m.createdAt) >= new Date(c.last.at)))
+    if (!c.last || (c.last.id !== m.id && new Date(m.createdAt) >= new Date(c.last.at))) {
       c.last = {
         id: m.id,
         sender: m.sender,
@@ -453,6 +479,8 @@ export function createMessenger(me: string, render: () => void) {
         body: m.body,
         at: m.createdAt,
       };
+      seededLast.set(c.id, c.last);
+    }
     render();
   }
   function onTyping({
@@ -1199,6 +1227,7 @@ export function createMessenger(me: string, render: () => void) {
     }
     outbox = queued;
     for (const item of outbox) upsert(localOf(item));
+    placeWaiting(false);
     render();
   }
   async function start() {
@@ -1246,6 +1275,7 @@ export function createMessenger(me: string, render: () => void) {
       state.ready = true;
       state.cached = false;
       state.error = '';
+      placeWaiting(true);
       bootTry = 0;
       // The panel's newest change number when the chat list was read. With a number saved on
       // the phone, the changes after that one are applied first (below): edits and deletions

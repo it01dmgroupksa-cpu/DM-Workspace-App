@@ -188,4 +188,65 @@ describe('seeding a notification\'s message into its chat', () => {
     expect(m.convs.get('c1')?.unread).toBe(1);
     m.stop();
   });
+
+  it('counts the message once when the panel\'s chat row reaches the phone before the message', async () => {
+    const m = await started();
+    m.seed(messageOf({m: pushed('p7')})!);
+    // The panel's row (bootstrap or conversations.list) already counts it and names it.
+    (m as any).convs.set('c1', {
+      ...m.convs.get('c1')!,
+      unread: 1,
+      last: {id: 'p7', sender: OMAR, kind: 'text', body: 'hello p7', at: '2026-12-01T09:10:00.000Z'},
+    });
+    m.receive({...pushed('p7'), reactions: []} as never);
+    expect(m.convs.get('c1')?.unread).toBe(1);
+    m.stop();
+  });
+
+  it('still counts the message when the seed went to the chat list only (older history on screen)', async () => {
+    const m = await started();
+    m.thread('c1').newer = true;
+    m.seed(messageOf({m: pushed('p8')})!);
+    expect(m.thread('c1').list).toEqual([]);
+    m.receive({...pushed('p8'), reactions: []} as never);
+    expect(m.convs.get('c1')?.unread).toBe(1);
+    m.stop();
+  });
+
+  it('a seed made before the chats are restored shows once they are, and unknown ones are dropped', async () => {
+    mockRelay.mockImplementation(async op => {
+      if (op === 'bootstrap')
+        return {me: {user: ME, name: 'Sara'}, limits: {}, conversations: [conv('c1')], calls: []};
+      throw Object.assign(new Error('No connection.'), {status: 0});
+    });
+    const m = createMessenger(ME, () => {});
+    m.seed(messageOf({m: pushed('early')})!);
+    m.seed(messageOf({m: pushed('nowhere', {conversationId: 'zz'})})!);
+    expect(m.thread('c1').list).toEqual([]);
+    await m.start();
+    await flush();
+    expect(m.thread('c1').list.map(x => x.id)).toEqual(['early']);
+    expect(m.threads.has('zz')).toBe(false);
+    m.seed(messageOf({m: pushed('later', {conversationId: 'zz'})})!);
+    expect(m.threads.has('zz')).toBe(false);
+    m.stop();
+  });
+
+  it('the seeded mark is not written to disk, in a chat or in the chat list', async () => {
+    const m = await started();
+    const base = mockRelay.getMockImplementation()!;
+    mockRelay.mockImplementation(async (op, data) =>
+      op === 'messages.list' ? {messages: [], more: false, newer: false} : base(op, data),
+    );
+    await m.loadMessages('c1');
+    m.seed(messageOf({m: pushed('p10')})!);
+    m.receive({...pushed('real2', {createdAt: '2026-12-01T09:12:00.000Z'}), reactions: []} as never);
+    await jest.advanceTimersByTimeAsync(5000);
+    await flush();
+    const keys = await AsyncStorage.getAllKeys();
+    const text = (await Promise.all(keys.map(k => AsyncStorage.getItem(k)))).join('');
+    expect(text).toContain('hello real2');
+    expect(text).not.toContain('seeded');
+    m.stop();
+  });
 });
