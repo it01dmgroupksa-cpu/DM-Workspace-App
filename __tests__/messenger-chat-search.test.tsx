@@ -44,7 +44,7 @@ const mockMessenger: any = {
   isBlocked: () => false,
   blockedCount: () => 0,
   // The chat's messages saved on this phone (read from disk), newest first.
-  searchSaved: jest.fn(async (_query: string, _id?: string) => [] as any[]),
+  searchSaved: jest.fn(async (_query: string, _id?: string, _cancelled?: () => boolean) => [] as any[]),
   peopleVersion: () => 1,
   draftOf: () => '',
   setDraft: jest.fn(),
@@ -140,6 +140,8 @@ const type = async (text: string) => {
   });
   await act(() => new Promise(done => setTimeout(done, 350)));
 };
+// The wait before the phone's saved messages are read.
+const scanned = () => act(() => new Promise(done => setTimeout(done, 300)));
 // The words marked in a bubble, with whether each is bold.
 const marks = (id: string) =>
   bubble(id)
@@ -221,7 +223,8 @@ describe('searching a chat', () => {
     ]);
     await press(label('Search this chat'));
     await type('report');
-    expect(mockMessenger.searchSaved).toHaveBeenCalledWith('report', 'd1');
+    await scanned();
+    expect(mockMessenger.searchSaved).toHaveBeenCalledWith('report', 'd1', expect.any(Function));
     expect(texts()).toContain('1 of 5');
     mockMessenger.searchSaved.mockImplementation(async () => []);
   });
@@ -231,9 +234,26 @@ describe('searching a chat', () => {
     mockMessenger.searchSaved.mockImplementation(async () => [msg({id: 'disk1', sender: SARA, body: 'an older report', createdAt: '2026-09-01T08:00:00.000Z'})]);
     await press(label('Search this chat'));
     await type('report');
+    await scanned();
     expect(texts()).toContain('1 of 4');
     expect(texts()).toContain('Showing messages on this phone');
     mockMessenger.searchSaved.mockImplementation(async () => []);
+  });
+
+  it('reads the saved messages once typing pauses, and tells a stale scan to stop', async () => {
+    mockMessenger.state.connection = 'offline';
+    await press(label('Search this chat'));
+    await act(async () => {
+      for (const text of ['re', 'rep', 'repo', 'repor'])
+        r.root.findByType(TextInput).props.onChangeText(text);
+    });
+    await act(() => new Promise(done => setTimeout(done, 350)));
+    await scanned();
+    expect(mockMessenger.searchSaved).toHaveBeenCalledTimes(1);
+    const cancelled = mockMessenger.searchSaved.mock.calls[0][2] as () => boolean;
+    expect(cancelled()).toBe(false);
+    await press(label('Close search'));
+    expect(cancelled()).toBe(true);
   });
 
   it('says so when the panel can’t be asked, and shows nothing found as "No results"', async () => {

@@ -68,6 +68,8 @@ import {
 } from '../search';
 import {emojify} from '../components/Emoji';
 
+// How long typing pauses before the phone's saved messages are read for a search.
+const SCAN_WAIT = 250;
 type Hit = {
   id: string;
   conversationId: string;
@@ -174,14 +176,19 @@ export function ChatsScreen({
     setPhoneOnly(!online);
     setSearching(online);
     let current = true;
-    messenger.searchSaved(query).then(found => {
-      if (!current) return;
-      saved = found
-        .filter(m => !hidden(m.sender))
-        .map(m => toHit(m.conversationId, m));
-      if (saved.length) show();
-    });
-    if (!online) return () => void (current = false);
+    // The disk scan waits for typing to pause (each stale one stops at its next chunk).
+    const scan = setTimeout(() => {
+      messenger.searchSaved(query, undefined, () => !current).then(found => {
+        if (!current) return;
+        saved = found.filter(m => !hidden(m.sender)).map(m => toHit(m.conversationId, m));
+        if (saved.length) show();
+      });
+    }, SCAN_WAIT);
+    const stop = () => {
+      current = false;
+      clearTimeout(scan);
+    };
+    if (!online) return stop;
     const timer = setTimeout(() => {
       relay<{results: Hit[]}>('messages.search', {query})
         .then(({results}) => {
@@ -193,7 +200,7 @@ export function ChatsScreen({
         .finally(() => current && setSearching(false));
     }, 350);
     return () => {
-      current = false;
+      stop();
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -161,12 +161,14 @@ export async function searchCached(
   messages: AsyncIterable<Message[]>,
   query: string,
   limit = 50,
+  // True once the search is stale: it stops before reading its next chunk.
+  cancelled?: () => boolean,
 ): Promise<Message[]> {
   const out: Message[] = [];
   if (normalize(query.trim()).length < MIN_QUERY) return out;
   for await (const chunk of messages) {
     for (const m of chunk) if (messageMatch(m, query)) out.push(m);
-    if (out.length >= limit) break;
+    if (out.length >= limit || cancelled?.()) break;
   }
   return out.sort(newestFirst).slice(0, limit);
 }

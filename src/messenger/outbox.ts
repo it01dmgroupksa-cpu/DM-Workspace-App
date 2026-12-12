@@ -868,6 +868,28 @@ export function createChatCache(user: string, budget = storeBudget()) {
     }).catch(() => [] as Message[]);
   }
 
+  // The saved messages around one (a search hit, a quote) when it is in the phone's copy of the
+  // chat: its chunk with the one before and the one after, oldest first. `at` (its time) finds
+  // the chunk at once. [] when the phone doesn't have it. Never written back.
+  function around(id: string, messageId: string, at?: string): Promise<Message[]> {
+    return run(async () => {
+      const chat = chats.get(id);
+      if (!chat) return [];
+      const t = at ? timeOf(at) : null;
+      for (let i = chat.chunks.length - 1; i >= 0; i--) {
+        const e = chat.chunks[i];
+        if (t !== null && (t < timeOf(e.first) || t > timeOf(e.last))) continue;
+        const list = await contentOf(id, chat, i, false);
+        if (!list) continue;
+        if (!list.some(m => m.id === messageId)) continue;
+        const before = i > 0 ? await contentOf(id, chat, i - 1, false) : null;
+        const after = i < chat.chunks.length - 1 ? await contentOf(id, chat, i + 1, false) : null;
+        return [...(before || []), ...list, ...(after || [])];
+      }
+      return [];
+    }).catch(() => [] as Message[]);
+  }
+
   // A change to a message the chat doesn't hold in memory (an edit, a reaction, a deletion of
   // older history): written into the saved chunk that has it, and only that one. A message
   // deleted for everyone stays as its deleted form. Nothing happens when it isn't saved.
@@ -955,7 +977,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
 
   // Every saved message, a chunk at a time (newest chunk first in each chat, busiest chat
   // first), read from the phone: for searching all chats (or just chat `only`). Holds one chunk at a time.
-  function allMessages(only?: string): AsyncIterable<Message[]> {
+  function allMessages(only?: string, cancelled?: () => boolean): AsyncIterable<Message[]> {
     const jobs: [string, string][] = [];
     for (const id of [...new Set([...saved, ...chats.keys()])]) {
       if (only && id !== only) continue;
@@ -967,6 +989,9 @@ export function createChatCache(user: string, budget = storeBudget()) {
     const iterator: AsyncIterator<Message[]> = {
       async next() {
         while (k < jobs.length) {
+          // A stale search stops here: no more chunks are read for it.
+          if (cancelled?.()) k = jobs.length;
+          if (k >= jobs.length) break;
           const [id, chunk] = jobs[k++];
           const chat = chats.get(id);
           const held = chat?.have.get(chunk);
@@ -990,7 +1015,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
     return iterable as AsyncIterable<Message[]>;
   }
 
-  return {load, save, loadOlder, patch, drop, reset, allMessages};
+  return {load, save, loadOlder, around, patch, drop, reset, allMessages};
 }
 // The directory as the server last sent it: only what the lists show (no presence), and
 // when it came (ms; 0 when unknown), so it is asked for again only when it is old.

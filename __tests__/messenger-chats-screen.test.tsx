@@ -29,7 +29,7 @@ const mockMessenger: any = {
   state: {ready: true, error: '', active: null, limits: {callsEnabled: true}, agent: null, connection: 'online'},
   isBlocked: () => false,
   // Messages saved on this phone (read from disk), newest first.
-  searchSaved: jest.fn(async (_query: string) => [] as any[]),
+  searchSaved: jest.fn(async (_query: string, _id?: string, _cancelled?: () => boolean) => [] as any[]),
   draftOf: () => '',
   pendingCount: () => 0,
   settings: jest.fn(async () => {}),
@@ -225,6 +225,8 @@ describe('chat list screen', () => {
         r = draw(nav());
       });
       await typeQuery(r, 'tender');
+      // The disk scan waits for typing to pause (250 ms), the panel 350 ms.
+      await act(() => new Promise(done => setTimeout(done, 290)));
       expect(shown(r)).toEqual(expect.arrayContaining(['old tender notes', 'tender (saved copy)']));
       await act(() => new Promise(done => setTimeout(done, 400)));
       const previews = shown(r);
@@ -250,7 +252,21 @@ describe('chat list screen', () => {
       expect(shown(r)).toEqual(expect.arrayContaining(['old tender notes', 'Showing messages on this phone']));
     });
 
-    it('discards a slow disk search once the words have changed', async () => {
+    it('reads the disk once typing pauses, not on every keystroke', async () => {
+      let r!: ReactTestRenderer;
+      await act(async () => {
+        r = draw(nav());
+      });
+      mockMessenger.searchSaved.mockClear();
+      await act(async () => {
+        for (const text of ['te', 'ten', 'tend', 'tende', 'tender']) r.root.findByType(TextInput).props.onChangeText(text);
+      });
+      await act(() => new Promise(done => setTimeout(done, 300)));
+      expect(mockMessenger.searchSaved).toHaveBeenCalledTimes(1);
+      expect(mockMessenger.searchSaved.mock.calls[0][0]).toBe('tender');
+    });
+
+    it('discards a slow disk search once the words have changed, and tells it to stop', async () => {
       let release!: (list: any[]) => void;
       mockMessenger.searchSaved.mockImplementation((query: string) =>
         query === 'tender' ? new Promise(done => (release = done)) : Promise.resolve([saved('b1', 'budget sheet', '2026-11-03T07:00:00.000Z')]),
@@ -260,7 +276,12 @@ describe('chat list screen', () => {
         r = draw(nav());
       });
       await typeQuery(r, 'tender');
+      await act(() => new Promise(done => setTimeout(done, 300)));
+      const cancelled = mockMessenger.searchSaved.mock.calls.at(-1)![2] as () => boolean;
+      expect(cancelled()).toBe(false);
       await typeQuery(r, 'budget');
+      expect(cancelled()).toBe(true);
+      await act(() => new Promise(done => setTimeout(done, 300)));
       await act(async () => {
         release([saved('t1', 'tender from the past', '2026-11-01T07:00:00.000Z')]);
       });
