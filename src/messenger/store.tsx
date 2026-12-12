@@ -882,13 +882,17 @@ export function createMessenger(me: string, render: () => void) {
       return needFull || wantFull ? resyncing.then(() => resync(quiet)) : resyncing;
     const full = needFull || wantFull || lastSeq <= 0 || sinceRefused();
     const reset = needFull;
+    // A full catch-up while exact changes work (the hourly check, a chat that came back gone):
+    // every change was applied, so the saved history holds. Any other full catch-up skips
+    // changes, and saved history can't be trusted past what the panel gives again.
+    const verified = !needFull && lastSeq > 0 && !sinceRefused();
     needFull = false;
     wantFull = false;
     if (full || !quiet) {
       state.syncing = true;
       render();
     }
-    resyncing = (full ? catchUp(reset) : catchUpSince()).finally(() => {
+    resyncing = (full ? catchUp(reset, verified) : catchUpSince()).finally(() => {
       resyncing = null;
       state.syncing = false;
       state.recovering = false;
@@ -932,8 +936,9 @@ export function createMessenger(me: string, render: () => void) {
     }
   }
   // The full catch-up: the whole chat list; chats not open load again when opened. reset: the
-  // number held is no good (the panel said so); this one's number replaces it.
-  async function catchUp(reset = false) {
+  // number held is no good (the panel said so); this one's number replaces it. verified: every
+  // change up to now was applied (exact changes work), so the saved history stays.
+  async function catchUp(reset = false, verified = false) {
     state.syncing = true;
     render();
     if (reset) lastSeq = 0;
@@ -952,9 +957,10 @@ export function createMessenger(me: string, render: () => void) {
       }
       for (const id of [...convs.keys()]) if (!seen.has(id)) convs.delete(id);
       for (const [id, th] of threads) if (id !== state.active) th.stale = true;
-      // The change log couldn't bring the phone up to date: saved history may hold edits and
-      // deletions never heard of. Each chat keeps only what the panel gives it from now on.
-      if (reset) await chatCache.reset();
+      // Changes were skipped (a reset, changes.since refused or not there, no number): saved
+      // history may hold edits and deletions never heard of. Each chat keeps only what the
+      // panel gives it from now on.
+      if (!verified) await chatCache.reset();
       // The open chat: edits, reactions and deletions made while the connection was down.
       if (state.active) await refreshThread(state.active);
       if (state.active) loadPins(state.active);
@@ -1145,7 +1151,12 @@ export function createMessenger(me: string, render: () => void) {
       // Without one, the stream resumes after the panel's number.
       resumeFrom = lastSeq;
       bootSeq = boot.seq;
-      if (!resumeFrom) noteSeq(boot.seq);
+      if (!resumeFrom) {
+        noteSeq(boot.seq);
+        // No number saved (an older panel, or none yet): what changed while the app was closed
+        // can't be known, so saved history keeps only what the panel gives again.
+        chatCache.reset();
+      }
       bump();
     } catch (error: any) {
       state.error = error.message;
