@@ -15,6 +15,7 @@ import {
 } from '../format';
 import type {Conversation, FileInfo, Message, Person} from '../types';
 import {RichText} from './RichText';
+import {AssistantText} from './AssistantText';
 import {LinkCard} from './LinkCard';
 import {Highlight} from './Highlight';
 import {SwipeToReply} from './SwipeToReply';
@@ -591,7 +592,11 @@ const BubbleContent = memo(function BubbleContent({
             ) : m.kind === 'location' && m.location ? (
               <LocationCard location={m.location} onHold={hold} holdDelay={HOLD} />
             ) : shown ? (
-              <RichText text={shown} names={mentionNames} meNames={meNames} onHold={hold} match={match} />
+              m.sender === ASSISTANT ? (
+                <AssistantText text={shown} names={mentionNames} meNames={meNames} onHold={hold} match={match} />
+              ) : (
+                <RichText text={shown} names={mentionNames} meNames={meNames} onHold={hold} match={match} />
+              )
             ) : null}
             {m.link ? <LinkCard link={m.link} mine={mine} onHold={hold} /> : null}
             {m.translation ? (
