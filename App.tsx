@@ -53,6 +53,9 @@ import {
   type Place,
 } from './src/messenger';
 import { AppShell, BRAND_BLUE, MenuButton, type MenuItem } from './src/components/AppShell';
+import MailScreen from './src/mail/MailScreen';
+import { MailIcon } from './src/mail/MailIcon';
+import { mailNavigationReady, useMailPush } from './src/mail/mailPush';
 
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
@@ -95,6 +98,14 @@ function pagesFor(flags: Flags): Page[] {
   return pages.filter(Boolean) as Page[];
 }
 
+// Durar Mail in the sidebar: not a page of the sidebar's own, but the Mail screen over the
+// app (src/mail/MailScreen.tsx), like Messenger. Listed after Directory.
+const MAIL_ITEM: MenuItem = { name: 'DurarMail', label: 'Durar Mail', Icon: MailIcon };
+const withMail = (pages: MenuItem[]): MenuItem[] => {
+  const at = pages.findIndex(p => p.name === 'Directory') + 1;
+  return [...pages.slice(0, at), MAIL_ITEM, ...pages.slice(at)];
+};
+
 // The signed-in app: the sidebar (☰) instead of a bottom bar, and Chat as a round
 // button bottom right. The pages are still a tab navigator with its bar hidden, so each
 // keeps its state while you move between them.
@@ -133,12 +144,15 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [flags.showSales, flags.showPurchaseRFQ, flags.showDelivery, flags.showCEO, flags.showVisits],
   );
+  const menu = useMemo(() => withMail(pages), [pages]);
 
   return (
     <AppShell
-      items={pages}
+      items={menu}
       active={active}
-      onSelect={name => navigation.navigate('Home', { screen: name })}
+      onSelect={name =>
+        name === MAIL_ITEM.name ? navigation.navigate('Mail') : navigation.navigate('Home', { screen: name })
+      }
       name={employeeDetails?.employee_name}
       subtitle={employeeDetails?.designation || employeeDetails?.department}
       chat={
@@ -176,6 +190,8 @@ const AppContent: React.FC = () => {
   // there a short while ago. Deciding takes a few milliseconds; showing nothing until
   // then means the sign-in page never flashes first.
   const [start, setStart] = useState<Place | null | undefined>(undefined);
+  // A tapped mail notification opens Durar Mail at its message.
+  useMailPush();
   useEffect(() => {
     let live = true;
     startPlace().then(place => live && setStart(place), () => live && setStart(null));
@@ -192,19 +208,25 @@ const AppContent: React.FC = () => {
     <NavigationContainer
       ref={navigationRef}
       initialState={start && !employeeDetails ? messengerStart(start) : undefined}
-      onReady={navigationReady}>
+      onReady={() => {
+        navigationReady();
+        mailNavigationReady();
+      }}>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         {!employeeDetails ? (
           <>
             <Stack.Screen name="Login" component={LoginScreen} />
             {/* Messenger keeps its own 30-day sign-in, so it opens from here too. */}
             <Stack.Screen name="Messenger" component={MessengerScreen} />
+            {/* Durar Mail keeps its own 30-day sign-in too (src/mail/mailAuth.ts). */}
+            <Stack.Screen name="Mail" component={MailScreen} />
           </>
         ) : (
           <>
             <Stack.Screen name="Home" component={Home} />
             <Stack.Screen name="TaskManagement" component={TaskManagement} />
             <Stack.Screen name="Messenger" component={MessengerScreen} />
+            <Stack.Screen name="Mail" component={MailScreen} />
           </>
         )}
       </Stack.Navigator>

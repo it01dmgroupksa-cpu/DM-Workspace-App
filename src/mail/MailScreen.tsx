@@ -248,7 +248,7 @@ export default function MailScreen({navigation, route}: {navigation: any; route:
   };
 
   // Where a navigation may go (mailLinks.navDecision).
-  const route_ = (target: string, topFrame: boolean) => {
+  const decide = (target: string, topFrame: boolean) => {
     const decision = navDecision(target, topFrame);
     if (decision === 'allow') return true;
     if (decision === 'login') signedOut();
@@ -290,10 +290,10 @@ export default function MailScreen({navigation, route}: {navigation: any; route:
           domStorageEnabled
           mixedContentMode="never"
           setSupportMultipleWindows
-          onShouldStartLoadWithRequest={req => route_(req.url, (req as any).isTopFrame !== false)}
+          onShouldStartLoadWithRequest={req => decide(req.url, (req as any).isTopFrame !== false)}
           onOpenWindow={e => {
             const target = e.nativeEvent.targetUrl;
-            if (target && route_(target, true)) web.current?.injectJavaScript(`location.href = ${JSON.stringify(target)}; true;`);
+            if (target && decide(target, true)) web.current?.injectJavaScript(`location.href = ${JSON.stringify(target)}; true;`);
           }}
           injectedJavaScript={GUEST_CHECK}
           onMessage={onMessage}
