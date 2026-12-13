@@ -43,6 +43,7 @@ import {
   useBiometric,
 } from '../biometric';
 import {appName} from '../appName';
+import {signInMailAtAppLogin} from '../mail/mailAuth';
 
 const LoginScreen = () => {
   const navigation = useNavigation();
@@ -187,6 +188,9 @@ const finishLogin = async (username, pass, viaBiometric, otp = null) => {
             })
             .catch(messengerNotSignedIn);
         }
+        // Durar Mail too: its own 30-day ERP session, made or kept here, alongside; if it
+        // can't (a code it may not reuse, no connection), Mail asks when it's opened.
+        signInMailAtAppLogin(username, pass, !viaBiometric, otp);
         if (!viaBiometric) offerBiometric(username, pass);
         setEmployeeDetails(employeeDetails);
         navigation.navigate('Home', { screen: 'Attendance' });
@@ -367,6 +371,15 @@ const loginFailed = async (error, viaBiometric) => {
             {chat.status === 'signedIn' ? '● Open Messenger' : 'Sign in to Messenger only'}
             {unread ? ` (${unread > 99 ? '99+' : unread})` : ''}
           </Text>
+        </TouchableOpacity>
+
+        {/* Durar Mail keeps its own sign-in, so it opens from here too. */}
+        <TouchableOpacity
+          style={styles.messengerButton}
+          onPress={() => navigation.navigate('Mail')}
+          disabled={isLoading}
+          accessibilityRole="button">
+          <Text style={styles.messengerButtonText}>Open Mail</Text>
         </TouchableOpacity>
         </>
         )}
