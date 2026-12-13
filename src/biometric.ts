@@ -50,6 +50,13 @@ export async function biometricLabel(): Promise<string | null> {
   }
 }
 
+// Who Face ID sign-in is saved for (no prompt), or null when it isn't on: Durar Mail asks
+// before it signs in again by itself.
+export async function biometricUser(): Promise<string | null> {
+  if (!(await biometricLabel())) return null;
+  return AsyncStorage.getItem(USER).catch(() => null);
+}
+
 // The label and saved username for a sign-in screen; checked again on return to the app
 // (Face ID may have been turned off in Settings meanwhile).
 export function useBiometric() {
