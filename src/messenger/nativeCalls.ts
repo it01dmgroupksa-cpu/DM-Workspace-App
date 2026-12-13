@@ -52,6 +52,9 @@ type Native = {
   signedOut?(): void;
   sealText?(text: string): Promise<string | null>;
   openText?(stored: string): Promise<string | null>;
+  // From versionCode 4 builds made after 2026-12-13: chat pushes kept while the app wasn't on screen (PushInbox.kt).
+  pushInbox?(): Promise<string[] | null>;
+  dropPushInbox?(ids: string[]): void;
 };
 
 // What the call check (DiagnosticsScreen) shows, from DmCallsModule.diagnostics.
@@ -225,6 +228,21 @@ export const nativeCalls = {
       return native?.openText ? await native.openText(stored) : null;
     } catch {
       return null;
+    }
+  },
+  // Chat pushes kept while the app wasn't on screen (PushInbox.kt): none on other builds.
+  pushInbox: async (): Promise<string[] | null> => {
+    try {
+      return native?.pushInbox ? await native.pushInbox() : null;
+    } catch {
+      return null;
+    }
+  },
+  dropPushInbox: (ids: string[]) => {
+    try {
+      native?.dropPushInbox?.(ids);
+    } catch {
+      /* kept: dropped after 7 days anyway */
     }
   },
   batteryExempt: async () => {
