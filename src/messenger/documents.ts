@@ -78,14 +78,14 @@ const T = {
       Approved: 'Approved',
       ApprovedCeo: 'Approved by the CEO',
       Rejected: 'Rejected',
-      'Sent Back by CEO': 'Sent back by the CEO',
+      'Sent Back by CEO': 'Rejected by the CEO',
     } as Record<string, string>,
     customer: 'Customer', supplier: 'Supplier', vehicle: 'Vehicle', amount: 'Amount', date: 'Date',
     total: 'Total', withVat: 'with VAT', weight: 'Weight', noWeights: 'No weights in ERP',
     weighed: (n: number, of: number) => `${n} of ${of} lines weighed`,
     terms: 'Terms', due: 'due', overdue: 'Overdue', checkedBy: 'Checked by', approvedBy: 'Approved by',
     ceo: 'CEO', rejectedBy: 'Rejected by', reason: 'Reason', reject: 'Reject',
-    sentBackBy: 'Sent back by', now: 'Now', waitingAgain: (name: string) => `${name}, waiting for approval again`, replaces: 'Replaces',
+    sentBackBy: 'Rejected by', now: 'Now', waitingAgain: (name: string) => `${name}, waiting for approval again`, replaces: 'Replaces',
     blocked: (why: string) => `Not possible any more: already ${why}`,
     popups: {items: 'Items', account: 'Account', receivable: 'Receivable', pdf: 'PDF', cost: 'Cost calculator', payments: 'Payments', history: 'History', details: 'Details', receipt: 'Receipt'} as Record<DocPopup, string>,
     noCustomer: 'No customer on this card.',
@@ -108,10 +108,16 @@ const T = {
     costFor: (quotation: string, updated: string) => `for ${quotation} · updated ${updated}`,
     item: 'Item', qty: 'Qty', rate: 'Rate', net: 'Net', perKg: 'Per kg', noWeight: 'no weight',
     perKgHint: "Per kg = the line's amount before VAT ÷ its weight.",
+    rejectApprovedHint: 'It is cancelled, and a copy waits for approval again with your reason.',
+    lines: (n: number) => `${n} line${n === 1 ? '' : 's'}`,
+    beforeVat: 'before VAT', vat: 'VAT', list: 'list', discount: 'discount', amountLabel: 'Amount',
+    delivery: 'Delivery', requiredBy: 'Required by', inStock: 'In stock', cost: 'Cost', profit: 'Profit',
+    lastBuy: 'Last purchase rate', delivered: 'Delivered', received: 'Received', fromQuotation: 'Quotation',
+    itemsFromSnapshot: "ERP didn't answer; these are the lines as the card was sent.",
     moreLines: (shown: number, all: number) => `Showing ${shown} of ${all} lines; the rest are in ERP.`,
     outstanding: 'Outstanding', lastPayment: 'Last payment', none: 'None', paymentHistory: 'Payment history in ERP',
     invoice: 'Invoice', requestedBy: 'Requested by', noAccount: 'No account to show.',
-    approve: 'Approve', sendBack: 'Send back', cancel: 'Cancel', close: 'Close',
+    approve: 'Approve', sendBack: 'Reject', cancel: 'Cancel', close: 'Close',
     reasonPlaceholder: 'Reason (required)', needReason: 'Write the reason first.',
     confirm: (name: string) => `Approve ${name}?`, confirmBody: 'ERP records the approval under your name.',
     notDone: 'Not done', tryAgain: 'Try again.',
@@ -126,14 +132,14 @@ const T = {
       Approved: 'تمت الموافقة',
       ApprovedCeo: 'وافق الرئيس التنفيذي',
       Rejected: 'مرفوض',
-      'Sent Back by CEO': 'أعاده الرئيس التنفيذي للموافقة',
+      'Sent Back by CEO': 'رفضه الرئيس التنفيذي',
     } as Record<string, string>,
     customer: 'العميل', supplier: 'المورد', vehicle: 'المركبة', amount: 'المبلغ', date: 'التاريخ',
     total: 'الإجمالي', withVat: 'شامل الضريبة', weight: 'الوزن', noWeights: 'لا أوزان في ERP',
     weighed: (n: number, of: number) => `${n} من ${of} بنود موزونة`,
     terms: 'الشروط', due: 'الاستحقاق', overdue: 'متأخر', checkedBy: 'دققه', approvedBy: 'وافق',
     ceo: 'الرئيس التنفيذي', rejectedBy: 'رفضه', reason: 'السبب', reject: 'الرفض',
-    sentBackBy: 'أعاده', now: 'الآن', waitingAgain: (name: string) => `${name} بانتظار الموافقة مجدداً`, replaces: 'بدلاً من',
+    sentBackBy: 'رفضه', now: 'الآن', waitingAgain: (name: string) => `${name} بانتظار الموافقة مجدداً`, replaces: 'بدلاً من',
     blocked: (why: string) => `لم يعد ممكناً: تم ${why}`,
     popups: {items: 'البنود', account: 'الحساب', receivable: 'الذمم المدينة', pdf: 'PDF', cost: 'حاسبة التكلفة', payments: 'الدفعات', history: 'السجل', details: 'التفاصيل', receipt: 'الإيصال'} as Record<DocPopup, string>,
     noCustomer: 'لا يوجد عميل في هذه البطاقة.',
@@ -156,10 +162,16 @@ const T = {
     costFor: (quotation: string, updated: string) => `لـ ${quotation} · حُدّثت ${updated}`,
     item: 'الصنف', qty: 'الكمية', rate: 'السعر', net: 'الصافي', perKg: 'للكيلو', noWeight: 'بلا وزن',
     perKgHint: 'للكيلو = مبلغ البند قبل الضريبة ÷ وزنه.',
+    rejectApprovedHint: 'يُلغى المستند، وتنتظر نسخة منه الموافقة مجدداً مع السبب.',
+    lines: (n: number) => `${n} بند`,
+    beforeVat: 'قبل الضريبة', vat: 'الضريبة', list: 'القائمة', discount: 'خصم', amountLabel: 'المبلغ',
+    delivery: 'التسليم', requiredBy: 'مطلوب بتاريخ', inStock: 'المخزون', cost: 'التكلفة', profit: 'الربح',
+    lastBuy: 'آخر سعر شراء', delivered: 'المسلَّم', received: 'المستلَم', fromQuotation: 'عرض السعر',
+    itemsFromSnapshot: 'لم يستجب ERP؛ هذه البنود كما أُرسلت البطاقة.',
     moreLines: (shown: number, all: number) => `عرض ${shown} من ${all} بنود؛ البقية في ERP.`,
     outstanding: 'المستحق', lastPayment: 'آخر دفعة', none: 'لا يوجد', paymentHistory: 'سجل الدفعات في ERP',
     invoice: 'الفاتورة', requestedBy: 'الطالب', noAccount: 'لا يوجد حساب لعرضه.',
-    approve: 'موافقة', sendBack: 'إعادة للموافقة', cancel: 'إلغاء', close: 'إغلاق',
+    approve: 'موافقة', sendBack: 'رفض', cancel: 'إلغاء', close: 'إغلاق',
     reasonPlaceholder: 'السبب (مطلوب)', needReason: 'اكتب السبب أولاً.',
     confirm: (name: string) => `الموافقة على ${name}؟`, confirmBody: 'يسجّل ERP الموافقة باسمك.',
     notDone: 'لم يتم', tryAgain: 'حاول مرة أخرى.',
@@ -369,6 +381,115 @@ export function paymentView(rows: PaymentRow[], invoices: {name: string; posting
     }
   }
   return {avgDays: weight ? Math.round(days / weight) : null, invoices: paid.size, since, payments: payments.slice(0, 30), more: payments.length > 30};
+}
+
+// Items: every line as ERP's item table has it, looked up when the popup opens with the Messenger ERP
+// session (all lines and today's values; ERP leaves out what the viewer may not see). The card's own
+// snapshot (code, qty, weight, rate, net) is only the fallback when ERP doesn't answer.
+export type ItemLine = {
+  code: string;
+  name: string;
+  description: string;
+  date: string | null; // a sales order's delivery date, a purchase order's required-by date
+  qty: number;
+  uom: string;
+  stockQty: number | null; // only when the line's unit is not the stock unit
+  stockUom: string;
+  listRate: number | null; // only when it differs from the rate
+  discount: number | null; // %
+  rate: number;
+  amount: number; // before VAT, after discount
+  vatRate: number | null;
+  vat: number | null;
+  total: number | null; // with VAT
+  kg: number | null;
+  perKg: number | null;
+  warehouse: string;
+  inStock: number | null;
+  cost: number | null; // valuation rate
+  profit: number | null;
+  margin: number | null; // % of the amount before VAT
+  lastBuy: number | null; // a purchase order's last purchase rate
+  done: number | null; // delivered (sales order) or received (purchase order)
+  quotation: string;
+};
+export type Items = {lines: ItemLine[]; amount: number; vat: number; total: number; kg: number | null; weighed: number; profit: number | null; margin: number | null};
+type Row = Record<string, unknown>;
+const n = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : Number(v) || 0);
+const s = (v: unknown) => (v == null ? '' : String(v));
+const plain = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const round = (v: number, places = 2) => Math.round(v * 10 ** places) / 10 ** places;
+// The line's weight in kg, from its total weight and weight unit (as the panel's snapshot does).
+export function kilograms(weight: unknown, unit: unknown) {
+  const w = n(weight);
+  if (w <= 0) return null;
+  const u = s(unit).trim().toLowerCase();
+  if (['', 'kg', 'kgs', 'kilogram', 'kilograms'].includes(u)) return w;
+  if (['ton', 'tons', 'tonne', 'tonnes', 'mt'].includes(u)) return w * 1000;
+  if (['g', 'gm', 'gram', 'grams'].includes(u)) return w / 1000;
+  return null;
+}
+export function itemLine(row: Row, doctype: DocumentApproval['doctype']): ItemLine {
+  const amount = n(row.net_amount) || n(row.amount);
+  const kg = kilograms(row.total_weight, row.weight_uom);
+  const cost = n(row.valuation_rate) > 0 ? n(row.valuation_rate) : null;
+  const profit = cost != null && row.gross_profit != null ? n(row.gross_profit) : null;
+  const name = s(row.item_name) || s(row.item_code);
+  const description = plain(s(row.description));
+  const list = n(row.price_list_rate);
+  const stockUom = s(row.stock_uom);
+  return {
+    code: s(row.item_code),
+    name,
+    description: description && description !== name ? description : '',
+    date: s(doctype === 'Purchase Order' ? row.schedule_date : doctype === 'Sales Order' ? row.delivery_date : '') || null,
+    qty: n(row.qty),
+    uom: s(row.uom),
+    stockQty: stockUom && stockUom !== s(row.uom) ? n(row.stock_qty) : null,
+    stockUom,
+    listRate: list > 0 && round(list) !== round(n(row.rate)) ? list : null,
+    discount: n(row.discount_percentage) > 0 ? n(row.discount_percentage) : null,
+    rate: n(row.rate),
+    amount,
+    vatRate: row.tax_rate != null ? n(row.tax_rate) : null,
+    vat: row.tax_amount != null ? n(row.tax_amount) : null,
+    total: row.total_amount != null && n(row.total_amount) > 0 ? n(row.total_amount) : null,
+    kg,
+    perKg: kg ? round(amount / kg, 3) : null,
+    warehouse: s(row.warehouse),
+    inStock: row.actual_qty != null && s(row.warehouse) ? n(row.actual_qty) : null,
+    cost,
+    profit,
+    margin: profit != null && amount ? round((profit / amount) * 100, 1) : null,
+    lastBuy: doctype === 'Purchase Order' && n(row.last_purchase_rate) > 0 ? n(row.last_purchase_rate) : null,
+    done: doctype === 'Sales Order' && n(row.delivered_qty) > 0 ? n(row.delivered_qty) : doctype === 'Purchase Order' && n(row.received_qty) > 0 ? n(row.received_qty) : null,
+    quotation: doctype === 'Sales Order' ? s(row.prevdoc_docname) : '',
+  };
+}
+export function itemsView(rows: Row[], doctype: DocumentApproval['doctype']): Items {
+  const lines = rows.map(r => itemLine(r, doctype));
+  const sum = (f: (l: ItemLine) => number | null) => round(lines.reduce((t, l) => t + (f(l) ?? 0), 0));
+  const weighed = lines.filter(l => l.kg != null);
+  const costed = lines.filter(l => l.profit != null);
+  const amount = sum(l => l.amount);
+  const profit = costed.length ? sum(l => l.profit) : null;
+  const costedAmount = round(costed.reduce((t, l) => t + l.amount, 0));
+  return {
+    lines,
+    amount,
+    vat: sum(l => l.vat),
+    total: sum(l => l.total ?? l.amount + (l.vat ?? 0)),
+    kg: weighed.length ? sum(l => l.kg) : null,
+    weighed: weighed.length,
+    profit,
+    margin: profit != null && costedAmount ? round((profit / costedAmount) * 100, 1) : null,
+  };
+}
+export async function docItems(a: Pick<DocumentApproval, 'doctype' | 'name'>): Promise<Items> {
+  const sid = currentSession()?.sid;
+  if (!sid) throw new Error('Sign in to Messenger.');
+  const doc = (await erpCall('frappe.client.get', {doctype: a.doctype, name: a.name}, sid)).message as {items?: Row[]} | undefined;
+  return itemsView(doc?.items || [], a.doctype as DocumentApproval['doctype']);
 }
 
 // The card's face: what the CEO needs at a glance. [label, value, red?]
