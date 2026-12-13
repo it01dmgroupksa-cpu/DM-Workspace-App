@@ -185,7 +185,10 @@ export const nativeCalls = {
     else safely(n => n.watchProximity?.(on));
   },
   // Signed out: the app's own chat notifications and the chats' shortcuts go too.
-  signedOut: () => safely(n => n.signedOut?.()),
+  signedOut: () => {
+    if (Platform.OS === 'ios') callKit.clearPushInbox(); // the kept chat pushes (PushInbox.swift)
+    safely(n => n.signedOut?.());
+  },
   // The server's clock minus this phone's: late call rings are judged by it.
   setClockOffset: (ms: number) => {
     safely(n => n.setClockOffset?.(ms));
@@ -230,8 +233,10 @@ export const nativeCalls = {
       return null;
     }
   },
-  // Chat pushes kept while the app wasn't on screen (PushInbox.kt): none on other builds.
+  // Chat pushes kept while the app wasn't on screen: Android's push service (PushInbox.kt) or
+  // the iPhone's notification extension (PushInbox.swift). null on builds without them.
   pushInbox: async (): Promise<string[] | null> => {
+    if (Platform.OS === 'ios') return callKit.pushInbox();
     try {
       return native?.pushInbox ? await native.pushInbox() : null;
     } catch {
@@ -239,6 +244,7 @@ export const nativeCalls = {
     }
   },
   dropPushInbox: (ids: string[]) => {
+    if (Platform.OS === 'ios') return callKit.dropPushInbox(ids);
     try {
       native?.dropPushInbox?.(ids);
     } catch {

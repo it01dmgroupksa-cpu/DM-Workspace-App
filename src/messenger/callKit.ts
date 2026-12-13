@@ -32,6 +32,10 @@ type Module = {
   seal?(text: string): string | null;
   open?(text: string): string | null;
   excludeFromBackup?(): void;
+  // Builds with the notification extension (ios/DurarNotify): chat pushes it kept (PushInbox.swift).
+  pushInbox?(): Promise<string[]>;
+  dropPushInbox?(ids: string[]): void;
+  clearPushInbox?(): void;
   addListener(
     event: string,
     listener: (body: any) => void,
@@ -84,6 +88,16 @@ export const callKit = {
   seal: (text: string) => safely(m => m.seal?.(text) ?? null, null),
   open: (text: string) => safely(m => m.open?.(text) ?? null, null),
   excludeFromBackup: () => safely(m => m.excludeFromBackup?.(), undefined),
+  // Chat pushes the notification extension kept: null on builds without it.
+  pushInbox: async (): Promise<string[] | null> => {
+    try {
+      return native?.pushInbox ? await native.pushInbox() : null;
+    } catch {
+      return null;
+    }
+  },
+  dropPushInbox: (ids: string[]) => safely(m => m.dropPushInbox?.(ids), undefined),
+  clearPushInbox: () => safely(m => m.clearPushInbox?.(), undefined),
   answered: (callId: string) => safely(m => m.answered(callId), undefined),
   reportConnected: (callId: string) =>
     safely(m => m.reportConnected(callId), undefined),
