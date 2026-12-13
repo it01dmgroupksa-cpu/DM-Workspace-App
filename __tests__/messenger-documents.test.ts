@@ -18,6 +18,7 @@ import {
   docPopups,
   docReceivable,
   docState,
+  docTitle,
   isDocumentApproval,
   paymentView,
   receivableUrl,
@@ -104,6 +105,28 @@ describe('document approval cards', () => {
     const vehicle = order({doctype: 'Vehicle Expense Request', vehicle: {plate: '1412 KTR', category: 'Maintenance', receipt: '/private/files/r.jpg'}, lines: []});
     expect(docPopups(vehicle)).toEqual(['details', 'receipt', 'history']);
     expect(docFace(vehicle, 'ar')[0][0]).toBe('المركبة');
+  });
+
+  it('shows a GMR on today\'s steps and a credit note request as plain request cards', () => {
+    const gmr = order({
+      doctype: 'Materials Service General Request Form', name: 'GMR-26-21800', state: 'Pending First Approval', partyName: null, division: null,
+      total: 3450, account: null, approvals: {}, lines: [], totalKg: null,
+      request: {type: 'IT Related Requests', subject: 'Laptop', details: 'Laptop: 1 Nos x 3450 = 3450 SAR', attachment: '/files/quote.png'},
+    });
+    expect(docTitle(gmr)).toBe('General request');
+    expect(docTitle({...gmr, vehicle: {plate: '1412'}}, 'ar')).toBe('طلب مركبة');
+    expect(docFace(gmr)).toEqual([['Type', 'IT Related Requests'], ['Request', 'Laptop'], ['Amount', '3,450.00 SAR']]);
+    expect(docPopups(gmr)).toEqual(['details', 'receipt', 'pdf', 'history']);
+    expect(docState(gmr).label).toBe('Waiting for the first approval');
+    const cn = order({
+      doctype: 'Credit Note Request - Sales Return', name: 'CR-DM-2026-00818', state: 'Pending Approval by CEO', partyName: 'Al-Bawani',
+      division: null, total: 5307.25, approvals: {}, lines: [], totalKg: null,
+      request: {reference: 'SINV-DM-2026-24589', reasons: 'Material rejected'},
+    });
+    expect(docTitle(cn, 'ar')).toBe('طلب إشعار دائن');
+    expect(docFace(cn).slice(0, 4)).toEqual([['Customer', 'Al-Bawani'], ['Amount', '5,307.25 SAR'], ['Why', 'Material rejected'], ['For', 'SINV-DM-2026-24589']]);
+    expect(docPopups(cn)).toEqual(['details', 'account', 'pdf', 'history']);
+    expect(docState({...cn, state: 'cancelled'}).tone).toBe('no');
   });
 
   it('opens ERP pages with the Messenger session', () => {
