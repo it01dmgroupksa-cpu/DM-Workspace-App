@@ -22,7 +22,8 @@ export type DocLine = {
 type Person = {user: string; name: string} | null | undefined;
 export type DocumentApproval = {
   kind: 'document';
-  doctype: 'Sales Order' | 'Quotation' | 'Purchase Order' | 'Vehicle Expense Request';
+  // 'Materials Service General Request Form': fleet's vehicle requests (GMR), on the vehicle card.
+  doctype: 'Sales Order' | 'Quotation' | 'Purchase Order' | 'Vehicle Expense Request' | 'Materials Service General Request Form';
   name: string;
   state: string;
   company?: string | null;
@@ -70,7 +71,7 @@ export const isDocumentApproval = (a: unknown): a is DocumentApproval =>
 
 const T = {
   en: {
-    titles: {'Sales Order': 'Sales order', Quotation: 'Quotation', 'Purchase Order': 'Purchase order', 'Vehicle Expense Request': 'Vehicle expense'},
+    titles: {'Sales Order': 'Sales order', Quotation: 'Quotation', 'Purchase Order': 'Purchase order', 'Vehicle Expense Request': 'Vehicle expense', 'Materials Service General Request Form': 'Vehicle request'},
     states: {
       'Pending Check': 'Waiting for the check',
       'Pending Division Approval': 'Waiting for approval',
@@ -129,7 +130,7 @@ const T = {
     pdfFailed: "The PDF didn't open. Try again.",
   },
   ar: {
-    titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة'},
+    titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة', 'Materials Service General Request Form': 'طلب مركبة'},
     states: {
       'Pending Check': 'بانتظار التدقيق',
       'Pending Division Approval': 'بانتظار الموافقة',

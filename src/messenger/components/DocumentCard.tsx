@@ -181,7 +181,7 @@ export function DocumentCard({m}: {m: Message}) {
         {popup === 'pdf' ? (
           <SafeAreaView style={styles.full}>
             <View style={styles.sheetHead}>
-              <Text style={[styles.sheetTitle, dir]}>{`${t.titles[a.doctype]} ${a.name}`}</Text>
+              <Text style={[styles.sheetTitle, dir]}>{`${t.titles[a.doctype] || a.doctype} ${a.name}`}</Text>
               <Pressable onPress={closePopup} accessibilityLabel={t.close} hitSlop={10}>
                 <Ionicons name="close" size={24} color={BRAND.text} />
               </Pressable>
