@@ -29,6 +29,7 @@ import {
   loadMailSession,
   mailSignIn,
   mailSignInWithOtp,
+  recentlyPrimed,
 } from './mailAuth';
 import {setMailBadge} from './mailBadge';
 import {openMailFile} from './mailFiles';
@@ -186,6 +187,9 @@ export default function MailScreen({navigation, route}: {navigation: any; route:
       if (step.reason === 'expired') await forgetMailSession();
       return ask(step.reason);
     }
+    // Checked (and its cookie put in place) a moment ago, at app start or on the way back
+    // to the app: the page opens without waiting for ERP again.
+    if (recentlyPrimed(step.session.sid)) return openWeb();
     const outcome = await checkMailSession(step.session.sid, true);
     const next = afterCheck(step.session, outcome, await biometricUser());
     if (next.kind === 'open') return openWeb();

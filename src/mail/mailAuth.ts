@@ -2,6 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 import {MAIL_ORIGIN} from './mailLinks';
 import {
   atAppSignIn,
+  firstStep,
   readSaved,
   renewed,
   type CheckOutcome,
@@ -84,9 +85,50 @@ export async function checkMailSession(sid: string, prime = false): Promise<Chec
   } catch {
     return 'offline';
   }
-  if (r.status === 401 || r.status === 403) return 'ended';
-  if (failed(r)) return r.status >= 500 ? 'offline' : 'ended';
-  return typeof r.body?.message === 'string' && r.body.message && r.body.message !== 'Guest' ? 'alive' : 'ended';
+  const outcome: CheckOutcome =
+    r.status === 401 || r.status === 403
+      ? 'ended'
+      : failed(r)
+        ? r.status >= 500
+          ? 'offline'
+          : 'ended'
+        : typeof r.body?.message === 'string' && r.body.message && r.body.message !== 'Guest'
+          ? 'alive'
+          : 'ended';
+  if (outcome === 'alive' && prime) primed = {sid, at: Date.now()};
+  else if (outcome === 'ended' && primed?.sid === sid) primed = null;
+  return outcome;
+}
+
+// Opening Mail need not wait for ERP. A check that found the session alive also put its
+// cookie in the WebView's store, so for a while after one the page can open at once (if
+// the cookie did end meanwhile, the page says so and the screen checks again).
+const PRIMED_FOR_MS = 10 * 60_000;
+let primed: {sid: string; at: number} | null = null;
+export function recentlyPrimed(sid: string, now = Date.now()): boolean {
+  return !!primed && primed.sid === sid && now - primed.at >= 0 && now - primed.at < PRIMED_FOR_MS;
+}
+// At app start and when the app comes back: a saved Mail session is checked (and primed)
+// in the background, at most once per PRIMED_FOR_MS; never a sign-in, never a prompt.
+let warming: Promise<void> | null = null;
+export function warmMailSession(): Promise<void> {
+  if (warming) return warming;
+  warming = (async () => {
+    const saved = await loadMailSession();
+    const step = firstStep(saved);
+    if (step.kind !== 'check' || recentlyPrimed(step.session.sid)) return;
+    await checkMailSession(step.session.sid, true);
+  })()
+    .catch(() => {})
+    .finally(() => {
+      warming = null;
+    });
+  return warming;
+}
+// Tests: forget the last check.
+export function resetMailWarmth() {
+  primed = null;
+  warming = null;
 }
 
 async function userOf(sid: string): Promise<string> {
