@@ -161,6 +161,8 @@ const CHUNK = 100;
 const SAVED_CHATS = 300;
 const SAVED_MESSAGES = 1000;
 const MAX_CHUNKS = Math.ceil(SAVED_MESSAGES / CHUNK);
+// Saved chunks a search reads in one trip to the store (about 30 KB each).
+const SEARCH_READS = 8;
 export const SMALL_STORE_BUDGET = 3_500_000;
 export const LARGE_STORE_BUDGET = 30_000_000;
 export function storeBudget() {
@@ -258,10 +260,14 @@ export function createChatCache(user: string, budget = storeBudget()) {
   const keyOf = (record: string) => prefix(user) + record;
 
   let queue: Promise<unknown> = Promise.resolve();
+  // Changes to messages the chat doesn't hold in memory, waiting for their turn in the queue
+  // (see change). null once their job starts or another job is queued after it.
+  let pending: {changes: [string, Message, boolean][]; done: Promise<void>} | null = null;
   // Closed (signing out): every operation after it does nothing (fallback), also one queued
   // before but not started yet, so nothing is written once the employee's records are wiped.
   let closed = false;
   function run<T>(fn: () => Promise<T>, fallback?: T): Promise<T> {
+    pending = null; // a change asked for after this job comes after it (see change)
     const next = queue.then(() => (closed ? (fallback as T) : fn()));
     queue = next.catch(() => {});
     return next;
@@ -989,16 +995,39 @@ export function createChatCache(user: string, budget = storeBudget()) {
   function unsave(conversationId: string, message: Message): Promise<void> {
     return change(conversationId, message, true);
   }
+  // Changes asked for while the queue is busy (a catch-up full of edits, reactions and
+  // deletions) wait together and are applied together: each chunk is read, sealed and written
+  // once, however many of its messages changed. A job queued after them (a save, a drop) closes
+  // the batch, so a later change still comes after that job, in the order asked.
   function change(conversationId: string, message: Message, removal: boolean): Promise<void> {
-    return run(async () => {
-      const chat = chats.get(conversationId);
-      if (!chat || !message?.id) return;
+    if (!message?.id) return Promise.resolve();
+    if (pending) {
+      pending.changes.push([conversationId, message, removal]);
+      return pending.done;
+    }
+    const batch = {changes: [[conversationId, message, removal]] as [string, Message, boolean][], done: Promise.resolve()};
+    batch.done = run(async () => {
+      if (pending === batch) pending = null;
+      const byChat = new Map<string, [Message, boolean][]>();
+      for (const [id, m, removal] of batch.changes) byChat.set(id, [...(byChat.get(id) || []), [m, removal]]);
+      for (const [id, list] of byChat) await changeChat(id, list).catch(() => {});
+    }).catch(() => {});
+    pending = batch;
+    return batch.done;
+  }
+  async function changeChat(conversationId: string, changes: [Message, boolean][]) {
+    const chat = chats.get(conversationId);
+    if (!chat) return;
+    // First every change, in the order asked, on the chunks' lists; then each chunk changed is
+    // written once.
+    const touched = new Map<ChunkEntry, Message[]>();
+    apply: for (const [message, removal] of changes) {
       const t = timeOf(message.createdAt);
       for (let i = chat.chunks.length - 1; i >= 0; i--) {
         const e = chat.chunks[i];
         if (t < timeOf(e.first) || t > timeOf(e.last)) continue;
-        const list = await contentOf(conversationId, chat, i, false);
-        if (!list) return;
+        const list = touched.get(e) ?? (await contentOf(conversationId, chat, i, false));
+        if (!list) break apply; // unreadable: it went, with the older chunks
         const j = list.findIndex(m => m.id === message.id);
         if (j < 0) continue;
         const old = list[j];
@@ -1008,31 +1037,35 @@ export function createChatCache(user: string, budget = storeBudget()) {
         const updated = list.slice();
         if (removal) updated.splice(j, 1);
         else updated[j] = next;
-        if (chat.have.has(e.id)) chat.have.set(e.id, updated);
-        if (chat.legacy) return; // the next save writes it, in chunks
-        if (!updated.length) {
-          await emptied(conversationId, chat, e);
-          return;
-        }
-        const record = chunkRecord(conversationId, e.id);
-        const text = JSON.stringify(updated);
-        if (prints.get(record) === fingerprint(text)) return;
-        const stored = await seal(text).catch(() => null);
-        if (stored === null || !(await write(keyOf(record), stored, true))) {
-          // Not written (a full store): the phone's copy would keep the old text after the
-          // change number moves on. The chat leaves the phone (it loads from the panel), and
-          // its list is laid out anew by the next save that has it.
-          await forget(conversationId, []);
-          return;
-        }
-        prints.set(record, fingerprint(text));
-        if (e.size !== utf8Bytes(stored)) {
-          e.size = utf8Bytes(stored);
-          chat.dirty = true; // the manifest's size, with the next save
-        }
+        touched.set(e, updated);
+        break;
+      }
+    }
+    for (const [e, updated] of touched) {
+      if (chats.get(conversationId) !== chat || !chat.chunks.includes(e)) continue;
+      if (chat.have.has(e.id)) chat.have.set(e.id, updated);
+      if (chat.legacy) continue; // the next save writes it, in chunks
+      if (!updated.length) {
+        await emptied(conversationId, chat, e);
+        continue;
+      }
+      const record = chunkRecord(conversationId, e.id);
+      const text = JSON.stringify(updated);
+      if (prints.get(record) === fingerprint(text)) continue;
+      const stored = await seal(text).catch(() => null);
+      if (stored === null || !(await write(keyOf(record), stored, true))) {
+        // Not written (a full store): the phone's copy would keep the old text after the
+        // change number moves on. The chat leaves the phone (it loads from the panel), and
+        // its list is laid out anew by the next save that has it.
+        await forget(conversationId, []);
         return;
       }
-    }).catch(() => {});
+      prints.set(record, fingerprint(text));
+      if (e.size !== utf8Bytes(stored)) {
+        e.size = utf8Bytes(stored);
+        chat.dirty = true; // the manifest's size, with the next save
+      }
+    }
   }
   // A chunk left with no messages: the manifest without it is written first, then the chunk
   // goes (an app stopped between them leaves only a chunk nothing names: cleanUp removes it).
@@ -1114,7 +1147,8 @@ export function createChatCache(user: string, budget = storeBudget()) {
   }
 
   // Every saved message, a chunk at a time (newest chunk first in each chat, busiest chat
-  // first), read from the phone: for searching all chats (or just chat `only`). Holds one chunk at a time.
+  // first), read from the phone: for searching all chats (or just chat `only`). Saved chunks
+  // are read SEARCH_READS at a time, in one trip to the store; it holds at most that many.
   function allMessages(only?: string, cancelled?: () => boolean): AsyncIterable<Message[]> {
     const jobs: [string, string][] = [];
     for (const id of [...new Set([...saved, ...chats.keys()])]) {
@@ -1124,26 +1158,55 @@ export function createChatCache(user: string, budget = storeBudget()) {
       for (let i = chat.chunks.length - 1; i >= 0; i--) jobs.push([id, chat.chunks[i].id]);
     }
     let k = 0;
+    const ready: Message[][] = [];
     const iterator: AsyncIterator<Message[]> = {
       async next() {
-        while (k < jobs.length) {
-          // A stale search stops here: no more chunks are read for it.
-          if (cancelled?.()) k = jobs.length;
-          if (k >= jobs.length) break;
-          const [id, chunk] = jobs[k++];
-          const chat = chats.get(id);
-          const held = chat?.have.get(chunk);
-          if (held) return {value: held, done: false};
-          if (!chat || chat.legacy) continue;
+        for (;;) {
+          // A stale search stops here: nothing more is read or given for it.
+          if (cancelled?.()) {
+            k = jobs.length;
+            ready.length = 0;
+          }
+          if (ready.length) return {value: ready.shift()!, done: false};
+          if (k >= jobs.length) return {value: undefined, done: true};
+          const held = chats.get(jobs[k][0])?.have.get(jobs[k][1]);
+          if (held) {
+            k++;
+            return {value: held, done: false};
+          }
+          // The chunks next in line, up to SEARCH_READS saved ones read in one trip; those held
+          // keep their place among them.
+          const slots: (Message[] | number)[] = [];
+          const keys: string[] = [];
+          while (k < jobs.length && keys.length < SEARCH_READS) {
+            const [id, chunk] = jobs[k++];
+            const chat = chats.get(id);
+            const inMemory = chat?.have.get(chunk);
+            if (inMemory) slots.push(inMemory);
+            else if (chat && !chat.legacy) {
+              slots.push(keys.length);
+              keys.push(keyOf(chunkRecord(id, chunk)));
+            }
+          }
+          const lists: (Message[] | null)[] = keys.map(() => null);
           try {
-            const text = await unseal(await AsyncStorage.getItem(keyOf(chunkRecord(id, chunk))));
-            const list = text ? messagesOf(JSON.parse(text)) : null;
-            if (list) return {value: list, done: false};
+            const pairs = keys.length ? await AsyncStorage.multiGet(keys) : [];
+            for (let i = 0; i < pairs.length; i++) {
+              try {
+                const text = await unseal(pairs[i][1]);
+                lists[i] = text ? messagesOf(JSON.parse(text)) : null;
+              } catch {
+                /* unreadable: skipped */
+              }
+            }
           } catch {
             /* unreadable: skipped */
           }
+          for (const slot of slots) {
+            const list = typeof slot === 'number' ? lists[slot] : slot;
+            if (list) ready.push(list);
+          }
         }
-        return {value: undefined, done: true};
       },
     };
     // Babel's for-await falls back to "@@asyncIterator" where the engine has no such symbol.
