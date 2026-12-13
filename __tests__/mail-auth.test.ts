@@ -6,8 +6,11 @@ import {
   loadMailSession,
   mailSignIn,
   mailSignInWithOtp,
+  recentlyPrimed,
+  resetMailWarmth,
   signInMailAtAppLogin,
   sidFrom,
+  warmMailSession,
 } from '../src/mail/mailAuth';
 import {OtpError, TwoFactorNeeded, totpStep} from '../src/twoFactor';
 
@@ -21,6 +24,7 @@ let calls: Call[] = [];
 let answers: Record<string, (body: any) => {status?: number; body?: any; cookie?: string} | 'offline'> = {};
 beforeEach(() => {
   store.clear();
+  resetMailWarmth();
   calls = [];
   answers = {};
   (global as any).fetch = jest.fn(async (url: string, init: any) => {
@@ -97,6 +101,48 @@ describe("Durar Mail's own ERP session", () => {
     expect(sidFrom('sid=Guest; path=/, sid=real1; path=/')).toBe('real1');
     expect(sidFrom('system_user=yes')).toBeNull();
     expect(sidFrom(null)).toBeNull();
+  });
+});
+
+describe('opening Mail without waiting for ERP', () => {
+  const saved = (sid: string) => store.set('mail.session', JSON.stringify({sid, user: 'sara@dmgroupksa.com', signedInAt: Date.now()}));
+  const checks = () => calls.filter(c => c.method === 'frappe.auth.get_logged_user');
+
+  it('warming checks a saved session once, with the cookie, and then counts it as primed for 10 minutes', async () => {
+    saved('good');
+    answers['frappe.auth.get_logged_user'] = whoami({good: 'sara@dmgroupksa.com'});
+    expect(recentlyPrimed('good')).toBe(false);
+    await warmMailSession();
+    expect(checks()).toEqual([{method: 'frappe.auth.get_logged_user', body: {sid: 'good'}, credentials: 'include'}]);
+    expect(recentlyPrimed('good')).toBe(true);
+    expect(recentlyPrimed('other')).toBe(false);
+    expect(recentlyPrimed('good', Date.now() + 11 * 60_000)).toBe(false);
+    await warmMailSession();
+    expect(checks()).toHaveLength(1);
+  });
+
+  it('nothing saved, an expired session, or one that ended: no prompt, nothing primed', async () => {
+    await warmMailSession();
+    expect(calls).toEqual([]);
+    store.set('mail.session', JSON.stringify({sid: 'old', user: 'sara@dmgroupksa.com', signedInAt: Date.now() - 31 * DAY}));
+    await warmMailSession();
+    expect(checks()).toEqual([]);
+    saved('gone');
+    answers['frappe.auth.get_logged_user'] = whoami({});
+    await warmMailSession();
+    expect(checks()).toHaveLength(1);
+    expect(recentlyPrimed('gone')).toBe(false);
+  });
+
+  it('a check without the cookie, or one that ends the session, does not count as primed', async () => {
+    answers['frappe.auth.get_logged_user'] = whoami({good: 'sara@dmgroupksa.com'});
+    await checkMailSession('good');
+    expect(recentlyPrimed('good')).toBe(false);
+    await checkMailSession('good', true);
+    expect(recentlyPrimed('good')).toBe(true);
+    answers['frappe.auth.get_logged_user'] = whoami({});
+    await checkMailSession('good', true);
+    expect(recentlyPrimed('good')).toBe(false);
   });
 });
 
