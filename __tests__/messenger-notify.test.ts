@@ -11,7 +11,7 @@ jest.mock('../src/messenger/api', () => ({
   withStatus: (message: string, status: number) =>
     Object.assign(new Error(message), {status}),
 }));
-import {chatOf, messageOf, seedPush, seedTray} from '../src/messenger/notify';
+import {chatOf, messageOf, seedInbox, seedPush, seedTray, settleInbox} from '../src/messenger/notify';
 import {createMessenger} from '../src/messenger/store';
 
 // Which chat a notification in the tray belongs to, whatever shape Android hands it back in.
@@ -106,6 +106,39 @@ describe('seeding a notification\'s message into its chat', () => {
     expect(messageOf({m: pushed('x', {createdAt: 'later'})})).toBeNull();
     expect(messageOf({type: 'message'})).toBeNull();
     expect(() => seedPush(() => { throw new Error('boom'); }, {m: pushed('x')})).not.toThrow();
+  });
+
+  it('seeds the messages the phone kept from pushes, also when their notification is gone', async () => {
+    const m = await started();
+    const inbox = [
+      JSON.stringify({type: 'message', m: pushed('k1')}),
+      JSON.stringify({type: 'message', m: JSON.stringify(pushed('k2', {createdAt: '2026-12-01T09:11:00.000Z'}))}),
+      '{broken',
+      JSON.stringify({type: 'message'}),
+    ];
+    await seedInbox(m.seed, async () => inbox);
+    expect(m.thread('c1').list.map(x => x.id)).toEqual(['k1', 'k2']);
+    expect(m.thread('c1').list[0].seeded).toBe(true);
+    // Older builds and iPhones have no inbox; a failure seeds nothing and doesn't throw.
+    await expect(seedInbox(m.seed, async () => null)).resolves.toBeUndefined();
+    await expect(seedInbox(m.seed, async () => { throw new Error('no such method'); })).resolves.toBeUndefined();
+    m.stop();
+  });
+
+  it("lets the phone forget a kept message once the panel's own copy is in its chat", async () => {
+    const inbox = [
+      JSON.stringify({type: 'message', m: pushed('k1')}),
+      JSON.stringify({type: 'message', m: pushed('k2')}),
+      JSON.stringify({type: 'message', m: {...pushed('k3'), conversationId: 'c9'}}),
+    ];
+    const threads = new Map([['c1', {list: [pushed('k1'), {...pushed('k2'), seeded: true}]}]]) as any;
+    const dropped: string[][] = [];
+    await settleInbox(threads, async () => inbox, ids => void dropped.push(ids));
+    expect(dropped).toEqual([['k1']]); // k2 is still only the push's copy; k3's chat isn't loaded
+    dropped.length = 0;
+    await settleInbox(new Map() as any, async () => inbox, ids => void dropped.push(ids));
+    await settleInbox(threads, async () => null, ids => void dropped.push(ids));
+    expect(dropped).toEqual([]);
   });
 
   it('seeding the same id twice changes nothing', async () => {

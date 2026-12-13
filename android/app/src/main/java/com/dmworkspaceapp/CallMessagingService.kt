@@ -55,6 +55,13 @@ class CallMessagingService : ExpoFirebaseMessagingService() {
   // Mark as read that work without the app (ChatNotifications). Anything else, or the app open
   // (it decides what to show), goes to Expo as before.
   private fun message(remoteMessage: RemoteMessage) {
+    // Kept for Messenger whatever is shown (PushInbox), unless the app is on screen: it has the
+    // message already.
+    try {
+      if (!ChatNotifications.appInFront()) PushInbox.save(this, remoteMessage.data)
+    } catch (e: Exception) {
+      Telemetry.problem("push inbox save failed", e)
+    }
     val chat = try {
       ChatNotifications.parse(remoteMessage.data)?.takeUnless { ChatNotifications.appInFront() }
     } catch (e: Exception) {
