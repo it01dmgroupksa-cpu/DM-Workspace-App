@@ -107,7 +107,12 @@ const T = {
     noCost: (quotations: string) => `No cost calculator for ${quotations}.`,
     costFor: (quotation: string, updated: string) => `for ${quotation} · updated ${updated}`,
     item: 'Item', qty: 'Qty', rate: 'Rate', net: 'Net', perKg: 'Per kg', noWeight: 'no weight',
-    perKgHint: "Per kg = the line's amount before VAT ÷ its weight.",
+    perKgHint: 'Amounts are before VAT. Per kg = amount ÷ weight. A set (unit SET) counts with the unpriced lines of its brand right after it, its parts; lines with a price but no weight are left out of per kg.',
+    byBrand: 'By brand', brand: 'Brand', noBrand: 'No brand', setsTitle: 'Sets (each with its parts)', totals: 'Totals',
+    perSet: 'per set', setsWithParts: 'Sets with their parts', accessories: 'Accessories and other lines', setsPlusAccessories: 'Sets + accessories',
+    sets: (n: string, one: boolean) => `${n} set${one ? '' : 's'}`, partLines: (n: number) => `${n} part line${n === 1 ? '' : 's'}`,
+    partOf: (n: number) => `part of set ${n}`, setWithParts: (n: number) => `set ${n} with its parts`, kgWithParts: (kg: string) => `${kg} kg with its parts`,
+    leftOut: (n: number) => `${n} priced line${n === 1 ? '' : 's'} without weight left out`,
     rejectApprovedHint: 'It is cancelled, and a copy waits for approval again with your reason.',
     lines: (n: number) => `${n} line${n === 1 ? '' : 's'}`,
     beforeVat: 'before VAT', vat: 'VAT', list: 'list', discount: 'discount', amountLabel: 'Amount',
@@ -161,7 +166,12 @@ const T = {
     noCost: (quotations: string) => `لا توجد حاسبة تكلفة لـ ${quotations}.`,
     costFor: (quotation: string, updated: string) => `لـ ${quotation} · حُدّثت ${updated}`,
     item: 'الصنف', qty: 'الكمية', rate: 'السعر', net: 'الصافي', perKg: 'للكيلو', noWeight: 'بلا وزن',
-    perKgHint: 'للكيلو = مبلغ البند قبل الضريبة ÷ وزنه.',
+    perKgHint: 'المبالغ قبل الضريبة. للكيلو = المبلغ ÷ الوزن. الطقم (وحدة SET) يُحسب مع البنود غير المسعّرة من علامته التي تليه، وهي قطعه؛ البنود المسعّرة بلا وزن مستبعدة من سعر الكيلو.',
+    byBrand: 'حسب العلامة', brand: 'العلامة', noBrand: 'بلا علامة', setsTitle: 'الأطقم (مع قطعها)', totals: 'الإجماليات',
+    perSet: 'للطقم', setsWithParts: 'الأطقم مع قطعها', accessories: 'الملحقات والبنود الأخرى', setsPlusAccessories: 'الأطقم + الملحقات',
+    sets: (n: string) => `${n} طقم`, partLines: (n: number) => `${n} بند قطع`,
+    partOf: (n: number) => `من الطقم ${n}`, setWithParts: (n: number) => `الطقم ${n} مع قطعه`, kgWithParts: (kg: string) => `${kg} كغ مع قطعه`,
+    leftOut: (n: number) => `${n} بند مسعّر بلا وزن مستبعد`,
     rejectApprovedHint: 'يُلغى المستند، وتنتظر نسخة منه الموافقة مجدداً مع السبب.',
     lines: (n: number) => `${n} بند`,
     beforeVat: 'قبل الضريبة', vat: 'الضريبة', list: 'القائمة', discount: 'خصم', amountLabel: 'المبلغ',
@@ -389,6 +399,9 @@ export function paymentView(rows: PaymentRow[], invoices: {name: string; posting
 export type ItemLine = {
   code: string;
   name: string;
+  brand: string;
+  isSet: boolean; // unit SET: a Korean frame set, an aluminium tower
+
   description: string;
   date: string | null; // a sales order's delivery date, a purchase order's required-by date
   qty: number;
@@ -413,7 +426,25 @@ export type ItemLine = {
   done: number | null; // delivered (sales order) or received (purchase order)
   quotation: string;
 };
-export type Items = {lines: ItemLine[]; amount: number; vat: number; total: number; kg: number | null; weighed: number; profit: number | null; margin: number | null};
+// Amount, weight and per kg of a group of lines. Per kg leaves out priced lines with no weight
+// (counted in `unweighed`) instead of reading too high.
+export type ItemTotals = {amount: number; kg: number | null; perKg: number | null; unweighed: number};
+export type BrandRow = ItemTotals & {brand: string; lines: number; sets: number};
+export type SetRow = ItemTotals & {name: string; brand: string; qty: number; uom: string; parts: number; kgPerSet: number | null; pricePerSet: number | null};
+export type Items = {
+  lines: ItemLine[];
+  amount: number;
+  vat: number;
+  total: number;
+  kg: number | null;
+  weighed: number;
+  profit: number | null;
+  margin: number | null;
+  brands: BrandRow[];
+  sets: SetRow[];
+  totals: {sets: ItemTotals; accessories: ItemTotals | null; all: ItemTotals} | null; // only when there is a set
+  setOf: (number | null)[]; // each line's set (index in sets), if any
+};
 type Row = Record<string, unknown>;
 const n = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : Number(v) || 0);
 const s = (v: unknown) => (v == null ? '' : String(v));
@@ -441,6 +472,8 @@ export function itemLine(row: Row, doctype: DocumentApproval['doctype']): ItemLi
   return {
     code: s(row.item_code),
     name,
+    brand: s(row.brand),
+    isSet: [s(row.uom), s(row.stock_uom)].some(u => u.trim().toUpperCase() === 'SET'),
     description: description && description !== name ? description : '',
     date: s(doctype === 'Purchase Order' ? row.schedule_date : doctype === 'Sales Order' ? row.delivery_date : '') || null,
     qty: n(row.qty),
@@ -455,7 +488,7 @@ export function itemLine(row: Row, doctype: DocumentApproval['doctype']): ItemLi
     vat: row.tax_amount != null ? n(row.tax_amount) : null,
     total: row.total_amount != null && n(row.total_amount) > 0 ? n(row.total_amount) : null,
     kg,
-    perKg: kg ? round(amount / kg, 3) : null,
+    perKg: kg && amount ? round(amount / kg, 3) : null, // an unpriced part: its weight counts in its set
     warehouse: s(row.warehouse),
     inStock: row.actual_qty != null && s(row.warehouse) ? n(row.actual_qty) : null,
     cost,
@@ -464,6 +497,63 @@ export function itemLine(row: Row, doctype: DocumentApproval['doctype']): ItemLi
     lastBuy: doctype === 'Purchase Order' && n(row.last_purchase_rate) > 0 ? n(row.last_purchase_rate) : null,
     done: doctype === 'Sales Order' && n(row.delivered_qty) > 0 ? n(row.delivered_qty) : doctype === 'Purchase Order' && n(row.received_qty) > 0 ? n(row.received_qty) : null,
     quotation: doctype === 'Sales Order' ? s(row.prevdoc_docname) : '',
+  };
+}
+// A set and the unpriced lines of the same brand right after it, its parts: ERP prices an aluminium
+// tower on the set line and weighs its parts. A line counts as weighed when it has a weight, or
+// belongs to a set that has one.
+function itemTotals(members: ItemLine[], weighed: (l: ItemLine) => boolean): ItemTotals {
+  const amount = round(members.reduce((t, l) => t + l.amount, 0));
+  const kg = round(members.reduce((t, l) => t + (l.kg ?? 0), 0));
+  const counted = round(members.reduce((t, l) => t + (weighed(l) ? l.amount : 0), 0));
+  const unweighed = members.filter(l => l.amount > 0 && !weighed(l)).length;
+  return {amount, kg: kg > 0 ? kg : null, perKg: kg > 0 && counted > 0 ? round(counted / kg, 3) : null, unweighed};
+}
+export function itemGroups(lines: ItemLine[]): Pick<Items, 'brands' | 'sets' | 'totals' | 'setOf'> {
+  type Open = {name: string; brand: string; qty: number; uom: string; members: ItemLine[]};
+  const sets: Open[] = [];
+  let open: Open | null = null;
+  const setOf = lines.map(l => {
+    if (l.isSet) {
+      open = {name: l.name, brand: l.brand, qty: l.qty, uom: l.uom, members: [l]};
+      sets.push(open);
+      return open;
+    }
+    if (open && !l.amount && l.brand === open.brand) {
+      open.members.push(l);
+      return open;
+    }
+    open = null;
+    return null;
+  });
+  const setKg = new Map(sets.map(x => [x, x.members.reduce((t, l) => t + (l.kg ?? 0), 0)]));
+  const weighedLine = new Map(lines.map((l, i) => [l, setOf[i] ? (setKg.get(setOf[i] as Open) ?? 0) > 0 : l.kg != null]));
+  const weighed = (l: ItemLine) => weighedLine.get(l) === true;
+  const byBrand = new Map<string, ItemLine[]>();
+  lines.forEach(l => byBrand.set(l.brand, [...(byBrand.get(l.brand) || []), l]));
+  const brands = [...byBrand]
+    .map(([brand, members]) => ({brand, lines: members.length, sets: round(members.filter(l => l.isSet).reduce((t, l) => t + l.qty, 0)), ...itemTotals(members, weighed)}))
+    .sort((x, y) => y.amount - x.amount);
+  const setRows = sets.map(x => {
+    const totals = itemTotals(x.members, weighed);
+    return {
+      name: x.name,
+      brand: x.brand,
+      qty: x.qty,
+      uom: x.uom,
+      parts: x.members.length - 1,
+      ...totals,
+      kgPerSet: totals.kg != null && x.qty ? round(totals.kg / x.qty, 3) : null,
+      pricePerSet: x.qty ? round(totals.amount / x.qty) : null,
+    };
+  });
+  const inSet = lines.filter((_, i) => setOf[i]);
+  const rest = lines.filter((_, i) => !setOf[i]);
+  return {
+    brands,
+    sets: setRows,
+    totals: sets.length ? {sets: itemTotals(inSet, weighed), accessories: rest.length ? itemTotals(rest, weighed) : null, all: itemTotals(lines, weighed)} : null,
+    setOf: setOf.map(x => (x ? sets.indexOf(x) : null)),
   };
 }
 export function itemsView(rows: Row[], doctype: DocumentApproval['doctype']): Items {
@@ -483,6 +573,7 @@ export function itemsView(rows: Row[], doctype: DocumentApproval['doctype']): It
     weighed: weighed.length,
     profit,
     margin: profit != null && costedAmount ? round((profit / costedAmount) * 100, 1) : null,
+    ...itemGroups(lines),
   };
 }
 export async function docItems(a: Pick<DocumentApproval, 'doctype' | 'name'>): Promise<Items> {
