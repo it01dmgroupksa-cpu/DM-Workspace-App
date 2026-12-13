@@ -1,6 +1,6 @@
 import 'react-native';
 import React from 'react';
-import {beforeEach, expect, it, jest} from '@jest/globals';
+import {afterEach, beforeEach, expect, it, jest} from '@jest/globals';
 import renderer, {act} from 'react-test-renderer';
 import * as SecureStore from 'expo-secure-store';
 
@@ -34,15 +34,25 @@ beforeEach(() => {
   });
 });
 
+const mounted: renderer.ReactTestRenderer[] = [];
+afterEach(async () => {
+  await act(async () => {
+    mounted.splice(0).forEach(t => t.unmount());
+  });
+});
+
 async function mount(params: any = {}) {
   const navigation = {goBack: jest.fn(), setParams: jest.fn()};
   let tree: renderer.ReactTestRenderer;
   await act(async () => {
     tree = renderer.create(<MailScreen navigation={navigation} route={{params}} />);
   });
-  await act(async () => {
-    await new Promise(r => setTimeout(r, 0));
-  });
+  // The screen's start (keychain, the check) takes several turns of the event loop.
+  for (let i = 0; i < 30; i++)
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 0));
+    });
+  mounted.push(tree!);
   return {tree: tree!, navigation};
 }
 const webOf = (tree: renderer.ReactTestRenderer) => tree.root.findAll(n => n.props.mixedContentMode === 'never')[0];
