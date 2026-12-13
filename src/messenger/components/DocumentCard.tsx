@@ -22,6 +22,7 @@ import {
   customerOf,
   decideDocument,
   docCostSheets,
+  docItems,
   docPayments,
   docReceivable,
   receivableUrl,
@@ -42,6 +43,7 @@ import {
   type DocPopup,
   type DocumentApproval,
 } from '../documents';
+import type {ItemTotals, Items} from '../documents';
 import {loadErpPdfViewer} from '../downloads';
 import {Pdf} from './MediaViewer';
 import {deviceLang} from '../../twoFactor';
@@ -147,6 +149,7 @@ export function DocumentCard({m}: {m: Message}) {
             maxLength={1000}
             autoFocus
           />
+          {rejecting === 'CEO Reject' ? <Text style={[styles.hint, dir]}>{t.rejectApprovedHint}</Text> : null}
           <View style={styles.actions}>
             <Pressable style={[styles.button, styles.reject]} onPress={() => decide(rejecting)}>
               <Text style={[styles.buttonText, styles.rejectText]}>{rejecting === 'CEO Reject' ? t.sendBack : t.reject}</Text>
@@ -212,33 +215,7 @@ function PopupBody({kind, a, lang}: {kind: DocPopup; a: DocumentApproval; lang: 
       <Text style={[styles.value, dir, red && styles.red]}>{value}</Text>
     </View>
   );
-  if (kind === 'items') {
-    const lines = a.lines || [];
-    return (
-      <View>
-        {lines.map((l, i) => (
-          <View key={i} style={styles.line}>
-            <View style={styles.lineHead}>
-              <Text style={[styles.lineName, dir]} numberOfLines={2}>
-                {l.name || l.code}
-              </Text>
-              <Text style={styles.perKg}>{l.perKg != null ? `${num(l.perKg, 3)}/kg` : '—'}</Text>
-            </View>
-            <Text style={[styles.lineMeta, dir]}>
-              {[
-                `${num(l.qty)} ${l.uom || ''}`.trim(),
-                l.kg != null ? `${num(l.kg)} kg` : t.noWeight,
-                `${t.rate} ${num(l.rate)}`,
-                `${t.net} ${num(l.net)}`,
-              ].join(' · ')}
-            </Text>
-          </View>
-        ))}
-        <Text style={[styles.hint, dir]}>{t.perKgHint}</Text>
-        {a.lineCount != null && a.lineCount > lines.length ? <Text style={[styles.hint, dir]}>{t.moreLines(lines.length, a.lineCount)}</Text> : null}
-      </View>
-    );
-  }
+  if (kind === 'items') return <ItemsSheet a={a} lang={lang} />;
   if (kind === 'account') {
     const acc = a.account;
     if (!acc) return <Text style={dir}>{t.noAccount}</Text>;
@@ -277,6 +254,145 @@ function PopupBody({kind, a, lang}: {kind: DocPopup; a: DocumentApproval; lang: 
     );
   if (kind === 'receipt') return <Image source={{uri: receiptUrl(a.vehicle?.receipt)}} style={styles.receipt} resizeMode="contain" />;
   return null;
+}
+
+// The card's own snapshot of the lines: what Items shows when ERP doesn't answer.
+function SnapshotLines({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
+  const t = documentText(lang);
+  const dir = lang === 'ar' ? styles.rtlText : null;
+  const lines = a.lines || [];
+  return (
+    <View>
+      {lines.map((l, i) => (
+        <View key={i} style={styles.line}>
+          <View style={styles.lineHead}>
+            <Text style={[styles.lineName, dir]} numberOfLines={2}>
+              {l.name || l.code}
+            </Text>
+            <Text style={styles.perKg}>{l.perKg != null ? `${num(l.perKg, 3)}/kg` : '—'}</Text>
+          </View>
+          <Text style={[styles.lineMeta, dir]}>
+            {[`${num(l.qty)} ${l.uom || ''}`.trim(), l.kg != null ? `${num(l.kg)} kg` : t.noWeight, `${t.rate} ${num(l.rate)}`, `${t.net} ${num(l.net)}`].join(' · ')}
+          </Text>
+        </View>
+      ))}
+      {a.lineCount != null && a.lineCount > lines.length ? <Text style={[styles.hint, dir]}>{t.moreLines(lines.length, a.lineCount)}</Text> : null}
+    </View>
+  );
+}
+
+// Items' summary: by brand, each set with its parts, and sets + accessories (see itemGroups).
+function ItemGroups({v, lang}: {v: Items; lang: 'en' | 'ar'}) {
+  const t = documentText(lang);
+  const dir = lang === 'ar' ? styles.rtlText : null;
+  const perKg = (x: ItemTotals) => (x.perKg != null ? `${num(x.perKg, 3)}/kg` : '—');
+  const kg = (x: ItemTotals) => (x.kg != null ? `${num(x.kg)} kg` : t.noWeight);
+  const row = (key: string, title: string, sub: string, x: ItemTotals, strong = false) => (
+    <View key={key} style={styles.groupRow}>
+      <View style={styles.groupName}>
+        <Text style={[strong ? styles.lineName : styles.value, dir]}>{title}</Text>
+        {sub ? <Text style={[styles.lineMeta, dir]}>{sub}</Text> : null}
+        {x.unweighed ? <Text style={[styles.leftOut, dir]}>{t.leftOut(x.unweighed)}</Text> : null}
+      </View>
+      <View style={styles.groupNums}>
+        <Text style={styles.perKg}>{perKg(x)}</Text>
+        <Text style={styles.lineMeta}>{`${num(x.amount)} · ${kg(x)}`}</Text>
+      </View>
+    </View>
+  );
+  return (
+    <View>
+      {v.brands.length ? <Text style={[styles.groupTitle, dir]}>{t.byBrand}</Text> : null}
+      {v.brands.map(b =>
+        row(`b${b.brand}`, b.brand || t.noBrand, [t.lines(b.lines), b.sets ? t.sets(num(b.sets), b.sets === 1) : ''].filter(Boolean).join(' · '), b),
+      )}
+      {v.sets.length ? <Text style={[styles.groupTitle, dir]}>{t.setsTitle}</Text> : null}
+      {v.sets.map((x, i) =>
+        row(
+          `s${i}`,
+          `${i + 1}. ${x.name}`,
+          [
+            x.brand,
+            `${num(x.qty)} ${x.uom}`.trim(),
+            x.parts ? t.partLines(x.parts) : '',
+            [x.kgPerSet != null ? `${num(x.kgPerSet)} kg` : '', x.pricePerSet != null ? num(x.pricePerSet) : ''].filter(Boolean).join(' · ') + ` ${t.perSet}`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          x,
+        ),
+      )}
+      {v.totals ? <Text style={[styles.groupTitle, dir]}>{t.totals}</Text> : null}
+      {v.totals ? row('ts', t.setsWithParts, '', v.totals.sets) : null}
+      {v.totals?.accessories ? row('ta', t.accessories, '', v.totals.accessories) : null}
+      {v.totals ? row('tt', t.setsPlusAccessories, '', v.totals.all, true) : null}
+    </View>
+  );
+}
+
+// Items: every line in full, from ERP when the popup opens (see docItems).
+function ItemsSheet({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
+  const t = documentText(lang);
+  const dir = lang === 'ar' ? styles.rtlText : null;
+  const {found, error} = useErpLookup(() => docItems(a), t.tryAgain);
+  if (error)
+    return (
+      <View>
+        <Text style={[styles.red, dir]}>{`${error} ${t.itemsFromSnapshot}`}</Text>
+        <SnapshotLines a={a} lang={lang} />
+      </View>
+    );
+  if (!found) return <ActivityIndicator color={BRAND.accent} />;
+  const v = found.value;
+  const cur = a.currency;
+  const pair = (label: string, value: string) => (
+    <View key={label} style={styles.row}>
+      <Text style={[styles.itemLabel, dir]}>{label}</Text>
+      <Text style={[styles.value, dir]}>{value}</Text>
+    </View>
+  );
+  return (
+    <View>
+      <Text style={[styles.big, dir]}>{`${money(v.total, cur)} ${t.withVat}`}</Text>
+      <Text style={[styles.lineMeta, dir]}>
+        {[t.lines(v.lines.length), `${num(v.amount)} ${t.beforeVat}`, `${t.vat} ${num(v.vat)}`, v.kg != null ? `${num(v.kg)} kg` : t.noWeights]
+          .filter(Boolean)
+          .join(' · ')}
+      </Text>
+      {v.profit != null ? <Text style={[styles.lineMeta, dir]}>{`${t.profit} ${num(v.profit)}${v.margin != null ? ` (${num(v.margin, 1)}%)` : ''}`}</Text> : null}
+      <ItemGroups v={v} lang={lang} />
+      <View style={styles.gap} />
+      {v.lines.map((l, i) => {
+        const at = v.setOf[i];
+        const set = at != null ? v.sets[at] : null;
+        const own = set && l.isSet ? set.perKg : l.perKg;
+        const partOf = at != null ? (l.isSet ? t.setWithParts(at + 1) : t.partOf(at + 1)) : '';
+        const withParts = set && l.isSet && set.parts && set.kg != null ? ` · ${t.kgWithParts(num(set.kg))}` : '';
+        return (
+        <View key={i} style={styles.line}>
+          <View style={styles.lineHead}>
+            <Text style={[styles.lineName, dir]}>{`${i + 1}. ${l.name}`}</Text>
+            <Text style={styles.perKg}>{own != null ? `${num(own, 3)}/kg` : '—'}</Text>
+          </View>
+          <Text style={[styles.lineMeta, dir]}>{[l.code, l.brand, partOf, l.description].filter(Boolean).join(' · ')}</Text>
+          {pair(t.qty, [`${num(l.qty)} ${l.uom}`.trim(), l.stockQty != null ? `= ${num(l.stockQty)} ${l.stockUom}` : ''].filter(Boolean).join(' '))}
+          {pair(t.rate, [num(l.rate), l.listRate != null ? `${t.list} ${num(l.listRate)}` : '', l.discount != null ? `${t.discount} ${num(l.discount)}%` : ''].filter(Boolean).join(' · '))}
+          {pair(t.amountLabel, `${num(l.amount)} ${t.beforeVat}`)}
+          {l.vat != null ? pair(t.vat, `${l.vatRate != null ? `${num(l.vatRate)}% · ` : ''}${num(l.vat)}`) : null}
+          {l.total != null ? pair(t.total, `${money(l.total, cur)} ${t.withVat}`) : null}
+          {pair(t.weight, (l.kg != null ? `${num(l.kg)} kg${l.perKg != null && !withParts ? ` · ${num(l.perKg, 3)} ${t.perKg.toLowerCase()}` : ''}` : t.noWeight) + withParts)}
+          {l.date || l.warehouse ? pair(a.doctype === 'Purchase Order' ? t.requiredBy : t.delivery, [l.date ? day(l.date) : '', l.warehouse].filter(Boolean).join(' · ')) : null}
+          {l.inStock != null ? pair(t.inStock, `${num(l.inStock)} ${l.stockUom}`.trim()) : null}
+          {l.cost != null ? pair(t.cost, `${num(l.cost)}${l.profit != null ? ` · ${t.profit} ${num(l.profit)}${l.margin != null ? ` (${num(l.margin, 1)}%)` : ''}` : ''}`) : null}
+          {l.lastBuy != null ? pair(t.lastBuy, num(l.lastBuy)) : null}
+          {l.done != null ? pair(a.doctype === 'Purchase Order' ? t.received : t.delivered, `${num(l.done)} / ${num(l.qty)} ${l.uom}`.trim()) : null}
+          {l.quotation ? pair(t.fromQuotation, l.quotation) : null}
+        </View>
+        );
+      })}
+      <Text style={[styles.hint, dir]}>{t.perKgHint}</Text>
+    </View>
+  );
 }
 
 // Cost calculator: looked up when the popup opens; each QCC opens in ERP (the browser, like Payment history).
@@ -438,6 +554,7 @@ const styles = StyleSheet.create({
   ref: {color: BRAND.muted, fontSize: 12, marginTop: 2, marginBottom: 4},
   row: {flexDirection: 'row', gap: 8, marginTop: 4},
   label: {color: BRAND.muted, width: 96, fontSize: 13},
+  itemLabel: {color: BRAND.muted, width: 96, fontSize: 12},
   value: {flex: 1, color: BRAND.text, fontSize: 13},
   red: {color: BRAND.danger, fontWeight: '600'},
   chips: {flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10},
@@ -473,5 +590,10 @@ const styles = StyleSheet.create({
   perKg: {color: BRAND.accent, fontWeight: '700', fontSize: 14},
   lineMeta: {color: BRAND.sub, fontSize: 12, marginTop: 2},
   hint: {color: BRAND.muted, fontSize: 12, marginTop: 10},
+  groupTitle: {color: BRAND.text, fontWeight: '700', fontSize: 13, marginTop: 12, marginBottom: 2},
+  groupRow: {flexDirection: 'row', gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: BRAND.line},
+  groupName: {flex: 1},
+  groupNums: {alignItems: 'flex-end'},
+  leftOut: {color: BRAND.danger, fontSize: 11, fontWeight: '600', marginTop: 2},
   receipt: {width: '100%', height: 420},
 });

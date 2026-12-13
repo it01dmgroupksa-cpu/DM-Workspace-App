@@ -11,6 +11,8 @@ import {
   docCostSheets,
   docActions,
   docFace,
+  docItems,
+  itemsView,
   docPdfUrl,
   docPayments,
   docPopups,
@@ -79,18 +81,18 @@ describe('document approval cards', () => {
     expect(face[1]).toEqual(['Total', '20,000.00 USD with VAT · ≈ 75,100.00 SAR']);
   });
 
-  it('says why an approved card can no longer be sent back', () => {
+  it('says why an approved card can no longer be rejected', () => {
     const face = docFace(order({state: 'Approved', rejectBlocked: 'delivered', actors: {}}));
-    expect(face[face.length - 1]).toEqual(['Send back', 'Not possible any more: already delivered']);
+    expect(face[face.length - 1]).toEqual(['Reject', 'Not possible any more: already delivered']);
     expect(docState(order({state: 'Approved', approvals: {ceo: {user: 'info@dm.sa', name: 'Samiulla'}}})).label).toBe('Approved by the CEO');
-    expect(docState(order({state: 'Sent Back by CEO'}))).toEqual({label: 'Sent back by the CEO', tone: 'no'});
+    expect(docState(order({state: 'Sent Back by CEO'}))).toEqual({label: 'Rejected by the CEO', tone: 'no'});
   });
 
-  it('a sent-back order names its copy, and the copy says what it replaces', () => {
+  it('an order the CEO rejected after approval names its copy, and the copy says what it replaces', () => {
     const approvals = {sentBack: {user: 'info@dm.sa', name: 'Samiulla'}, sentBackOn: '2026-12-03 10:00:00'};
     const old = docFace(order({state: 'Sent Back by CEO', note: 'Wrong rate', sentBackAs: 'SO-DM-2026-19483-1', approvals}));
     expect(old.slice(-3)).toEqual([
-      ['Sent back by', 'Samiulla · 3 Dec 10:00'],
+      ['Rejected by', 'Samiulla · 3 Dec 10:00'],
       ['Reason', 'Wrong rate'],
       ['Now', 'SO-DM-2026-19483-1, waiting for approval again'],
     ]);
@@ -150,6 +152,66 @@ describe('document approval cards', () => {
     await expect(docCostSheets(order())).resolves.toEqual({quotations: [], sheets: []});
     expect(mockErpCall).toHaveBeenCalledTimes(1); // no quotation: nothing more to ask
     expect(costSheetUrl('QCC-26-00286')).toBe('https://dmgroup.frappe.cloud/app/quotation-cost-calculator/QCC-26-00286');
+  });
+
+  it("items show every line in full from ERP's item table", async () => {
+    // SO-DM-2026-19606's line as ERP has it (weight unit "Gram", as set on the item).
+    const row = {
+      item_code: '11009834', item_name: 'U-head Adj. Jack 760 mm - 8mm', description: '<div><p>U-head Adj. Jack 760 mm - 8mm</p></div>',
+      delivery_date: '2026-12-10', qty: 1509, uom: 'PCS', stock_uom: 'PCS', stock_qty: 1509, price_list_rate: 35, rate: 35,
+      amount: 52815, net_amount: 52815, tax_rate: 15, tax_amount: 7922.25, total_amount: 60737.25, valuation_rate: 22.32,
+      gross_profit: 19134.12, total_weight: 7092.3, weight_uom: 'Gram', warehouse: '31 DM STORE - DMG', actual_qty: 1029,
+      prevdoc_docname: 'Q-DM-2026-33102', delivered_qty: 0,
+    };
+    mockErpCall.mockResolvedValueOnce({message: {items: [row, {item_code: 'X', item_name: 'Fittings', qty: 2, uom: 'Box', stock_uom: 'PCS', stock_qty: 24, price_list_rate: 50, rate: 40, discount_percentage: 20, amount: 80, net_amount: 80, tax_rate: 15, tax_amount: 12, total_amount: 92, delivered_qty: 1}]}});
+    const v = await docItems(order());
+    expect(mockErpCall).toHaveBeenCalledWith('frappe.client.get', {doctype: 'Sales Order', name: 'SO-DM-2026-19483'}, 's1');
+    expect(v.lines[0]).toEqual({
+      code: '11009834', name: 'U-head Adj. Jack 760 mm - 8mm', brand: '', isSet: false, description: '', date: '2026-12-10', qty: 1509, uom: 'PCS',
+      stockQty: null, stockUom: 'PCS', listRate: null, discount: null, rate: 35, amount: 52815, vatRate: 15, vat: 7922.25,
+      total: 60737.25, kg: 7.0923, perKg: 7446.809, warehouse: '31 DM STORE - DMG', inStock: 1029, cost: 22.32,
+      profit: 19134.12, margin: 36.2, lastBuy: null, done: null, quotation: 'Q-DM-2026-33102',
+    });
+    expect(v.lines[1]).toMatchObject({stockQty: 24, listRate: 50, discount: 20, kg: null, perKg: null, cost: null, profit: null, done: 1});
+    expect(v).toMatchObject({amount: 52895, vat: 7934.25, total: 60829.25, kg: 7.09, weighed: 1, profit: 19134.12, margin: 36.2});
+    // A purchase order: required-by date, last purchase rate and received quantity.
+    const po = itemsView([{item_code: 'P', qty: 10, uom: 'Kg', rate: 5, amount: 50, schedule_date: '2026-12-20', last_purchase_rate: 4.5, received_qty: 4, total_weight: 10, weight_uom: 'Kg'}], 'Purchase Order');
+    expect(po.lines[0]).toMatchObject({date: '2026-12-20', lastBuy: 4.5, done: 4, perKg: 5, quotation: ''});
+    expect(po.profit).toBeNull();
+  });
+
+  it('items show the brand, each set with its parts, and sets + accessories totals with per kg', () => {
+    const AL = 'Aluminium Scaffolding';
+    const KF = 'Korean Frame';
+    const v = itemsView(
+      [
+        {item_code: '41000648', item_name: 'Aluminium Scaffolding 0.80 X 1.80', brand: AL, qty: 1, uom: 'SET', stock_uom: 'SET', net_amount: 7840, total_weight: 0},
+        {item_code: '41001108', item_name: 'Ladder Frame', brand: AL, qty: 4, uom: 'PCS', net_amount: 0, total_weight: 26, weight_uom: 'Kg'},
+        {item_code: '41001109', item_name: 'Span Frame', brand: AL, qty: 4, uom: 'PCS', net_amount: 0, total_weight: 21, weight_uom: 'Kg'},
+        {item_code: '11000068', item_name: 'DM - Korean Frame 2.0 MM Blue-Set', brand: KF, qty: 10, uom: 'SET', stock_uom: 'SET', net_amount: 2300, total_weight: 230, weight_uom: 'Kg'},
+        {item_code: '11000019', item_name: 'Base Jack 33 OD', brand: KF, qty: 20, uom: 'PCS', net_amount: 400, total_weight: 57.24, weight_uom: 'Kg'},
+        {item_code: '11000141', item_name: 'Walk Board Ordinary 1.00 MTR', brand: KF, qty: 10, uom: 'PCS', net_amount: 300, total_weight: 0},
+      ],
+      'Quotation',
+    );
+    expect(v.setOf).toEqual([0, 0, 0, 1, null, null]);
+    expect(v.sets.map(x => [x.name, x.parts, x.kg, x.perKg, x.kgPerSet, x.pricePerSet])).toEqual([
+      ['Aluminium Scaffolding 0.80 X 1.80', 2, 47, 166.809, 47, 7840],
+      ['DM - Korean Frame 2.0 MM Blue-Set', 0, 230, 10, 23, 230],
+    ]);
+    expect(v.brands.map(b => [b.brand, b.lines, b.sets, b.amount, b.kg, b.perKg, b.unweighed])).toEqual([
+      [AL, 3, 1, 7840, 47, 166.809, 0],
+      [KF, 3, 10, 3000, 287.24, 9.4, 1],
+    ]);
+    expect(v.totals).toEqual({
+      sets: {amount: 10140, kg: 277, perKg: 36.606, unweighed: 0},
+      accessories: {amount: 700, kg: 57.24, perKg: 6.988, unweighed: 1},
+      all: {amount: 10840, kg: 334.24, perKg: 31.534, unweighed: 1},
+    });
+    expect(v.lines[1].perKg).toBeNull(); // an unpriced part has no per kg of its own
+    const plain = itemsView([{item_code: 'T', brand: 'Cuplock Scaffolding', qty: 2, uom: 'PCS', net_amount: 64, total_weight: 13, weight_uom: 'Kg'}], 'Quotation');
+    expect(plain.totals).toBeNull();
+    expect(plain.brands[0]).toMatchObject({brand: 'Cuplock Scaffolding', perKg: 4.923});
   });
 
   it('offers the cost calculator, receivable and payments on sales orders and quotations only', () => {
