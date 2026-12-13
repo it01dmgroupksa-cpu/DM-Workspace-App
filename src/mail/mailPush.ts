@@ -1,5 +1,7 @@
 import {useEffect} from 'react';
+import {AppState} from 'react-native';
 import * as Notifications from 'expo-notifications';
+import {warmMailSession} from './mailAuth';
 import {navigationRef} from '../messenger/navigation';
 import {mailLinkFromPush, mailLinkUrl, type MailTarget} from './mailLinks';
 
@@ -24,6 +26,7 @@ export function openMailLink(target: MailTarget): boolean {
 }
 // The app's NavigationContainer calls this when it is ready (with Messenger's).
 export function mailNavigationReady() {
+  warmMailSession();
   const link = waiting;
   waiting = null;
   if (!link || !mailReachable()) return;
@@ -44,6 +47,13 @@ export function useMailPush() {
     }
     Notifications.getLastNotificationResponseAsync().then(handle, () => {});
     const sub = Notifications.addNotificationResponseReceivedListener(handle);
-    return () => sub.remove();
+    // Back in the app: Mail's session is checked ahead, so Open Mail need not wait for it.
+    const active = AppState.addEventListener('change', state => {
+      if (state === 'active') warmMailSession();
+    });
+    return () => {
+      sub.remove();
+      active.remove();
+    };
   }, []);
 }

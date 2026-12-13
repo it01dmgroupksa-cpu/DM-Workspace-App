@@ -24,6 +24,7 @@ jest.mock('../src/messenger/navigation', () => ({openChat: jest.fn(() => true)})
 import MailScreen from '../src/mail/MailScreen';
 import {openMailFile} from '../src/mail/mailFiles';
 import {setMailBadge} from '../src/mail/mailBadge';
+import {resetMailWarmth, warmMailSession} from '../src/mail/mailAuth';
 
 const store: Map<string, string> = (SecureStore as any).__store;
 const NOW = Date.now();
@@ -31,6 +32,7 @@ let whoami: (sid: string) => {status: number; body: any};
 
 beforeEach(() => {
   store.clear();
+  resetMailWarmth();
   whoami = sid => (sid === 'good' ? {status: 200, body: {message: 'sara@dmgroupksa.com'}} : {status: 403, body: {}});
   (global as any).fetch = jest.fn(async (_url: any, init: any) => {
     const {status, body} = whoami(JSON.parse(init.body).sid);
@@ -67,6 +69,16 @@ it('with no Mail session it asks for the password, once, saying for how long Mai
   const {tree} = await mount();
   expect(webOf(tree)).toBeUndefined();
   expect(texts(tree)).toContain('stays signed in for 30 days');
+});
+
+it('a session checked a moment ago (at app start, or on the way back) opens /mail without asking ERP again', async () => {
+  store.set('mail.session', JSON.stringify({sid: 'good', user: 'sara@dmgroupksa.com', signedInAt: NOW - 86_400_000}));
+  await warmMailSession();
+  const fetches = () => ((global as any).fetch as jest.Mock).mock.calls.length;
+  expect(fetches()).toBe(1);
+  const {tree} = await mount();
+  expect(webOf(tree).props.source).toEqual({uri: 'https://dmgroup.frappe.cloud/mail'});
+  expect(fetches()).toBe(1);
 });
 
 it('a month-old session is forgotten and the form says why', async () => {
