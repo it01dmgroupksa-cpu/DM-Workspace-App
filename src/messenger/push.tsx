@@ -29,6 +29,7 @@ import {callKit, type CallKitAction} from './callKit';
 import {takeCallKitActions, takeCallLinks} from './callEntry';
 import {thisDevice} from './device';
 import {updateInfo} from './appUpdate';
+import {setChatBadge} from '../mail/mailBadge';
 import {installedApp, versionLabel} from './appInstaller';
 import {onNativeHangUp} from './nativeCalls';
 import {DeviceEventEmitter} from 'react-native';
@@ -92,18 +93,11 @@ Notifications.setNotificationHandler({
   },
 });
 
-// The number on the app icon: the Chats tab's unread count (chats not muted or archived).
-// Set whenever it changes and when the app leaves the screen; while the app is closed the
-// panel's message pushes carry it (iPhone; an Android launcher shows what it supports).
-let badgeShown: number | null = null;
-function setBadge(count: number) {
-  const n = Math.max(0, Math.floor(count) || 0);
-  if (n === badgeShown) return;
-  badgeShown = n;
-  Notifications.setBadgeCountAsync(n).catch(() => {
-    badgeShown = null; // try again next time
-  });
-}
+// The number on the app icon: the Chats tab's unread count (chats not muted or archived),
+// plus Durar Mail's unread Inbox (src/mail/mailBadge.ts adds the two). Set whenever it
+// changes and when the app leaves the screen; while the app is closed the panel's message
+// pushes carry it (iPhone; an Android launcher shows what it supports).
+const setBadge = (count: number) => setChatBadge(count);
 // The count once the app knows it: not from the phone's saved copy before the server answered
 // (the pushes' number is newer then).
 function knownUnread(messenger: Messenger) {
