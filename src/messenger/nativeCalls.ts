@@ -52,6 +52,9 @@ type Native = {
   signedOut?(): void;
   sealText?(text: string): Promise<string | null>;
   openText?(stored: string): Promise<string | null>;
+  // From versionCode 4 builds made after 2026-12-13: chat pushes kept while the app wasn't on screen (PushInbox.kt).
+  pushInbox?(): Promise<string[] | null>;
+  dropPushInbox?(ids: string[]): void;
 };
 
 // What the call check (DiagnosticsScreen) shows, from DmCallsModule.diagnostics.
@@ -182,7 +185,10 @@ export const nativeCalls = {
     else safely(n => n.watchProximity?.(on));
   },
   // Signed out: the app's own chat notifications and the chats' shortcuts go too.
-  signedOut: () => safely(n => n.signedOut?.()),
+  signedOut: () => {
+    if (Platform.OS === 'ios') callKit.clearPushInbox(); // the kept chat pushes (PushInbox.swift)
+    safely(n => n.signedOut?.());
+  },
   // The server's clock minus this phone's: late call rings are judged by it.
   setClockOffset: (ms: number) => {
     safely(n => n.setClockOffset?.(ms));
@@ -225,6 +231,24 @@ export const nativeCalls = {
       return native?.openText ? await native.openText(stored) : null;
     } catch {
       return null;
+    }
+  },
+  // Chat pushes kept while the app wasn't on screen: Android's push service (PushInbox.kt) or
+  // the iPhone's notification extension (PushInbox.swift). null on builds without them.
+  pushInbox: async (): Promise<string[] | null> => {
+    if (Platform.OS === 'ios') return callKit.pushInbox();
+    try {
+      return native?.pushInbox ? await native.pushInbox() : null;
+    } catch {
+      return null;
+    }
+  },
+  dropPushInbox: (ids: string[]) => {
+    if (Platform.OS === 'ios') return callKit.dropPushInbox(ids);
+    try {
+      native?.dropPushInbox?.(ids);
+    } catch {
+      /* kept: dropped after 7 days anyway */
     }
   },
   batteryExempt: async () => {

@@ -107,6 +107,47 @@ export function seedPush(seed: (m: Message) => void, data: any) {
   }
 }
 
+// The chat pushes the Android app kept while it wasn't on screen (PushInbox.kt, builds from
+// 2026-12-13): each is a push's data as JSON. null or a failure (older builds, iPhones): none.
+type InboxRead = () => Promise<string[] | null>;
+async function inboxMessages(read: InboxRead): Promise<Message[]> {
+  const out: Message[] = [];
+  for (const raw of (await read()) || []) {
+    try {
+      const m = messageOf(JSON.parse(raw));
+      if (m) out.push(m);
+    } catch {
+      /* one unreadable entry: skipped */
+    }
+  }
+  return out;
+}
+// Kept pushes go into their chats like the tray's notifications (seeded: shown, not saved),
+// also when the notification was swiped away or the phone is offline now.
+export async function seedInbox(seed: (m: Message) => void, read: InboxRead) {
+  try {
+    for (const m of await inboxMessages(read)) seed(m);
+  } catch {
+    /* best effort */
+  }
+}
+// After a catch-up: the kept pushes whose message the phone now has from the panel itself (in
+// its chat, not only seeded) are forgotten. The rest stay (up to 500, 7 days: PushInbox.kt).
+export async function settleInbox(
+  threads: Map<string, {list: Message[]}>,
+  read: InboxRead,
+  drop: (ids: string[]) => void,
+) {
+  try {
+    const done = (await inboxMessages(read))
+      .filter(m => threads.get(m.conversationId)?.list.some(x => x.id === m.id && !x.seeded))
+      .map(m => m.id);
+    if (done.length) drop(done);
+  } catch {
+    /* best effort */
+  }
+}
+
 // Every message notification in the tray that carries its message: on app start and each
 // return to the foreground. Android may hand the push's data back as a JSON string under body.
 export async function seedTray(seed: (m: Message) => void) {

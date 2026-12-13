@@ -18,6 +18,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableArray
 
 /**
  * The JavaScript call screen's handle on Android's calling features (src/messenger/
@@ -193,10 +194,44 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
     promise.resolve(SecureBox.open(stored))
   }
 
-  // Signing out: chat notifications and the chats' shortcuts go (ChatNotifications).
+  // Signing out: chat notifications, the chats' shortcuts (ChatNotifications) and the kept
+  // pushes (PushInbox) go.
   @ReactMethod
   fun signedOut() {
     ChatNotifications.signedOut(context)
+    try {
+      PushInbox.clear(context)
+    } catch (e: Exception) {
+      Telemetry.problem("push inbox clear failed", e)
+    }
+  }
+
+  // Chat pushes kept while the app wasn't on screen (PushInbox), each as the push's data in
+  // JSON; off the JS thread (Keystore). null when they can't be read.
+  @ReactMethod
+  fun pushInbox(promise: Promise) {
+    Thread {
+      try {
+        val out = Arguments.createArray()
+        PushInbox.pushes(context).forEach { out.pushString(it) }
+        promise.resolve(out)
+      } catch (e: Exception) {
+        promise.resolve(null)
+      }
+    }.start()
+  }
+
+  // Kept pushes whose message the app now has from the panel.
+  @ReactMethod
+  fun dropPushInbox(ids: ReadableArray) {
+    val set = (0 until ids.size()).mapNotNull { ids.getString(it) }.toSet()
+    Thread {
+      try {
+        PushInbox.drop(context, set)
+      } catch (e: Exception) {
+        Telemetry.problem("push inbox drop failed", e)
+      }
+    }.start()
   }
 
   // Video calls shrink into a floating window when the person leaves the app.

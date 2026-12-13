@@ -11,8 +11,10 @@ import {
   dismissCallNotifications,
   dismissChatNotifications,
   dismissReadChats,
+  seedInbox,
   seedPush,
   seedTray,
+  settleInbox,
 } from './notify';
 import {
   MESSAGE_CATEGORY,
@@ -405,6 +407,8 @@ export function PushBridge() {
     // notifications of the chat on screen and of chats read meanwhile (on another
     // device), once the catch-up has the real unread counts.
     const clean = () => {
+      // Kept pushes the panel's copy has caught up with are no longer needed (after the catch-up).
+      void settleInbox(messenger.threads, nativeCalls.pushInbox, nativeCalls.dropPushInbox);
       dismissCallNotifications(
         undefined,
         new Set([...messenger.liveCalls.values()].map(c => c.id)),
@@ -420,6 +424,7 @@ export function PushBridge() {
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') {
         void seedTray(messenger.seed);
+        void seedInbox(messenger.seed, nativeCalls.pushInbox);
         setTimeout(clean, 3000); // after the catch-up
       }
       // Leaving the app: the icon shows what is unread right now.
@@ -446,7 +451,10 @@ export function PushBridge() {
   // At start, once the chats saved on the phone are back (a chat not there yet is skipped).
   const ready = messenger.state.ready;
   useEffect(() => {
-    if (ready) void seedTray(messenger.seed);
+    if (ready) {
+      void seedTray(messenger.seed);
+      void seedInbox(messenger.seed, nativeCalls.pushInbox);
+    }
   }, [ready, messenger]);
 
   // The app icon follows the unread count: a message arriving, a chat read here or on

@@ -19,6 +19,8 @@
 		A26ED3BD72A29C8A37934749 /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07A78174D314C65143C7AC8E /* ExpoModulesProvider.swift */; };
 		CD72C1D971DD429EAFB6E8D5 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BA478DE63A64B9F87889648 /* ShareViewController.swift */; };
 		DA0000000000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0000000000000000000002 /* AppDelegate.swift */; };
+		1544A83594FF0C85CE225387 /* DurarNotify.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 193D518A1E8979C93E0E02C4 /* DurarNotify.appex */; };
+		4900A089C864CF230F5EF789 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7034DC32E648B5D3D7D089C /* NotificationService.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -36,6 +38,13 @@
 			remoteGlobalIDString = 2C948DC4515A4796A2E46784;
 			remoteInfo = DurarShare;
 		};
+		85F63D25A388B55DD102CE28 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = FABC4C471CCB129ECA6011D1;
+			remoteInfo = DurarNotify;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -46,6 +55,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				23238D76125D4840AAE56119 /* DurarShare.appex in Embed Foundation Extensions */,
+				1544A83594FF0C85CE225387 /* DurarNotify.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -76,6 +86,10 @@
 		D5A2E0B1C3F44E1A9B7C6D01 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		DA0000000000000000000002 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = DMWorkspaceApp/AppDelegate.swift; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		193D518A1E8979C93E0E02C4 /* DurarNotify.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; name = DurarNotify.appex; path = DurarNotify.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B7034DC32E648B5D3D7D089C /* NotificationService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		85F16641AC3B0BE044A98F8C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		2E8EC0B2C0CAE20430ABC7F5 /* DurarNotify.entitlements */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = text.plist.entitlements; name = DurarNotify.entitlements; path = DurarNotify.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -99,6 +113,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				0C80B921A6F3F58F76C31292 /* libPods-DMWorkspaceApp.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FE994668A825864860EF9B87 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -188,6 +209,7 @@
 				BBD78D7AC51CEA395F1C20DB /* Pods */,
 				0FBAA0AB7059B253709B4A60 /* ExpoModulesProviders */,
 				B4A69D9DA32B42368160D39D /* DurarShare */,
+				DC0821BD9DB2E260D318364B /* DurarNotify */,
 			);
 			indentWidth = 2;
 			sourceTree = "<group>";
@@ -200,6 +222,7 @@
 				13B07F961A680F5B00A75B9A /* DMWorkspaceApp.app */,
 				00E356EE1AD99517003FC87E /* DMWorkspaceAppTests.xctest */,
 				45D58D94EDE347E8BF930FCE /* DurarShare.appex */,
+				193D518A1E8979C93E0E02C4 /* DurarNotify.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -224,6 +247,17 @@
 				89C6BE57DB24E9ADA2F236DE /* Pods-DMWorkspaceApp-DMWorkspaceAppTests.release.xcconfig */,
 			);
 			path = Pods;
+			sourceTree = "<group>";
+		};
+		DC0821BD9DB2E260D318364B /* DurarNotify */ = {
+			isa = PBXGroup;
+			children = (
+				B7034DC32E648B5D3D7D089C /* NotificationService.swift */,
+				85F16641AC3B0BE044A98F8C /* Info.plist */,
+				2E8EC0B2C0CAE20430ABC7F5 /* DurarNotify.entitlements */,
+			);
+			name = DurarNotify;
+			path = DurarNotify;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -269,6 +303,7 @@
 			);
 			dependencies = (
 				449BFEA6224D4A1AB13DD575 /* PBXTargetDependency */,
+				1B2509724827ED726E09865D /* PBXTargetDependency */,
 			);
 			name = DMWorkspaceApp;
 			productName = DMWorkspaceApp;
@@ -292,6 +327,23 @@
 			productReference = 45D58D94EDE347E8BF930FCE /* DurarShare.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		FABC4C471CCB129ECA6011D1 /* DurarNotify */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 04E4F753758BDF104BF6A7D1 /* Build configuration list for PBXNativeTarget "DurarNotify" */;
+			buildPhases = (
+				101CCA7198A7EA42E7176243 /* Sources */,
+				4E75E990C5E9939C4054F66C /* Resources */,
+				FE994668A825864860EF9B87 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DurarNotify;
+			productName = DurarNotify;
+			productReference = 193D518A1E8979C93E0E02C4 /* DurarNotify.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -308,6 +360,10 @@
 						LastSwiftMigration = 1120;
 					};
 					2C948DC4515A4796A2E46784 = {
+						CreatedOnToolsVersion = 16.0;
+						DevelopmentTeam = Q48Q342BWL;
+					};
+					FABC4C471CCB129ECA6011D1 = {
 						CreatedOnToolsVersion = 16.0;
 						DevelopmentTeam = Q48Q342BWL;
 					};
@@ -329,6 +385,7 @@
 				13B07F861A680F5B00A75B9A /* DMWorkspaceApp */,
 				00E356ED1AD99517003FC87E /* DMWorkspaceAppTests */,
 				2C948DC4515A4796A2E46784 /* DurarShare */,
+				FABC4C471CCB129ECA6011D1 /* DurarNotify */,
 			);
 		};
 /* End PBXProject section */
@@ -353,6 +410,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		1C3C7325868141D7AF1DC83D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4E75E990C5E9939C4054F66C /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -567,6 +631,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		101CCA7198A7EA42E7176243 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4900A089C864CF230F5EF789 /* NotificationService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -579,6 +651,11 @@
 			isa = PBXTargetDependency;
 			target = 2C948DC4515A4796A2E46784 /* DurarShare */;
 			targetProxy = E91914D2C1B344E49D88A1C6 /* PBXContainerItemProxy */;
+		};
+		1B2509724827ED726E09865D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = FABC4C471CCB129ECA6011D1 /* DurarNotify */;
+			targetProxy = 85F63D25A388B55DD102CE28 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -909,6 +986,63 @@
 			};
 			name = Release;
 		};
+		73F33BA96A235258B0182822 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = DurarNotify/DurarNotify.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2026120901;
+				DEVELOPMENT_TEAM = Q48Q342BWL;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DurarNotify/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.2;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
+				PRODUCT_BUNDLE_IDENTIFIER = com.dmworkspaceapp.notify;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		45154A0A976F92EF364167AC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = DurarNotify/DurarNotify.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2026120901;
+				DEVELOPMENT_TEAM = Q48Q342BWL;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DurarNotify/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.2;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				PRODUCT_BUNDLE_IDENTIFIER = com.dmworkspaceapp.notify;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -944,6 +1078,15 @@
 			buildConfigurations = (
 				83CBBA201A601CBA00E9B192 /* Debug */,
 				83CBBA211A601CBA00E9B192 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		04E4F753758BDF104BF6A7D1 /* Build configuration list for PBXNativeTarget "DurarNotify" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				73F33BA96A235258B0182822 /* Debug */,
+				45154A0A976F92EF364167AC /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
