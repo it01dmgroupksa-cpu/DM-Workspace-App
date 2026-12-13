@@ -96,4 +96,14 @@ describe("Durar Mail's messages to the app", () => {
     expect(parseMailMessage('not json')).toBeNull();
     expect(parseMailMessage('null')).toBeNull();
   });
+  it("chat: a contact card's Chat or Call names an ERP user; anything odd is dropped", () => {
+    expect(m({type: 'durar-mail-chat', user: 'omar@dmgroupksa.com', call: null})).toEqual({type: 'chat', user: 'omar@dmgroupksa.com', call: null});
+    expect(m({type: 'durar-mail-chat', user: 'omar@dmgroupksa.com', call: 'video'})).toEqual({type: 'chat', user: 'omar@dmgroupksa.com', call: 'video'});
+    expect(m({type: 'durar-mail-chat', user: 'omar@dmgroupksa.com', call: 'fax'})).toEqual({type: 'chat', user: 'omar@dmgroupksa.com', call: null});
+    expect(m({type: 'durar-mail-chat', user: ''})).toBeNull();
+    expect(m({type: 'durar-mail-chat', user: 'a b'})).toBeNull();
+    expect(m({type: 'durar-mail-chat', user: '<script>'})).toBeNull();
+    expect(m({type: 'durar-mail-chat', user: 'x'.repeat(141)})).toBeNull();
+    expect(m({type: 'durar-mail-chat', user: 7})).toBeNull();
+  });
 });

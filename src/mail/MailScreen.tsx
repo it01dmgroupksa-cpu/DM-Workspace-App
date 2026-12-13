@@ -32,12 +32,15 @@ import {
 } from './mailAuth';
 import {setMailBadge} from './mailBadge';
 import {openMailFile} from './mailFiles';
+import {useMaybeMessenger} from '../messenger/store';
+import {openChat} from '../messenger/navigation';
 
 // Durar Mail in the app: ERP's /mail page (the Mail block's phone layout) in a WebView,
 // signed in with Mail's own 30-day ERP session (mailAuth.ts). Android's Back steps back
 // inside Mail (message → list) before it leaves; attachments open in the phone's viewer;
 // other links open outside the app; the unread count goes on the app icon; a mail
-// notification opens its message (route param `link`, a /mail#open=… address).
+// notification opens its message (route param `link`, a /mail#open=… address); a contact
+// card's Chat or Call opens that person's chat in Messenger (the call buttons are there).
 
 const BLUE = '#103BA9';
 const GREY = '#F3F4F6';
@@ -59,6 +62,7 @@ const TEXT = {
     loading: 'Opening Durar Mail…',
     missing: 'Enter your username and password.',
     file: "Couldn't open the file",
+    chat: "Couldn't open the chat",
   },
   ar: {
     title: 'بريد درر',
@@ -74,6 +78,7 @@ const TEXT = {
     loading: 'جارٍ فتح بريد درر…',
     missing: 'أدخل اسم المستخدم وكلمة المرور.',
     file: 'تعذّر فتح الملف',
+    chat: 'تعذّر فتح المحادثة',
   },
 };
 
@@ -235,6 +240,20 @@ export default function MailScreen({navigation, route}: {navigation: any; route:
     [t.file],
   );
 
+  // Messenger has its own sign-in: signed out, the Messenger screen asks for it first.
+  const messenger = useMaybeMessenger();
+  const openPersonChat = useCallback(
+    async (user: string) => {
+      if (!messenger) return navigation.navigate('Messenger');
+      try {
+        openChat(await messenger.openDirect(user));
+      } catch (error: any) {
+        Alert.alert(t.chat, String(error?.message || ''));
+      }
+    },
+    [messenger, navigation, t.chat],
+  );
+
   const onMessage = (event: WebViewMessageEvent) => {
     const message = parseMailMessage(event.nativeEvent.data);
     if (!message) return;
@@ -245,6 +264,7 @@ export default function MailScreen({navigation, route}: {navigation: any; route:
     else if (message.type === 'close') navigation.goBack();
     else if (message.type === 'guest') signedOut();
     else if (message.type === 'error') setReady(true);
+    else if (message.type === 'chat') void openPersonChat(message.user);
   };
 
   // Where a navigation may go (mailLinks.navDecision).

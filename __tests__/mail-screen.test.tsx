@@ -16,6 +16,10 @@ jest.mock('../src/biometric', () => ({
 }));
 jest.mock('../src/mail/mailFiles', () => ({openMailFile: jest.fn(async () => undefined)}));
 jest.mock('../src/mail/mailBadge', () => ({setMailBadge: jest.fn()}));
+// A contact card's Chat: Messenger's store and navigation (signed in here, with a direct chat to open).
+const mockOpenDirect = jest.fn(async (user: string) => `direct:${user}`);
+jest.mock('../src/messenger/store', () => ({useMaybeMessenger: () => ({openDirect: mockOpenDirect})}));
+jest.mock('../src/messenger/navigation', () => ({openChat: jest.fn(() => true)}));
 
 import MailScreen from '../src/mail/MailScreen';
 import {openMailFile} from '../src/mail/mailFiles';
@@ -91,6 +95,12 @@ it('a live session opens /mail with the cookies; a notification link opens its m
     web.props.onMessage({nativeEvent: {data: JSON.stringify({type: 'durar-mail-unread', count: 4})}});
   });
   expect(setMailBadge).toHaveBeenCalledWith(4);
+  // a contact card's Chat opens that person's direct chat in Messenger
+  await act(async () => {
+    web.props.onMessage({nativeEvent: {data: JSON.stringify({type: 'durar-mail-chat', user: 'omar@dmgroupksa.com', call: 'voice'})}});
+  });
+  expect(mockOpenDirect).toHaveBeenCalledWith('omar@dmgroupksa.com');
+  expect(require('../src/messenger/navigation').openChat).toHaveBeenCalledWith('direct:omar@dmgroupksa.com');
   await act(async () => {
     web.props.onMessage({nativeEvent: {data: JSON.stringify({type: 'durar-mail-close'})}});
   });

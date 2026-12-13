@@ -6,8 +6,9 @@
 //  - the page posts the app JSON messages: durar-mail-unread {count}, durar-mail-depth
 //    {depth} (open levels, for Android's Back), durar-mail-file {url, name} (an attachment
 //    to open in the phone's viewer), durar-mail-ready, durar-mail-error {message} and
-//    durar-mail-close (leave Mail). The app's own injected script adds durar-mail-guest
-//    (ERP showed the page signed out).
+//    durar-mail-close (leave Mail), durar-mail-chat {user, call} (a contact card's Chat or
+//    Call: open that person's chat in Messenger). The app's own injected script adds
+//    durar-mail-guest (ERP showed the page signed out).
 
 export const MAIL_ORIGIN = 'https://dmgroup.frappe.cloud';
 export const MAIL_URL = `${MAIL_ORIGIN}/mail`;
@@ -68,7 +69,11 @@ export type MailMessage =
   | {type: 'ready'}
   | {type: 'close'}
   | {type: 'guest'}
-  | {type: 'error'; message: string};
+  | {type: 'error'; message: string}
+  | {type: 'chat'; user: string; call: 'voice' | 'video' | null};
+
+// An ERP user id as the Mail block checks it (47b-people.js): no spaces, quotes or angle brackets.
+const ERP_USER = /^[^\s<>"'`]{1,140}$/;
 
 const whole = (n: unknown, max: number) =>
   typeof n === 'number' && Number.isFinite(n) ? Math.min(max, Math.max(0, Math.floor(n))) : null;
@@ -110,6 +115,11 @@ export function parseMailMessage(raw: string): MailMessage | null {
       return {type: 'guest'};
     case 'durar-mail-error':
       return {type: 'error', message: String(data.message ?? '').slice(0, 300)};
+    case 'durar-mail-chat': {
+      if (typeof data.user !== 'string' || !ERP_USER.test(data.user)) return null;
+      const call = data.call === 'voice' || data.call === 'video' ? data.call : null;
+      return {type: 'chat', user: data.user, call};
+    }
     default:
       return null;
   }
