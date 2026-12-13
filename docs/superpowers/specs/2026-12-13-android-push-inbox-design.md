@@ -32,3 +32,23 @@ not in this round.
 
 **Left to the builder.** Kotlin compile check here; on-device check after the user builds the
 APK: swipe a notification away, go offline, open the app, the message is in its chat.
+
+## iPhone (added 2026-12-13, user asked for it after the Android round)
+
+- **Panel:** message pushes to `ios` devices carry Expo `mutableContent: true` (APNs
+  `mutable-content: 1`). Builds without the extension show the notification as before.
+- **`ios/DurarNotify`** (Notification Service Extension, bundle `com.dmworkspaceapp.notify`,
+  app group `group.com.dmworkspaceapp`, same versions and team as DurarShare): saves
+  `{type, m}` of each chat push to `push-inbox/inbox.json` in the app group, then shows the
+  notification unchanged at once. Same rules as Android: dedup by id, ≤500, ≤7 days.
+- **Encryption:** the extension runs in its own process and can't use the app's Keychain
+  key (SecureBox), so the file relies on iOS Data Protection
+  (`completeFileProtectionUntilFirstUserAuthentication`); only the message is kept.
+- **App:** `PushInbox.swift` in the DmCallKit module (`pushInbox` async, `dropPushInbox`,
+  `clearPushInbox`), coordinated with the extension through `NSFileCoordinator`.
+  `nativeCalls.pushInbox/dropPushInbox` route to it on iOS; `signedOut` empties it. The same
+  `seedInbox` / `settleInbox` run on both platforms.
+- **Ships with** the next iOS native build from `main` (App Store). The first EAS build with
+  the new target must run interactively so EAS registers `com.dmworkspaceapp.notify` with the
+  App Group and makes its provisioning profile. Swift was not compiled here (Windows): the
+  EAS build is the compile check.

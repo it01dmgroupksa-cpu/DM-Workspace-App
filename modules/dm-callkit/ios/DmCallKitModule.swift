@@ -107,6 +107,19 @@ public class DmCallKitModule: Module {
       SharedInbox.take()
     }
 
+    // Chat pushes the notification extension kept (PushInbox.swift), off the JS thread.
+    AsyncFunction("pushInbox") { () -> [String] in
+      PushInbox.pushes()
+    }
+
+    Function("dropPushInbox") { (ids: [String]) in
+      PushInbox.drop(ids)
+    }
+
+    Function("clearPushInbox") {
+      PushInbox.clear()
+    }
+
     Function("setBeauty") { (on: Bool) in
       UserDefaults.standard.set(on, forKey: "dm.beauty")
     }
