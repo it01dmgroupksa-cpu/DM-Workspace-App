@@ -774,6 +774,67 @@ describe('the chat cache on the phone, in chunks', () => {
     expect(setItem).not.toHaveBeenCalled();
   });
 
+  it('changes to saved chunks asked for together read and write each chunk once', async () => {
+    const cache = createChatCache(ME, Infinity);
+    await save(cache, {c1: range('c1', 0, 250)});
+    setItem.mockClear();
+    // A catch-up full of edits, reactions and deletions for older history.
+    await Promise.all([
+      cache.patch('c1', {...message('c1', 10), body: 'edited 10'}),
+      cache.patch('c1', {...message('c1', 20), body: 'edited 20'}),
+      cache.unsave('c1', message('c1', 30)),
+      cache.patch('c1', {...message('c1', 10), body: 'edited again'}),
+      cache.patch('c1', {...message('c1', 150), body: 'edited 150'}),
+      cache.patch('c1', {...message('c1', 30), body: 'too late'}), // deleted for me first: stays out
+      cache.patch('c9', {...message('c9', 1), body: 'not saved'}),
+    ]);
+    expect(chunksWritten('c1')).toEqual(['thread.c1.0', 'thread.c1.1']);
+    expect(chunksWritten('c9')).toEqual([]);
+    const first: Message[] = await read('thread.c1.0');
+    expect(first.find(m => m.id === 'c1-m10')!.body).toBe('edited again');
+    expect(first.find(m => m.id === 'c1-m20')!.body).toBe('edited 20');
+    expect(ids(first)).toEqual(ids(range('c1', 0, 100)).filter(id => id !== 'c1-m30'));
+    expect((await read('thread.c1.1')).find((m: Message) => m.id === 'c1-m150').body).toBe('edited 150');
+  });
+
+  it('a change asked for after a save is written after it, never folded in before it', async () => {
+    const cache = createChatCache(ME, Infinity);
+    await save(cache, {c1: range('c1', 0, 250)});
+    const fresh = range('c1', 0, 250).map(m => (m.id === 'c1-m20' ? {...m, body: 'from the panel'} : m));
+    await Promise.all([
+      cache.patch('c1', {...message('c1', 10), body: 'edited 10'}),
+      save(cache, {c1: fresh}),
+      cache.patch('c1', {...message('c1', 20), body: 'edited after'}),
+    ]);
+    const first: Message[] = await read('thread.c1.0');
+    expect(first.find(m => m.id === 'c1-m20')!.body).toBe('edited after');
+  });
+
+  it('searching the phone reads saved chunks several at a time, newest first, each once', async () => {
+    await save(createChatCache(ME, Infinity), {c1: range('c1', 0, 1000), c2: range('c2', 0, 150)});
+    const cache = createChatCache(ME, Infinity);
+    await cache.load(); // holds only each chat's newest chunk
+    const multiGet = jest.spyOn(AsyncStorage, 'multiGet');
+    multiGet.mockClear();
+    const parts: Message[][] = [];
+    for await (const part of cache.allMessages()) parts.push(part);
+    expect(parts.map(p => p[0].id)).toEqual([
+      ...[9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map(i => `c1-m${i * 100}`),
+      'c2-m100',
+      'c2-m0',
+    ]);
+    // 10 chunks not held, read in 2 trips instead of 10.
+    expect(multiGet.mock.calls.length).toBeLessThanOrEqual(2);
+    // A search given up stops reading.
+    multiGet.mockClear();
+    let stop = false;
+    for await (const part of cache.allMessages(undefined, () => stop)) {
+      expect(part.length).toBeGreaterThan(0);
+      stop = true;
+    }
+    expect(multiGet).not.toHaveBeenCalled(); // the newest chunk is held; nothing more is read
+  });
+
   it('unsave of a chunk\'s last message: the manifest goes first, then the chunk', async () => {
     const cache = createChatCache(ME, Infinity);
     await save(cache, {c1: range('c1', 0, 101)}); // chunk 1 holds only m100
