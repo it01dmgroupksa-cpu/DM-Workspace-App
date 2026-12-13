@@ -22,8 +22,15 @@ export type DocLine = {
 type Person = {user: string; name: string} | null | undefined;
 export type DocumentApproval = {
   kind: 'document';
-  // 'Materials Service General Request Form': fleet's vehicle requests (GMR), on the vehicle card.
-  doctype: 'Sales Order' | 'Quotation' | 'Purchase Order' | 'Vehicle Expense Request' | 'Materials Service General Request Form';
+  // 'Materials Service General Request Form': fleet's vehicle requests (GMR) on the vehicle card; other
+  // GMRs, and credit note requests, are plain request cards (`request`) on today's ERP workflow.
+  doctype:
+    | 'Sales Order'
+    | 'Quotation'
+    | 'Purchase Order'
+    | 'Vehicle Expense Request'
+    | 'Materials Service General Request Form'
+    | 'Credit Note Request - Sales Return';
   name: string;
   state: string;
   company?: string | null;
@@ -63,6 +70,14 @@ export type DocumentApproval = {
     lastPaymentAmount?: number | null;
   } | null;
   vehicle?: {plate: string; category?: string | null; details?: string | null; invoiceNo?: string | null; receipt?: string | null} | null;
+  request?: {
+    type?: string | null;
+    subject?: string | null;
+    reference?: string | null;
+    reasons?: string | null;
+    details?: string | null;
+    attachment?: string | null;
+  } | null;
 };
 export type DocAction = 'Approve' | 'Reject' | 'CEO Reject';
 export type DocPopup = 'items' | 'account' | 'receivable' | 'pdf' | 'cost' | 'payments' | 'history' | 'details' | 'receipt';
@@ -71,7 +86,8 @@ export const isDocumentApproval = (a: unknown): a is DocumentApproval =>
 
 const T = {
   en: {
-    titles: {'Sales Order': 'Sales order', Quotation: 'Quotation', 'Purchase Order': 'Purchase order', 'Vehicle Expense Request': 'Vehicle expense', 'Materials Service General Request Form': 'Vehicle request'},
+    titles: {'Sales Order': 'Sales order', Quotation: 'Quotation', 'Purchase Order': 'Purchase order', 'Vehicle Expense Request': 'Vehicle expense', 'Materials Service General Request Form': 'Vehicle request', 'Credit Note Request - Sales Return': 'Credit note request'} as Record<string, string>,
+    generalRequest: 'General request',
     states: {
       'Pending Check': 'Waiting for the check',
       'Pending Division Approval': 'Waiting for approval',
@@ -80,8 +96,15 @@ const T = {
       ApprovedCeo: 'Approved by the CEO',
       Rejected: 'Rejected',
       'Sent Back by CEO': 'Rejected by the CEO',
+      'Pending First Approval': 'Waiting for the first approval',
+      'Pending Final Approval': 'Waiting for the final approval',
+      'Pending Approval by CEO': 'Waiting for the CEO',
+      'Pending Review': 'Under review',
+      'On-Hold': 'On hold',
+      cancelled: 'Cancelled',
     } as Record<string, string>,
     customer: 'Customer', supplier: 'Supplier', vehicle: 'Vehicle', amount: 'Amount', date: 'Date',
+    type: 'Type', request: 'Request', why: 'Why', forRef: 'For',
     total: 'Total', withVat: 'with VAT', weight: 'Weight', noWeights: 'No weights in ERP',
     weighed: (n: number, of: number) => `${n} of ${of} lines weighed`,
     terms: 'Terms', due: 'due', overdue: 'Overdue', checkedBy: 'Checked by', approvedBy: 'Approved by',
@@ -130,7 +153,8 @@ const T = {
     pdfFailed: "The PDF didn't open. Try again.",
   },
   ar: {
-    titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة', 'Materials Service General Request Form': 'طلب مركبة'},
+    titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة', 'Materials Service General Request Form': 'طلب مركبة', 'Credit Note Request - Sales Return': 'طلب إشعار دائن'} as Record<string, string>,
+    generalRequest: 'طلب عام',
     states: {
       'Pending Check': 'بانتظار التدقيق',
       'Pending Division Approval': 'بانتظار الموافقة',
@@ -139,8 +163,15 @@ const T = {
       ApprovedCeo: 'وافق الرئيس التنفيذي',
       Rejected: 'مرفوض',
       'Sent Back by CEO': 'رفضه الرئيس التنفيذي',
+      'Pending First Approval': 'بانتظار الموافقة الأولى',
+      'Pending Final Approval': 'بانتظار الموافقة النهائية',
+      'Pending Approval by CEO': 'بانتظار الرئيس التنفيذي',
+      'Pending Review': 'قيد المراجعة',
+      'On-Hold': 'معلّق',
+      cancelled: 'ملغى',
     } as Record<string, string>,
     customer: 'العميل', supplier: 'المورد', vehicle: 'المركبة', amount: 'المبلغ', date: 'التاريخ',
+    type: 'النوع', request: 'الطلب', why: 'السبب', forRef: 'المرجع',
     total: 'الإجمالي', withVat: 'شامل الضريبة', weight: 'الوزن', noWeights: 'لا أوزان في ERP',
     weighed: (n: number, of: number) => `${n} من ${of} بنود موزونة`,
     terms: 'الشروط', due: 'الاستحقاق', overdue: 'متأخر', checkedBy: 'دققه', approvedBy: 'وافق',
@@ -205,8 +236,15 @@ export const when = (iso?: string | null) => (iso ? `${day(iso)} ${iso.slice(11,
 export function docState(a: DocumentApproval, lang: Lang = 'en') {
   const t = T[lang];
   const key = a.state === 'Approved' && a.approvals?.ceo ? 'ApprovedCeo' : a.state;
-  const tone: 'ok' | 'no' | null = a.state === 'Approved' ? 'ok' : a.state === 'Rejected' || a.state === 'Sent Back by CEO' ? 'no' : null;
+  const tone: 'ok' | 'no' | null = a.state === 'Approved' ? 'ok' : ['Rejected', 'Sent Back by CEO', 'cancelled'].includes(a.state) ? 'no' : null;
   return {label: t.states[key] || a.state, tone};
+}
+
+// A GMR is a vehicle request on the vehicle card, otherwise a general request.
+export function docTitle(a: Pick<DocumentApproval, 'doctype' | 'vehicle'>, lang: Lang = 'en') {
+  const t = T[lang];
+  if (a.doctype === 'Materials Service General Request Form' && !a.vehicle) return t.generalRequest;
+  return t.titles[a.doctype] || a.doctype;
 }
 
 const ACTIONS: DocAction[] = ['Approve', 'Reject', 'CEO Reject'];
@@ -217,7 +255,11 @@ export const docActions = (a: DocumentApproval, user?: string | null): DocAction
 export const docPopups = (a: DocumentApproval): DocPopup[] =>
   a.vehicle
     ? (['details', 'receipt', 'history'] as DocPopup[]).filter(k => k !== 'receipt' || !!a.vehicle?.receipt)
-    : COST_DOCTYPES.includes(a.doctype)
+    : a.request
+      ? (['details', 'receipt', 'account', 'pdf', 'history'] as DocPopup[]).filter(
+          k => (k !== 'receipt' || !!a.request?.attachment) && (k !== 'account' || !!a.account),
+        )
+      : COST_DOCTYPES.includes(a.doctype)
       ? ['items', 'receivable', 'pdf', 'cost', 'payments'] // a customer's document: its receivable and payments
       : ['items', 'account', 'pdf', 'history'];
 
@@ -592,6 +634,16 @@ export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string
     rows.push([t.vehicle, [a.vehicle.plate, a.vehicle.category].filter(Boolean).join(' · ')]);
     rows.push([t.amount, money(a.total, a.currency)]);
     if (a.date) rows.push([t.date, day(a.date)]);
+  } else if (a.request) {
+    // A plain request card: a GMR on today's steps, or a credit note request.
+    const r = a.request;
+    if (r.type) rows.push([t.type, r.type]);
+    if (a.partyName) rows.push([t.customer, a.partyName]);
+    if (r.subject) rows.push([t.request, r.subject]);
+    rows.push([t.amount, money(a.total, a.currency)]);
+    if (r.reasons) rows.push([t.why, r.reasons]);
+    if (r.reference) rows.push([t.forRef, r.reference]);
+    if ((a.account?.overdue ?? 0) > 0) rows.push([t.overdue, money(a.account!.overdue, a.currency), true]);
   } else {
     rows.push([a.doctype === 'Purchase Order' ? t.supplier : t.customer, [a.partyName, a.division].filter(Boolean).join(' · ')]);
     const sar = a.currency && a.currency !== 'SAR' && a.baseTotal != null ? ` · ≈ ${money(a.baseTotal, 'SAR')}` : '';

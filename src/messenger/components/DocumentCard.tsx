@@ -31,6 +31,7 @@ import {
   docPdfUrl,
   docPopups,
   docState,
+  docTitle,
   documentText,
   money,
   num,
@@ -49,7 +50,7 @@ import {Pdf} from './MediaViewer';
 import {deviceLang} from '../../twoFactor';
 import type {Message} from '../types';
 
-// A Sales Order, Quotation, Purchase Order or vehicle expense card in its approvals group.
+// A Sales Order, Quotation, Purchase Order, vehicle, general request or credit note card in its approvals group.
 // Everyone in the group sees the face and can open the popups; only the people ERP names get
 // buttons (the CEO: Approve / Reject while it waits, "Reject approval" on an approved card).
 // The card updates by itself when ERP saves a decision (the panel republishes the message).
@@ -110,7 +111,7 @@ export function DocumentCard({m}: {m: Message}) {
     <View style={[styles.card, ar ? styles.rtl : styles.ltr]}>
       <View style={styles.head}>
         <Ionicons name={a.vehicle ? 'car' : 'document-text'} size={16} color={BRAND.accent} />
-        <Text style={[styles.title, dir]}>{t.titles[a.doctype] || a.doctype}</Text>
+        <Text style={[styles.title, dir]}>{docTitle(a, lang)}</Text>
         <Text style={[styles.badge, state.tone === 'ok' && styles.ok, state.tone === 'no' && styles.no]}>{state.label}</Text>
       </View>
       <Text style={[styles.ref, dir]}>
@@ -181,7 +182,7 @@ export function DocumentCard({m}: {m: Message}) {
         {popup === 'pdf' ? (
           <SafeAreaView style={styles.full}>
             <View style={styles.sheetHead}>
-              <Text style={[styles.sheetTitle, dir]}>{`${t.titles[a.doctype] || a.doctype} ${a.name}`}</Text>
+              <Text style={[styles.sheetTitle, dir]}>{`${docTitle(a, lang)} ${a.name}`}</Text>
               <Pressable onPress={closePopup} accessibilityLabel={t.close} hitSlop={10}>
                 <Ionicons name="close" size={24} color={BRAND.text} />
               </Pressable>
@@ -244,6 +245,13 @@ function PopupBody({kind, a, lang}: {kind: DocPopup; a: DocumentApproval; lang: 
         ))}
       </View>
     );
+  if (kind === 'details' && a.request)
+    return (
+      <View>
+        {pair(t.popups.details, a.request.details || '—')}
+        {pair(t.requestedBy, a.owner?.name || '')}
+      </View>
+    );
   if (kind === 'details')
     return (
       <View>
@@ -252,7 +260,7 @@ function PopupBody({kind, a, lang}: {kind: DocPopup; a: DocumentApproval; lang: 
         {pair(t.requestedBy, a.owner?.name || '')}
       </View>
     );
-  if (kind === 'receipt') return <Image source={{uri: receiptUrl(a.vehicle?.receipt)}} style={styles.receipt} resizeMode="contain" />;
+  if (kind === 'receipt') return <Image source={{uri: receiptUrl(a.vehicle?.receipt || a.request?.attachment)}} style={styles.receipt} resizeMode="contain" />;
   return null;
 }
 
