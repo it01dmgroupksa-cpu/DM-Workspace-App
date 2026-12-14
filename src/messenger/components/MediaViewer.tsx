@@ -26,7 +26,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import {scheduleOnRN} from 'react-native-worklets';
 import type {FileInfo, Message} from '../types';
-import {printFile, saveFile} from '../downloads';
+import {canShareFiles, printFile, saveFile, shareFile} from '../downloads';
 import {clock, dayLabel, personOf, time} from '../format';
 import {
   appendOlder,
@@ -41,24 +41,39 @@ import {
   type MediaFile,
 } from '../media';
 import {useMessenger} from '../store';
-import {dirStyle, mirror, t} from '../i18n';
+import {dirStyle, mirror, t, type StringKey} from '../i18n';
 
-// Saving or printing the open file, inside the app (downloads.ts), one at a time.
+// Sharing, saving or printing the open file, inside the app (downloads.ts), one at a time.
+type FileAction = 'share' | 'save' | 'print';
+const ACTION_LABEL: Record<FileAction, StringKey> = {share: 'viewer.share', save: 'viewer.download', print: 'viewer.print'};
 function FileActions({file}: {file: FileInfo}) {
-  const [busy, setBusy] = useState<'save' | 'print' | null>(null);
+  const [busy, setBusy] = useState<FileAction | null>(null);
   const video = /^video\//.test(file.mime || '');
-  async function run(kind: 'save' | 'print') {
+  async function run(kind: FileAction) {
     setBusy(kind);
     try {
-      await (kind === 'save' ? saveFile(file) : printFile(file));
+      await (kind === 'share' ? shareFile(file) : kind === 'save' ? saveFile(file) : printFile(file));
     } catch (error: any) {
-      Alert.alert(kind === 'save' ? t('viewer.download') : t('viewer.print'), error?.message || t('agent.try.again'));
+      Alert.alert(t(ACTION_LABEL[kind]), error?.message || t('agent.try.again'));
     } finally {
       setBusy(null);
     }
   }
   return (
     <>
+      {canShareFiles() ? (
+        <Pressable
+          onPress={() => run('share')}
+          disabled={!!busy}
+          accessibilityLabel={t('viewer.share')}
+          style={{padding: 8}}>
+          {busy === 'share' ? (
+            <ActivityIndicator color="#fff" />
+          ) : (
+            <Ionicons name="share-social-outline" size={22} color="#fff" />
+          )}
+        </Pressable>
+      ) : null}
       {!video ? (
         <Pressable
           onPress={() => run('print')}

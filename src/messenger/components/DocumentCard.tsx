@@ -48,7 +48,7 @@ import {
   type DocumentApproval,
 } from '../documents';
 import type {CostRow, EarlierRequest, Items, VehicleExpense, VehicleTotals} from '../documents';
-import {loadErpPdfViewer} from '../downloads';
+import {canShareFiles, dropErpPdf, loadErpPdfViewer, saveLocalPdf, shareLocal} from '../downloads';
 import {shareErpPdf} from '../whatsapp';
 import {Pdf} from './MediaViewer';
 import {deviceLang} from '../../twoFactor';
@@ -89,17 +89,25 @@ export function DocumentCard({m}: {m: Message}) {
   }
   // PDF: the sheet below holds Messenger's own PDF viewer (as for a PDF sent in a chat) with ERP's PDF
   // in it, on Android and iPhone alike; nothing goes to another app or the phone's files.
-  const [pdfPage, setPdfPage] = useState<{html: string; baseUrl: string; file: string} | null>(null);
-  const sharePdf = () => {
-    if (!pdfPage) return;
-    shareErpPdf(pdfPage.file, `${a.name}.pdf`).then(
-      shared => !shared && Alert.alert(t.notDone, t.shareFailed),
-      (e: any) => {
-        logError('pdf', e, {doctype: a.doctype, name: a.name, share: true});
-        Alert.alert(t.notDone, t.shareFailed);
-      },
-    );
-  };
+  const [pdfPage, setPdfPage] = useState<{html: string; baseUrl: string; path: string} | null>(null);
+  // Share and Download in the PDF viewer's header: the PDF already on the phone (loadErpPdfViewer).
+  // Share is Android's or iPhone's share sheet; an Android build without it (before 1.4) sends to WhatsApp.
+  const [fileBusy, setFileBusy] = useState<'share' | 'save' | null>(null);
+  async function fileAction(kind: 'share' | 'save') {
+    if (!pdfPage || fileBusy) return;
+    setFileBusy(kind);
+    try {
+      const name = `${a.name}.pdf`;
+      if (kind === 'save') await saveLocalPdf(pdfPage.path, name);
+      else if (canShareFiles()) await shareLocal(pdfPage.path, 'application/pdf', name);
+      else if (!(await shareErpPdf(pdfPage.path, name))) Alert.alert(t.notDone, t.shareFailed);
+    } catch (e: any) {
+      logError('pdf', e, {doctype: a.doctype, name: a.name, action: kind});
+      Alert.alert(t.notDone, e?.message || t.tryAgain);
+    } finally {
+      setFileBusy(null);
+    }
+  }
   async function openPopup(kind: DocPopup) {
     if (kind !== 'pdf') return setPopup(kind);
     if (pdfBusy) return;
@@ -124,6 +132,7 @@ export function DocumentCard({m}: {m: Message}) {
   }
   const closePopup = () => {
     setPopup(null);
+    if (pdfPage) dropErpPdf();
     setPdfPage(null);
   };
   // Reject, Send back (Reject on an approved document) or Hold: each asks for a reason first.
@@ -210,9 +219,24 @@ export function DocumentCard({m}: {m: Message}) {
           <SafeAreaView style={styles.full}>
             <View style={styles.sheetHead}>
               <Text style={[styles.sheetTitle, dir]}>{`${docTitle(a, lang)} ${a.name}`}</Text>
-              <Pressable onPress={sharePdf} accessibilityLabel={t.share} hitSlop={10} style={styles.shareButton}>
-                <Ionicons name="share-outline" size={23} color={BRAND.text} />
-              </Pressable>
+              {pdfPage ? (
+                <Pressable onPress={() => fileAction('share')} disabled={!!fileBusy} accessibilityLabel={ar ? 'مشاركة' : 'Share'} hitSlop={10}>
+                  {fileBusy === 'share' ? (
+                    <ActivityIndicator size="small" color={BRAND.accent} />
+                  ) : (
+                    <Ionicons name="share-social-outline" size={22} color={BRAND.text} />
+                  )}
+                </Pressable>
+              ) : null}
+              {pdfPage ? (
+                <Pressable onPress={() => fileAction('save')} disabled={!!fileBusy} accessibilityLabel={ar ? 'تنزيل' : 'Download'} hitSlop={10}>
+                  {fileBusy === 'save' ? (
+                    <ActivityIndicator size="small" color={BRAND.accent} />
+                  ) : (
+                    <Ionicons name="download-outline" size={22} color={BRAND.text} />
+                  )}
+                </Pressable>
+              ) : null}
               <Pressable onPress={closePopup} accessibilityLabel={t.close} hitSlop={10}>
                 <Ionicons name="close" size={24} color={BRAND.text} />
               </Pressable>
