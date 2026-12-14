@@ -1223,6 +1223,7 @@ export function ChatScreen({
               conversationId={id}
               title={c.title}
               people={people}
+              rules={c.buttonRules}
               onClose={() => setTapLogsOpen(false)}
             />
           ) : null}
