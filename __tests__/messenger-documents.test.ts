@@ -70,7 +70,7 @@ describe('document approval cards', () => {
   it('keeps the face short, with weighed lines and overdue in red', () => {
     const face = docFace(order());
     expect(face.map(r => r[0])).toEqual(['Customer', 'Total', 'Weight', 'Terms', 'Overdue', 'Approved by']);
-    expect(face[1][1]).toBe('42,320.00 SAR with VAT');
+    expect(face[1][1]).toBe('42,320.00 SAR before VAT'); // an older card without netTotal shows its total
     expect(face[2][1]).toBe('7,982.52 kg · 1 of 2 lines weighed');
     expect(face[3][1]).toBe('Credit 15 Days · due 16 Dec');
     expect(face[4][2]).toBe(true);
@@ -79,7 +79,13 @@ describe('document approval cards', () => {
 
   it('shows a foreign-currency total with its SAR value', () => {
     const face = docFace(order({doctype: 'Purchase Order', currency: 'USD', total: 20000, baseTotal: 75100}));
-    expect(face[1]).toEqual(['Total', '20,000.00 USD with VAT · ≈ 75,100.00 SAR']);
+    expect(face[1]).toEqual(['Total', '20,000.00 USD before VAT · ≈ 75,100.00 SAR']);
+  });
+
+  it('shows the salesperson and the amount before VAT', () => {
+    const face = docFace(order({netTotal: 36800, salesPerson: 'Imran Khan'}));
+    expect(face[1]).toEqual(['Salesperson', 'Imran Khan']);
+    expect(face[2]).toEqual(['Total', '36,800.00 SAR before VAT']);
   });
 
   it('says why an approved card can no longer be rejected', () => {
@@ -168,6 +174,7 @@ describe('document approval cards', () => {
     mockErpCall.mockReset();
     mockErpCall
       .mockResolvedValueOnce({message: [{prevdoc_docname: 'Q-1'}, {prevdoc_docname: 'Q-1'}, {prevdoc_docname: null}, {prevdoc_docname: 'Q-2'}]})
+      .mockResolvedValueOnce({message: []})
       .mockResolvedValueOnce({message: [{name: 'QCC-26-1', quotation_name: 'Q-1', modified: '2026-12-05 15:31:23'}]});
     await expect(docCostSheets(order())).resolves.toEqual({
       quotations: ['Q-1', 'Q-2'],
@@ -175,6 +182,7 @@ describe('document approval cards', () => {
     });
     expect(mockErpCall.mock.calls).toEqual([
       ['frappe.client.get_list', {doctype: 'Sales Order Item', parent: 'Sales Order', filters: {parent: 'SO-DM-2026-19483'}, fields: ['prevdoc_docname'], limit_page_length: 0}, 's1'],
+      ['frappe.client.get_list', {doctype: 'Quotation', filters: [['name', 'in', ['Q-1', 'Q-2']], ['amended_from', 'is', 'set']], fields: ['amended_from'], limit_page_length: 20}, 's1'],
       [
         'frappe.client.get_list',
         {doctype: 'Quotation Cost Calculator', filters: [['quotation_name', 'in', ['Q-1', 'Q-2']]], fields: ['name', 'quotation_name', 'modified'], order_by: 'modified desc', limit_page_length: 20},
@@ -182,9 +190,10 @@ describe('document approval cards', () => {
       ],
     ]);
     mockErpCall.mockReset();
-    mockErpCall.mockResolvedValueOnce({message: []});
-    await expect(docCostSheets({doctype: 'Quotation', name: 'Q-DM-2026-32322'})).resolves.toEqual({quotations: ['Q-DM-2026-32322'], sheets: []});
-    expect(mockErpCall).toHaveBeenCalledTimes(1);
+    mockErpCall.mockResolvedValueOnce({message: [{amended_from: 'Q-DM-2026-32000'}]}).mockResolvedValueOnce({message: []}).mockResolvedValueOnce({message: []});
+    // An amended quotation also finds the calculator made for the one it replaced.
+    await expect(docCostSheets({doctype: 'Quotation', name: 'Q-DM-2026-32322-1'})).resolves.toEqual({quotations: ['Q-DM-2026-32322-1', 'Q-DM-2026-32000'], sheets: []});
+    expect(mockErpCall).toHaveBeenCalledTimes(3);
     mockErpCall.mockReset();
     mockErpCall.mockResolvedValueOnce({message: [{prevdoc_docname: ''}]});
     await expect(docCostSheets(order())).resolves.toEqual({quotations: [], sheets: []});
