@@ -5,7 +5,7 @@ import {Ionicons} from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import {BRAND} from '../config';
 import {dirStyle, flipIcon, formatDate, t} from '../i18n';
-import {dayRange, loadTapLogs, logsText, summarize, tapTime, type TapLogs as Logs, type DayState} from '../actionButtons';
+import {dayRange, loadTapLogs, logsText, statesOf, summarize, tapTime, type TapLogs as Logs, type DayState, type Rules} from '../actionButtons';
 import {PRAYER} from './ActionBar';
 import {useToast} from './Toast';
 import type {Person} from '../types';
@@ -13,15 +13,21 @@ import type {Person} from '../types';
 // A group admin's logs of the group's action buttons: one day at a time (the phone's own day), counts, and
 // each person's taps with their times. Copy gives a tab-separated table for Excel.
 // Only the people who tapped that day are listed; there is no "not in yet".
-const STATE_KEY: Record<DayState, 'acts.in' | 'acts.prayer' | 'acts.out'> = {
+const STATE_KEY: Record<DayState, 'acts.in' | 'acts.prayer' | 'acts.out' | 'acts.break' | 'acts.done'> = {
   in: 'acts.in',
   prayer: 'acts.prayer',
   out: 'acts.out',
+  break: 'acts.break',
+  done: 'acts.done',
 };
+// Log in / Break set: "in" reads Logged in.
+const stateKey = (s: DayState, rules: Rules) => (rules === 'shift' && s === 'in' ? 'acts.logged.in' : STATE_KEY[s]);
 const COUNT_STYLE: Record<DayState, {bg: string; fg: string}> = {
   in: {bg: '#e8eefc', fg: BRAND.accent},
   prayer: {bg: '#e6f4f1', fg: PRAYER},
   out: {bg: '#f0f2f5', fg: BRAND.sub},
+  break: {bg: '#e6f4f1', fg: PRAYER},
+  done: {bg: '#f0f2f5', fg: BRAND.sub},
 };
 
 export function TapLogs({
@@ -29,12 +35,14 @@ export function TapLogs({
   conversationId,
   title,
   people,
+  rules,
   onClose,
 }: {
   visible: boolean;
   conversationId: string;
   title: string;
   people: Map<string, Person>;
+  rules?: Rules;
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -103,11 +111,11 @@ export function TapLogs({
         </View>
         {summary ? (
           <View style={styles.counts}>
-            {(['in', 'prayer', 'out'] as DayState[]).map(s => (
+            {statesOf(rules).map(s => (
               <View key={s} style={[styles.count, {backgroundColor: COUNT_STYLE[s].bg}]}>
                 <Text style={[styles.countN, {color: COUNT_STYLE[s].fg}]}>{summary.counts[s]}</Text>
                 <Text style={styles.countL} numberOfLines={1}>
-                  {t(STATE_KEY[s])}
+                  {t(stateKey(s, rules))}
                 </Text>
               </View>
             ))}
@@ -128,12 +136,12 @@ export function TapLogs({
                   <Text style={styles.personName} numberOfLines={1}>
                     {name(item.user)}
                   </Text>
-                  <Text style={styles.personState}>{t(STATE_KEY[item.state])}</Text>
+                  <Text style={styles.personState}>{t(stateKey(item.state, rules))}</Text>
                 </View>
                 <View style={styles.taps}>
                   {item.taps.length ? (
                     item.taps.map(x => {
-                      const prayer = x.button.startsWith('prayer');
+                      const prayer = x.button.startsWith('prayer') || x.button.startsWith('break');
                       return (
                         <Text
                           key={x.id}

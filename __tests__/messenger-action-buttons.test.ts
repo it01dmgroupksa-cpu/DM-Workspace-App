@@ -1,4 +1,4 @@
-import {dayRange, dayState, logsText, myState, refusal, stateLine, summarize} from '../src/messenger/actionButtons';
+import {dayRange, dayState, logsText, myState, refusal, stateLine, statesOf, summarize} from '../src/messenger/actionButtons';
 
 jest.mock('../src/messenger/api', () => ({relay: jest.fn()}));
 
@@ -58,7 +58,45 @@ describe('group action buttons', () => {
       ['priya', 'in', 1],
       ['sameer', 'out', 2],
     ]);
-    expect(counts).toEqual({in: 1, prayer: 1, out: 1});
+    expect(counts).toEqual({in: 1, prayer: 1, out: 1, break: 0, done: 0});
+  });
+
+  it('Log in / Break (shift rules): each Riyadh day starts logged out; in → break → in → done', () => {
+    const now = new Date('2026-12-14T09:00:00Z'); // 12:00 Riyadh
+    const mine = (button: string, at: string) => ({id: 'a', button, at});
+    expect(myState(null, now, 'shift')).toBe('off');
+    expect(myState(mine('log_in', '2026-12-14T05:00:00Z'), now, 'shift')).toBe('in');
+    expect(myState(mine('break_out', '2026-12-14T08:30:00Z'), now, 'shift')).toBe('break');
+    expect(myState(mine('break_in', '2026-12-14T08:40:00Z'), now, 'shift')).toBe('in');
+    expect(myState(mine('log_out', '2026-12-14T08:50:00Z'), now, 'shift')).toBe('done');
+    expect(myState(mine('log_out', '2026-12-13T15:00:00Z'), now, 'shift')).toBe('off'); // yesterday
+    expect(myState(null, now)).toBe('in'); // office rules unchanged
+    expect(stateLine(null, now, 'shift')).toEqual({state: 'off', text: 'Not logged in'});
+    expect(stateLine(mine('log_in', '2026-12-14T05:02:00Z'), now, 'shift').text).toMatch(/^Logged in since \d\d:\d\d$/);
+    expect(stateLine(mine('break_out', '2026-12-14T08:30:00Z'), now, 'shift').text).toMatch(/^On break since/);
+    expect(stateLine(mine('log_out', '2026-12-14T08:50:00Z'), now, 'shift').text).toMatch(/^Logged out at/);
+    const allowed = (state: Parameters<typeof refusal>[1]) => ['log_in', 'break_out', 'break_in', 'log_out'].filter(b => !refusal(b, state));
+    expect(allowed('off')).toEqual(['log_in']);
+    expect(allowed('in')).toEqual(['break_out', 'log_out']);
+    expect(allowed('break')).toEqual(['break_in']);
+    expect(allowed('done')).toEqual([]);
+    expect(refusal('break_out', 'off')).toBe('Log in first.');
+    expect(refusal('log_out', 'break')).toBe('Tap Break in first, then Log out.');
+  });
+
+  it('shift logs count Logged in, On break and Logged out', () => {
+    const {rows, counts} = summarize({
+      taps: [
+        tap('ruksana', 'log_in', '2026-12-14T05:00:00Z'),
+        tap('ruksana', 'break_out', '2026-12-14T09:00:00Z'),
+        tap('omar', 'log_in', '2026-12-14T05:00:00Z'),
+        tap('omar', 'log_out', '2026-12-14T14:00:00Z'),
+      ],
+    });
+    expect(rows.map(r => [r.user, r.state])).toEqual([['ruksana', 'break'], ['omar', 'done']]);
+    expect(counts).toMatchObject({in: 0, break: 1, done: 1});
+    expect(statesOf('shift')).toEqual(['in', 'break', 'done']);
+    expect(statesOf(undefined)).toEqual(['in', 'prayer', 'out']);
   });
 
   it('copies as a tab-separated table for Excel', () => {

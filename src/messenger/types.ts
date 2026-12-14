@@ -130,8 +130,8 @@ export type ActionButton = {
   id: string;
   label: string;
   labelAr: string;
-  icon: 'in' | 'out' | 'prayer_out' | 'prayer_in';
-  tone: 'work' | 'prayer';
+  icon: 'in' | 'out' | 'prayer_out' | 'prayer_in' | 'log_in' | 'log_out' | 'break_out' | 'break_in';
+  tone: 'work' | 'prayer' | 'break';
 };
 export type Conversation = {
   id: string;
@@ -170,6 +170,9 @@ export type Conversation = {
   // Missing or null: none. lastTap: my newest tap in this chat (the panel's lib/messenger/action-buttons.ts).
   buttons?: ActionButton[] | null;
   lastTap?: {id: string; button: string; at: string} | null;
+  // Which order the buttons follow: office (already in: Check out first) or shift (each day starts logged out:
+  // Log in first). Missing (older panel): office.
+  buttonRules?: 'office' | 'shift' | null;
   last?: {
     id: string;
     sender: string;
