@@ -22,10 +22,18 @@ const WORK_SOFT = '#e8eefc';
 const UNDO_MS = 5000;
 
 function Icon({b, color}: {b: ActionButton; color: string}) {
-  if (b.icon === 'in')
+  if (b.icon === 'in' || b.icon === 'log_in')
     return <Ionicons name="log-in-outline" size={20} color={color} />;
-  if (b.icon === 'out')
+  if (b.icon === 'out' || b.icon === 'log_out')
     return <Ionicons name="log-out-outline" size={20} color={color} />;
+  if (b.icon === 'break_out' || b.icon === 'break_in')
+    return (
+      <MaterialCommunityIcons
+        name={b.icon === 'break_out' ? 'coffee-outline' : 'coffee'}
+        size={20}
+        color={color}
+      />
+    );
   return (
     <MaterialCommunityIcons
       name={b.icon === 'prayer_out' ? 'mosque-outline' : 'mosque'}
@@ -63,8 +71,11 @@ export function ActionBar({
   );
   const buttons = conv.buttons || [];
   if (!buttons.length || conv.left || conv.kind !== 'group') return null;
-  const state = myState(conv.lastTap);
-  const line = stateLine(conv.lastTap);
+  const state = myState(conv.lastTap, undefined, conv.buttonRules);
+  const line = stateLine(conv.lastTap, undefined, conv.buttonRules);
+  // Break uses the prayer colours; not logged in / logged out the checked-out grey.
+  const soft = line.state === 'prayer' || line.state === 'break';
+  const grey = line.state === 'out' || line.state === 'off' || line.state === 'done';
 
   async function press(b: ActionButton) {
     if (busy || refusal(b.id, state)) return;
@@ -106,8 +117,8 @@ export function ActionBar({
             <View
               style={[
                 styles.dot,
-                line.state === 'prayer' && {backgroundColor: PRAYER},
-                line.state === 'out' && styles.dotOut,
+                soft && {backgroundColor: PRAYER},
+                grey && styles.dotOut,
               ]}
             />
             <Text
@@ -115,11 +126,7 @@ export function ActionBar({
                 styles.stateText,
                 {
                   color:
-                    line.state === 'prayer'
-                      ? PRAYER
-                      : line.state === 'out'
-                      ? BRAND.sub
-                      : BRAND.accent,
+                    soft ? PRAYER : grey ? BRAND.sub : BRAND.accent,
                 },
               ]}
               numberOfLines={1}>
@@ -130,7 +137,7 @@ export function ActionBar({
         <View style={[styles.row, dirStyle()]}>
           {buttons.map(b => {
             const no = refusal(b.id, state);
-            const prayer = b.tone === 'prayer';
+            const prayer = b.tone === 'prayer' || b.tone === 'break';
             const color = prayer ? PRAYER : BRAND.accent;
             return (
               <Pressable

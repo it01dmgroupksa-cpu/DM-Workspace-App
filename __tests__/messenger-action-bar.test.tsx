@@ -47,6 +47,23 @@ describe('ActionBar', () => {
     expect(r.toJSON()).toBeNull();
   });
 
+  it('Log in / Break: starts "Not logged in" with only Log in pressable', async () => {
+    const SHIFT: Conversation['buttons'] = [
+      {id: 'log_in', label: 'Log in', labelAr: 'x', icon: 'log_in', tone: 'work'},
+      {id: 'break_out', label: 'Break out', labelAr: 'x', icon: 'break_out', tone: 'break'},
+      {id: 'break_in', label: 'Break in', labelAr: 'x', icon: 'break_in', tone: 'break'},
+      {id: 'log_out', label: 'Log out', labelAr: 'x', icon: 'log_out', tone: 'work'},
+    ];
+    const r = await render(
+      <ActionBar conv={conv({buttons: SHIFT, buttonRules: 'shift'})} onTap={async () => ({id: 't', at: ''})} onUndo={noop} onLogs={() => {}} onError={() => {}} />,
+    );
+    expect(texts(r)).toEqual(['Not logged in', 'Log in', 'Break out', 'Break in', 'Log out']);
+    const disabled = r.root
+      .findAll(x => typeof x.props.onPress === 'function' && x.props.accessibilityState?.disabled === true)
+      .map(x => x.props.accessibilityLabel);
+    expect([...new Set(disabled)]).toEqual(['Break out', 'Break in', 'Log out']);
+  });
+
   it('says where I am and greys out the buttons that do not fit', async () => {
     const at = new Date();
     at.setHours(at.getHours() - 1, 2, 0, 0);

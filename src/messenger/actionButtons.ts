@@ -9,8 +9,10 @@ import type {ActionButton, Conversation, Person} from './types';
 
 export type Tap = {id: string; user: string; button: string; label: string; at: string};
 export type TapLogs = {taps: Tap[]; members: string[]; people: Record<string, Person>};
-export type TapState = 'in' | 'prayer' | 'out';
-export type DayState = TapState;
+// office: in / prayer / out. shift (Log in / Break): off (not logged in today) / in / break / done (logged out).
+export type TapState = 'in' | 'prayer' | 'out' | 'off' | 'break' | 'done';
+export type DayState = Exclude<TapState, 'off'>;
+export type Rules = Conversation['buttonRules'];
 // People using the buttons are already in the office: before the first tap, or once the last tap is older than
 // this, they count as in the office. Then Check out → Check in, and Prayer out → Prayer in, as often as needed.
 export const STALE_HOURS = 16;
@@ -19,10 +21,13 @@ export const buttonLabel = (b: ActionButton) => (language() === 'ar' ? b.labelAr
 export const tapTime = (iso: string) => formatTime(new Date(iso), {hour: '2-digit', minute: '2-digit', hour12: false});
 
 // Where I am now, from my last tap in this group.
-export function myState(last: Conversation['lastTap'] | undefined, now = new Date()): TapState {
+// shift rules: a daily time clock on the Riyadh day (UTC+3): before today's first tap, not logged in.
+export function myState(last: Conversation['lastTap'] | undefined, now = new Date(), rules?: Rules): TapState {
+  if (rules === 'shift') return !last || riyadhDay(last.at) !== riyadhDay(now) ? 'off' : dayState(last);
   if (!last || stale(last, now)) return 'in';
   return dayState(last);
 }
+const riyadhDay = (at: string | Date) => new Date(new Date(at).getTime() + 3 * 3600_000).toISOString().slice(0, 10);
 const stale = (last: {at: string}, now: Date) => now.getTime() - new Date(last.at).getTime() > STALE_HOURS * 3600_000;
 // Why a button can't be pressed now (null: it can). The same words as the panel's refusal().
 export function refusal(button: string, state: TapState): string | null {
@@ -31,13 +36,22 @@ export function refusal(button: string, state: TapState): string | null {
     check_out: {out: 'acts.no.out.twice', prayer: 'acts.no.out.prayer'},
     prayer_out: {out: 'acts.no.check.in.first', prayer: 'acts.no.prayer.twice'},
     prayer_in: {in: 'acts.no.not.prayer', out: 'acts.no.not.prayer'},
+    log_in: {in: 'acts.no.login.twice', break: 'acts.no.login.break', done: 'acts.no.done'},
+    break_out: {off: 'acts.no.login.first', break: 'acts.no.break.twice', done: 'acts.no.done'},
+    break_in: {off: 'acts.no.login.first', in: 'acts.no.not.break', done: 'acts.no.done'},
+    log_out: {off: 'acts.no.login.first', break: 'acts.no.logout.break', done: 'acts.no.done'},
   };
   const key = REFUSED[button]?.[state];
   return key ? t(key) : null;
 }
 // "In office since 09:02" · "At prayer since 12:14" · "Checked out at 18:05"; just "In office" before the first tap.
-export function stateLine(last: Conversation['lastTap'] | undefined, now = new Date()) {
-  const state = myState(last, now);
+export function stateLine(last: Conversation['lastTap'] | undefined, now = new Date(), rules?: Rules) {
+  const state = myState(last, now, rules);
+  if (rules === 'shift') {
+    if (state === 'off' || !last) return {state, text: t('acts.off')};
+    const at = {time: tapTime(last.at)};
+    return {state, text: t(state === 'in' ? 'acts.since.logged.in' : state === 'break' ? 'acts.since.break' : 'acts.since.done', at)};
+  }
   if (!last || stale(last, now)) return {state, text: t('acts.in')};
   const time = tapTime(last.at);
   return {state, text: t(state === 'in' ? 'acts.since.in' : state === 'prayer' ? 'acts.since.prayer' : 'acts.since.out', {time})};
@@ -55,8 +69,12 @@ export function dayRange(offset: number, now = new Date()) {
 export function dayState(last: {button: string}): DayState {
   if (last.button === 'prayer_out') return 'prayer';
   if (last.button === 'check_out') return 'out';
+  if (last.button === 'break_out') return 'break';
+  if (last.button === 'log_out') return 'done';
   return 'in';
 }
+// The states the logs count, in order, for a set's rules.
+export const statesOf = (rules?: Rules): DayState[] => (rules === 'shift' ? ['in', 'break', 'done'] : ['in', 'prayer', 'out']);
 // One row per person who tapped that day (nobody is listed as "not in yet"), with their state from their
 // last tap that day, however early it was.
 export function summarize(logs: Pick<TapLogs, 'taps'>) {
@@ -68,7 +86,7 @@ export function summarize(logs: Pick<TapLogs, 'taps'>) {
     state: dayState(last.get(user)!),
     taps: logs.taps.filter(x => x.user === user),
   }));
-  const counts: Record<DayState, number> = {in: 0, prayer: 0, out: 0};
+  const counts: Record<DayState, number> = {in: 0, prayer: 0, out: 0, break: 0, done: 0};
   for (const r of rows) counts[r.state]++;
   return {rows, counts};
 }
