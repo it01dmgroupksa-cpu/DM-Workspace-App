@@ -30,7 +30,8 @@ export type DocumentApproval = {
     | 'Purchase Order'
     | 'Vehicle Expense Request'
     | 'Materials Service General Request Form'
-    | 'Credit Note Request - Sales Return';
+    | 'Credit Note Request - Sales Return'
+    | 'Material Request';
   name: string;
   state: string;
   company?: string | null;
@@ -79,14 +80,15 @@ export type DocumentApproval = {
     attachment?: string | null;
   } | null;
 };
-export type DocAction = 'Approve' | 'Reject' | 'CEO Reject';
+// Hold: today's workflow puts a plain card's document (a Material Request, a GMR) On-Hold, with a reason.
+export type DocAction = 'Approve' | 'Hold' | 'Reject' | 'CEO Reject';
 export type DocPopup = 'items' | 'account' | 'receivable' | 'pdf' | 'cost' | 'payments' | 'history' | 'details' | 'receipt';
 export const isDocumentApproval = (a: unknown): a is DocumentApproval =>
   !!a && typeof a === 'object' && (a as {kind?: unknown}).kind === 'document';
 
 const T = {
   en: {
-    titles: {'Sales Order': 'Sales order', Quotation: 'Quotation', 'Purchase Order': 'Purchase order', 'Vehicle Expense Request': 'Vehicle expense', 'Materials Service General Request Form': 'Vehicle request', 'Credit Note Request - Sales Return': 'Credit note request'} as Record<string, string>,
+    titles: {'Sales Order': 'Sales order', Quotation: 'Quotation', 'Purchase Order': 'Purchase order', 'Vehicle Expense Request': 'Vehicle expense', 'Materials Service General Request Form': 'Vehicle request', 'Credit Note Request - Sales Return': 'Credit note request', 'Material Request': 'Material request'} as Record<string, string>,
     generalRequest: 'General request',
     states: {
       'Pending Check': 'Waiting for the check',
@@ -99,12 +101,14 @@ const T = {
       'Pending First Approval': 'Waiting for the first approval',
       'Pending Final Approval': 'Waiting for the final approval',
       'Pending Approval by CEO': 'Waiting for the CEO',
+      Pending: 'Waiting for approval',
       'Pending Review': 'Under review',
       'On-Hold': 'On hold',
       cancelled: 'Cancelled',
     } as Record<string, string>,
     customer: 'Customer', supplier: 'Supplier', vehicle: 'Vehicle', amount: 'Amount', date: 'Date',
-    type: 'Type', request: 'Request', why: 'Why', forRef: 'For',
+    type: 'Type', request: 'Request', why: 'Why', forRef: 'For', lineCount: (n: number) => `${n} lines`,
+    hold: 'Hold', holdPlaceholder: 'Why (the requester sees this)',
     total: 'Total', withVat: 'with VAT', weight: 'Weight', noWeights: 'No weights in ERP',
     weighed: (n: number, of: number) => `${n} of ${of} lines weighed`,
     terms: 'Terms', due: 'due', overdue: 'Overdue', checkedBy: 'Checked by', approvedBy: 'Approved by',
@@ -153,7 +157,7 @@ const T = {
     pdfFailed: "The PDF didn't open. Try again.",
   },
   ar: {
-    titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة', 'Materials Service General Request Form': 'طلب مركبة', 'Credit Note Request - Sales Return': 'طلب إشعار دائن'} as Record<string, string>,
+    titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة', 'Materials Service General Request Form': 'طلب مركبة', 'Credit Note Request - Sales Return': 'طلب إشعار دائن', 'Material Request': 'طلب مواد'} as Record<string, string>,
     generalRequest: 'طلب عام',
     states: {
       'Pending Check': 'بانتظار التدقيق',
@@ -166,12 +170,14 @@ const T = {
       'Pending First Approval': 'بانتظار الموافقة الأولى',
       'Pending Final Approval': 'بانتظار الموافقة النهائية',
       'Pending Approval by CEO': 'بانتظار الرئيس التنفيذي',
+      Pending: 'بانتظار الموافقة',
       'Pending Review': 'قيد المراجعة',
       'On-Hold': 'معلّق',
       cancelled: 'ملغى',
     } as Record<string, string>,
     customer: 'العميل', supplier: 'المورد', vehicle: 'المركبة', amount: 'المبلغ', date: 'التاريخ',
-    type: 'النوع', request: 'الطلب', why: 'السبب', forRef: 'المرجع',
+    type: 'النوع', request: 'الطلب', why: 'السبب', forRef: 'المرجع', lineCount: (n: number) => `${n} بنود`,
+    hold: 'تعليق', holdPlaceholder: 'السبب (يراه مقدم الطلب)',
     total: 'الإجمالي', withVat: 'شامل الضريبة', weight: 'الوزن', noWeights: 'لا أوزان في ERP',
     weighed: (n: number, of: number) => `${n} من ${of} بنود موزونة`,
     terms: 'الشروط', due: 'الاستحقاق', overdue: 'متأخر', checkedBy: 'دققه', approvedBy: 'وافق',
@@ -247,7 +253,7 @@ export function docTitle(a: Pick<DocumentApproval, 'doctype' | 'vehicle'>, lang:
   return t.titles[a.doctype] || a.doctype;
 }
 
-const ACTIONS: DocAction[] = ['Approve', 'Reject', 'CEO Reject'];
+const ACTIONS: DocAction[] = ['Approve', 'Hold', 'Reject', 'CEO Reject'];
 // The buttons this person gets now: only what ERP named them for.
 export const docActions = (a: DocumentApproval, user?: string | null): DocAction[] =>
   user ? ACTIONS.filter(action => (a.actors?.[action] || []).includes(user)) : [];
@@ -635,12 +641,13 @@ export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string
     rows.push([t.amount, money(a.total, a.currency)]);
     if (a.date) rows.push([t.date, day(a.date)]);
   } else if (a.request) {
-    // A plain request card: a GMR on today's steps, or a credit note request.
+    // A plain request card: a GMR on today's steps, a credit note request, or a Material Request (no prices).
     const r = a.request;
     if (r.type) rows.push([t.type, r.type]);
     if (a.partyName) rows.push([t.customer, a.partyName]);
     if (r.subject) rows.push([t.request, r.subject]);
-    rows.push([t.amount, money(a.total, a.currency)]);
+    if (a.doctype !== 'Material Request') rows.push([t.amount, money(a.total, a.currency)]);
+    else if (a.lineCount) rows.push([t.popups.items, t.lineCount(a.lineCount)]);
     if (r.reasons) rows.push([t.why, r.reasons]);
     if (r.reference) rows.push([t.forRef, r.reference]);
     if ((a.account?.overdue ?? 0) > 0) rows.push([t.overdue, money(a.account!.overdue, a.currency), true]);
