@@ -439,14 +439,14 @@ function CostSheets({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
                 <Text style={styles.cellSub}>{r.code}</Text>
               </View>
               {[num(r.qty), num(r.rate), num(r.amount), num(r.valuation), num(r.cost)].map((c, k) => cell(c, k))}
-              {cell(num(r.profit), 5, r.profit < 0 ? styles.red : undefined)}
+              {cell(`${num(r.profit)}${r.amount ? ` ${num((r.profit / r.amount) * 100, 1)}%` : ''}`, 5, r.profit < 0 ? styles.red : undefined)}
               {cell(r.markup != null ? `${num(r.markup, 1)}%` : '—', 6)}
             </View>
           ))}
           <View style={[styles.tableRow, styles.tableHead]}>
             <Text style={[styles.cellItem, styles.cellBold]}>{t.total}</Text>
             {['', '', num(sum('amount')), '', num(sum('cost'))].map((c, k) => cell(c, k, styles.cellBold))}
-            {cell(num(sum('profit')), 5, [styles.cellBold, sum('profit') < 0 ? styles.red : null])}
+            {cell(`${num(sum('profit'))}${sum('amount') ? ` ${num((sum('profit') / sum('amount')) * 100, 1)}%` : ''}`, 5, [styles.cellBold, sum('profit') < 0 ? styles.red : null])}
             {cell('', 6)}
           </View>
           <View style={styles.gap} />
