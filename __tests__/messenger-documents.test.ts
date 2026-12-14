@@ -175,28 +175,30 @@ describe('document approval cards', () => {
     mockErpCall
       .mockResolvedValueOnce({message: [{prevdoc_docname: 'Q-1'}, {prevdoc_docname: 'Q-1'}, {prevdoc_docname: null}, {prevdoc_docname: 'Q-2'}]})
       .mockResolvedValueOnce({message: []})
-      .mockResolvedValueOnce({message: [{name: 'QCC-26-1', quotation_name: 'Q-1', modified: '2026-12-05 15:31:23'}]});
+      .mockResolvedValueOnce({
+        message: {
+          sheets: [{name: 'QCC-26-1', quotation_name: 'Q-1', modified: '2026-12-05 15:31:23'}],
+          rows: [{name: 'Tower', code: '41003686', qty: 200, rate: 2800, amount: 560000, valuation: 2880, cost: 576000, profit: -16000, markup: 102.857}],
+        },
+      });
     await expect(docCostSheets(order())).resolves.toEqual({
       quotations: ['Q-1', 'Q-2'],
       sheets: [{name: 'QCC-26-1', quotation_name: 'Q-1', modified: '2026-12-05 15:31:23'}],
+      rows: [{name: 'Tower', code: '41003686', qty: 200, rate: 2800, amount: 560000, valuation: 2880, cost: 576000, profit: -16000, markup: 102.857}],
     });
     expect(mockErpCall.mock.calls).toEqual([
       ['frappe.client.get_list', {doctype: 'Sales Order Item', parent: 'Sales Order', filters: {parent: 'SO-DM-2026-19483'}, fields: ['prevdoc_docname'], limit_page_length: 0}, 's1'],
       ['frappe.client.get_list', {doctype: 'Quotation', filters: [['name', 'in', ['Q-1', 'Q-2']], ['amended_from', 'is', 'set']], fields: ['amended_from'], limit_page_length: 20}, 's1'],
-      [
-        'frappe.client.get_list',
-        {doctype: 'Quotation Cost Calculator', filters: [['quotation_name', 'in', ['Q-1', 'Q-2']]], fields: ['name', 'quotation_name', 'modified'], order_by: 'modified desc', limit_page_length: 20},
-        's1',
-      ],
+      ['durar_cost_calculator', {quotations: '["Q-1","Q-2"]'}, 's1'],
     ]);
     mockErpCall.mockReset();
     mockErpCall.mockResolvedValueOnce({message: [{amended_from: 'Q-DM-2026-32000'}]}).mockResolvedValueOnce({message: []}).mockResolvedValueOnce({message: []});
     // An amended quotation also finds the calculator made for the one it replaced.
-    await expect(docCostSheets({doctype: 'Quotation', name: 'Q-DM-2026-32322-1'})).resolves.toEqual({quotations: ['Q-DM-2026-32322-1', 'Q-DM-2026-32000'], sheets: []});
+    await expect(docCostSheets({doctype: 'Quotation', name: 'Q-DM-2026-32322-1'})).resolves.toEqual({quotations: ['Q-DM-2026-32322-1', 'Q-DM-2026-32000'], sheets: [], rows: []});
     expect(mockErpCall).toHaveBeenCalledTimes(3);
     mockErpCall.mockReset();
     mockErpCall.mockResolvedValueOnce({message: [{prevdoc_docname: ''}]});
-    await expect(docCostSheets(order())).resolves.toEqual({quotations: [], sheets: []});
+    await expect(docCostSheets(order())).resolves.toEqual({quotations: [], sheets: [], rows: []});
     expect(mockErpCall).toHaveBeenCalledTimes(1); // no quotation: nothing more to ask
     expect(costSheetUrl('QCC-26-00286')).toBe('https://dmgroup.frappe.cloud/app/quotation-cost-calculator/QCC-26-00286');
   });
