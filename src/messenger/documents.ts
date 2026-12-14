@@ -125,7 +125,7 @@ const T = {
     earlier: (plate: string) => `${plate}: earlier expenses`, last12: (m: string) => `last 12 months ${m}`,
     noEarlier: (plate: string) => `No earlier expenses for ${plate}.`, noPlate: 'No plate found on this request, so no vehicle history.',
     compactHint: 'Before VAT. /kg = amount ÷ weight; a set counts with its parts.',
-    thisRequest: 'This request', kg: 'Kg', perKgCol: '/kg', valuationCol: 'Valuation', profitCol: 'Profit', lastBuyCol: 'Last buy', weight: 'Weight', noWeights: 'No weights in ERP',
+    thisRequest: 'This request', kg: 'Kg', perKgCol: '/kg', valuationCol: 'Valuation', netRateCol: 'Net rate', costCol: 'Cost', markupCol: 'Markup', profitCol: 'Profit', lastBuyCol: 'Last buy', weight: 'Weight', noWeights: 'No weights in ERP',
     weighed: (n: number, of: number) => `${n} of ${of} lines weighed`,
     terms: 'Terms', due: 'due', overdue: 'Overdue', checkedBy: 'Checked by', approvedBy: 'Approved by',
     ceo: 'CEO', rejectedBy: 'Rejected by', reason: 'Reason', reject: 'Reject',
@@ -198,7 +198,7 @@ const T = {
     earlier: (plate: string) => `${plate}: المصاريف السابقة`, last12: (m: string) => `آخر 12 شهراً ${m}`,
     noEarlier: (plate: string) => `لا مصاريف سابقة للمركبة ${plate}.`, noPlate: 'لا توجد لوحة في هذا الطلب، فلا سجل للمركبة.',
     compactHint: 'قبل الضريبة. /كغ = المبلغ ÷ الوزن؛ الطقم يُحسب مع قطعه.',
-    thisRequest: 'هذا الطلب', kg: 'كغ', perKgCol: '/كغ', valuationCol: 'التقييم', profitCol: 'الربح', lastBuyCol: 'آخر شراء', weight: 'الوزن', noWeights: 'لا أوزان في ERP',
+    thisRequest: 'هذا الطلب', kg: 'كغ', perKgCol: '/كغ', valuationCol: 'التقييم', netRateCol: 'السعر الصافي', costCol: 'التكلفة', markupCol: 'الهامش', profitCol: 'الربح', lastBuyCol: 'آخر شراء', weight: 'الوزن', noWeights: 'لا أوزان في ERP',
     weighed: (n: number, of: number) => `${n} من ${of} بنود موزونة`,
     terms: 'الشروط', due: 'الاستحقاق', overdue: 'متأخر', checkedBy: 'دققه', approvedBy: 'وافق',
     ceo: 'الرئيس التنفيذي', rejectedBy: 'رفضه', reason: 'السبب', reject: 'الرفض',
@@ -294,6 +294,7 @@ export const docPopups = (a: DocumentApproval): DocPopup[] =>
 // sent shows too). A Sales Order finds its quotation(s) on its item rows; a quotation can have several.
 const COST_DOCTYPES: DocumentApproval['doctype'][] = ['Sales Order', 'Quotation'];
 export type CostSheet = {name: string; quotation_name: string; modified?: string | null};
+export type CostRow = {name: string; code: string; qty: number; rate: number; amount: number; valuation: number; cost: number; profit: number; markup: number | null};
 export async function docCostSheets(a: Pick<DocumentApproval, 'doctype' | 'name'>) {
   const sid = currentSession()?.sid;
   if (!sid) throw new Error('Sign in to Messenger.');
@@ -308,7 +309,7 @@ export async function docCostSheets(a: Pick<DocumentApproval, 'doctype' | 'name'
     ).message as {prevdoc_docname?: string | null}[] | undefined;
     quotations = [...new Set((rows || []).map(r => r.prevdoc_docname).filter((q): q is string => !!q))];
   }
-  if (!quotations.length) return {quotations, sheets: [] as CostSheet[]};
+  if (!quotations.length) return {quotations, sheets: [] as CostSheet[], rows: [] as CostRow[]};
   // An amended quotation (Q-…-1) keeps the calculator made for the one it replaced.
   let look = quotations;
   for (let i = 0; i < 3 && look.length; i++) {
@@ -322,20 +323,12 @@ export async function docCostSheets(a: Pick<DocumentApproval, 'doctype' | 'name'
     look = (prev || []).map(r => r.amended_from).filter((q): q is string => !!q && !quotations.includes(q));
     quotations = [...quotations, ...look];
   }
-  const sheets = (
-    await erpCall(
-      'frappe.client.get_list',
-      {
-        doctype: 'Quotation Cost Calculator',
-        filters: [['quotation_name', 'in', quotations]],
-        fields: ['name', 'quotation_name', 'modified'],
-        order_by: 'modified desc',
-        limit_page_length: 20,
-      },
-      sid,
-    )
-  ).message as CostSheet[] | undefined;
-  return {quotations, sheets: sheets || []};
+  // ERP returns the newest calculator with its costing table, and makes one (as its QCC form does)
+  // when the quotation has none: durar_cost_calculator.
+  const found = (await erpCall('durar_cost_calculator', {quotations: JSON.stringify(quotations)}, sid)).message as
+    | {sheets?: CostSheet[]; rows?: CostRow[]}
+    | undefined;
+  return {quotations, sheets: found?.sheets || [], rows: found?.rows || []};
 }
 export const costSheetUrl = (name: string) => `${ERP_ORIGIN}/app/quotation-cost-calculator/${encodeURIComponent(name)}`;
 
