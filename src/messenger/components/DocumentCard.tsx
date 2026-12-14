@@ -44,7 +44,7 @@ import {
   type DocPopup,
   type DocumentApproval,
 } from '../documents';
-import type {ItemTotals, Items, VehicleExpense} from '../documents';
+import type {Items, VehicleExpense} from '../documents';
 import {loadErpPdfViewer} from '../downloads';
 import {Pdf} from './MediaViewer';
 import {deviceLang} from '../../twoFactor';
@@ -293,55 +293,6 @@ function SnapshotLines({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
   );
 }
 
-// Items' summary: by brand, each set with its parts, and sets + accessories (see itemGroups).
-function ItemGroups({v, lang}: {v: Items; lang: 'en' | 'ar'}) {
-  const t = documentText(lang);
-  const dir = lang === 'ar' ? styles.rtlText : null;
-  const perKg = (x: ItemTotals) => (x.perKg != null ? `${num(x.perKg, 3)}/kg` : '—');
-  const kg = (x: ItemTotals) => (x.kg != null ? `${num(x.kg)} kg` : t.noWeight);
-  const row = (key: string, title: string, sub: string, x: ItemTotals, strong = false) => (
-    <View key={key} style={styles.groupRow}>
-      <View style={styles.groupName}>
-        <Text style={[strong ? styles.lineName : styles.value, dir]}>{title}</Text>
-        {sub ? <Text style={[styles.lineMeta, dir]}>{sub}</Text> : null}
-        {x.unweighed ? <Text style={[styles.leftOut, dir]}>{t.leftOut(x.unweighed)}</Text> : null}
-      </View>
-      <View style={styles.groupNums}>
-        <Text style={styles.perKg}>{perKg(x)}</Text>
-        <Text style={styles.lineMeta}>{`${num(x.amount)} · ${kg(x)}`}</Text>
-      </View>
-    </View>
-  );
-  return (
-    <View>
-      {v.brands.length ? <Text style={[styles.groupTitle, dir]}>{t.byBrand}</Text> : null}
-      {v.brands.map(b =>
-        row(`b${b.brand}`, b.brand || t.noBrand, [t.lines(b.lines), b.sets ? t.sets(num(b.sets), b.sets === 1) : ''].filter(Boolean).join(' · '), b),
-      )}
-      {v.sets.length ? <Text style={[styles.groupTitle, dir]}>{t.setsTitle}</Text> : null}
-      {v.sets.map((x, i) =>
-        row(
-          `s${i}`,
-          `${i + 1}. ${x.name}`,
-          [
-            x.brand,
-            `${num(x.qty)} ${x.uom}`.trim(),
-            x.parts ? t.partLines(x.parts) : '',
-            [x.kgPerSet != null ? `${num(x.kgPerSet)} kg` : '', x.pricePerSet != null ? num(x.pricePerSet) : ''].filter(Boolean).join(' · ') + ` ${t.perSet}`,
-          ]
-            .filter(Boolean)
-            .join(' · '),
-          x,
-        ),
-      )}
-      {v.totals ? <Text style={[styles.groupTitle, dir]}>{t.totals}</Text> : null}
-      {v.totals ? row('ts', t.setsWithParts, '', v.totals.sets) : null}
-      {v.totals?.accessories ? row('ta', t.accessories, '', v.totals.accessories) : null}
-      {v.totals ? row('tt', t.setsPlusAccessories, '', v.totals.all, true) : null}
-    </View>
-  );
-}
-
 // Items: every line in full, from ERP when the popup opens (see docItems).
 function ItemsSheet({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
   const t = documentText(lang);
@@ -362,64 +313,55 @@ function ItemsSheet({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
       <Text style={[styles.big, dir]}>{`${money(v.amount, cur)} ${t.beforeVat}`}</Text>
       <Text style={[styles.lineMeta, dir]}>{[t.lines(v.lines.length), v.kg != null ? `${num(v.kg)} kg` : t.noWeights].join(' · ')}</Text>
       {v.profit != null ? <Text style={[styles.lineMeta, dir]}>{`${t.profit} ${num(v.profit)}${v.margin != null ? ` (${num(v.margin, 1)}%)` : ''}`}</Text> : null}
-      <ItemGroups v={v} lang={lang} />
       <View style={styles.gap} />
-      <LinesTable v={v} lang={lang} />
-      <Text style={[styles.hint, dir]}>{t.perKgHint}</Text>
+      <LinesTable v={v} po={a.doctype === 'Purchase Order'} lang={lang} />
+      <Text style={[styles.hint, dir]}>{t.compactHint}</Text>
     </View>
   );
 }
 
-// Every line as one table row: item name and code, quantity, weight, rate, amount before VAT, per kg
-// (a set: with its parts); Profit (orders, quotations) or Last buy (POs) only when ERP has them.
-function LinesTable({v, lang}: {v: Items; lang: 'en' | 'ar'}) {
+// ERP's item table, compact and as wide as the screen: a row per line with its code, qty, rate,
+// amount (before VAT), weight, per kg (a set: with its parts), and valuation + profit (orders,
+// quotations) or last buy (POs).
+function LinesTable({v, po, lang}: {v: Items; po: boolean; lang: 'en' | 'ar'}) {
   const t = documentText(lang);
-  const hasProfit = v.lines.some(l => l.profit != null);
-  const hasLastBuy = v.lines.some(l => l.lastBuy != null);
-  const cell = (text: string, w: number, bold = false, key?: string) => (
-    <Text key={key} style={[styles.cell, {width: w}, bold ? styles.cellBold : null]}>{text}</Text>
+  const n0 = (x: number | null | undefined, d?: number) => (x != null ? num(x, d) : '—');
+  const head = [t.qty, t.rate, t.amountLabel, t.kg, t.perKgCol, ...(po ? [t.lastBuyCol] : [t.valuationCol, t.profitCol])];
+  const cell = (text: string, key: number, bold = false) => (
+    <Text key={key} style={[styles.cell, bold ? styles.cellBold : null]} numberOfLines={2}>
+      {text}
+    </Text>
   );
-  const head = [t.qty, t.kg, t.rate, t.amountLabel, t.perKgCol, ...(hasProfit ? [t.profitCol] : []), ...(hasLastBuy ? [t.lastBuyCol] : [])];
+  const totalPerKg = v.totals ? v.totals.all.perKg : v.kg ? v.amount / v.kg : null;
+  const foot = ['', '', num(v.amount), v.kg != null ? num(v.kg) : '', totalPerKg != null ? num(totalPerKg, 3) : '', ...(po ? [''] : ['', v.profit != null ? num(v.profit) : ''])];
   return (
-    <ScrollView horizontal>
-      <View>
-        <View style={[styles.tableRow, styles.tableHead]}>
-          <Text style={[styles.cellItem, styles.cellBold]}>{t.item}</Text>
-          {head.map(h => cell(h, 74, true, h))}
-        </View>
-        {v.lines.map((l, i) => {
-          const at = v.setOf[i];
-          const set = at != null ? v.sets[at] : null;
-          const own = set && l.isSet ? set.perKg : l.perKg;
-          const partOf = at != null ? (l.isSet ? t.setWithParts(at + 1) : t.partOf(at + 1)) : '';
-          return (
-            <View key={i} style={styles.tableRow}>
-              <View style={styles.cellItem}>
-                <Text style={styles.lineName}>{`${i + 1}. ${l.name}`}</Text>
-                <Text style={styles.lineMeta}>{[l.code, partOf].filter(Boolean).join(' · ')}</Text>
-              </View>
-              {cell(`${num(l.qty)} ${l.uom}`.trim(), 74)}
-              {cell(l.kg != null ? num(l.kg) : '—', 74)}
-              {cell(num(l.rate), 74)}
-              {cell(num(l.amount), 74)}
-              {cell(own != null ? num(own, 3) : '—', 74, true)}
-              {hasProfit ? cell(l.profit != null ? `${num(l.profit)}${l.margin != null ? ` (${num(l.margin, 1)}%)` : ''}` : '—', 74) : null}
-              {hasLastBuy ? cell(l.lastBuy != null ? num(l.lastBuy) : '—', 74) : null}
-            </View>
-          );
-        })}
-        <View style={[styles.tableRow, styles.tableHead]}>
-          <Text style={[styles.cellItem, styles.cellBold]}>{t.total}</Text>
-          {cell('', 74)}
-          {cell(v.kg != null ? num(v.kg) : '', 74, true)}
-          {cell('', 74)}
-          {cell(num(v.amount), 74, true)}
-          {cell('', 74)}
-          {hasProfit ? cell(v.profit != null ? num(v.profit) : '', 74) : null}
-          {hasLastBuy ? cell('', 74) : null}
-        </View>
+    <View>
+      <View style={[styles.tableRow, styles.tableHead]}>
+        <Text style={[styles.cellItem, styles.cellBold]}>{t.item}</Text>
+        {head.map((h, k) => cell(h, k, true))}
       </View>
-    </ScrollView>
+      {v.lines.map((l, i) => {
+        const at = v.setOf[i];
+        const set = at != null ? v.sets[at] : null;
+        const own = set && l.isSet ? set.perKg : l.perKg;
+        const partOf = at != null ? (l.isSet ? t.setWithParts(at + 1) : t.partOf(at + 1)) : '';
+        const tail = po ? [n0(l.lastBuy)] : [n0(l.cost), l.profit != null ? `${num(l.profit)}${l.margin != null ? ` ${num(l.margin, 1)}%` : ''}` : '—'];
+        const cells = [`${num(l.qty)} ${l.uom}`.trim(), num(l.rate), num(l.amount), n0(l.kg), n0(own, 3), ...tail];
+        return (
+          <View key={i} style={styles.tableRow}>
+            <View style={styles.cellItem}>
+              <Text style={styles.cellName}>{`${i + 1}. ${l.name}`}</Text>
+              <Text style={styles.cellSub}>{[l.code, l.brand, partOf].filter(Boolean).join(' · ')}</Text>
+            </View>
+            {cells.map((c, k) => cell(c, k, k === 4))}
+          </View>
+        );
+      })}
+      <View style={[styles.tableRow, styles.tableHead]}>
+        <Text style={[styles.cellItem, styles.cellBold]}>{t.total}</Text>
+        {foot.map((c, k) => cell(c, k, true))}
+      </View>
+    </View>
   );
 }
 
@@ -639,11 +581,13 @@ const styles = StyleSheet.create({
   sheetBody: {padding: 14},
   full: {flex: 1, backgroundColor: BRAND.card},
   line: {paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: BRAND.line},
-  tableRow: {flexDirection: 'row', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: BRAND.line},
+  tableRow: {flexDirection: 'row', alignItems: 'center', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: BRAND.line},
   tableHead: {backgroundColor: BRAND.line},
-  cellItem: {width: 190, paddingHorizontal: 4},
-  cell: {textAlign: 'right', paddingHorizontal: 4, color: BRAND.text, fontSize: 12},
-  cellBold: {fontWeight: '700', color: BRAND.text, fontSize: 12},
+  cellItem: {flex: 2.4, paddingHorizontal: 2},
+  cellName: {color: BRAND.text, fontWeight: '600', fontSize: 10},
+  cellSub: {color: BRAND.sub, fontSize: 9},
+  cell: {flex: 1, textAlign: 'right', paddingHorizontal: 2, color: BRAND.text, fontSize: 9.5},
+  cellBold: {fontWeight: '700', color: BRAND.text, fontSize: 9.5},
   lineHead: {flexDirection: 'row', gap: 8, alignItems: 'flex-start'},
   lineName: {flex: 1, color: BRAND.text, fontWeight: '600', fontSize: 13},
   perKg: {color: BRAND.accent, fontWeight: '700', fontSize: 14},
