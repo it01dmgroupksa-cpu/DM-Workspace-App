@@ -89,7 +89,13 @@ export function DocumentCard({m}: {m: Message}) {
     if (pdfBusy) return;
     setPdfBusy(true);
     try {
-      const page = await loadErpPdfViewer(docPdfUrl(a), a.name, lang);
+      // ERP now and then fails to make the PDF (it fetches the letterhead images over the network):
+      // up to 3 tries before saying it couldn't.
+      let page = await loadErpPdfViewer(docPdfUrl(a), a.name, lang);
+      for (let i = 1; i < 3 && !page; i++) {
+        await new Promise(r => setTimeout(r, 800 * i));
+        page = await loadErpPdfViewer(docPdfUrl(a), a.name, lang);
+      }
       if (!page) return Alert.alert(t.notDone, t.pdfFailed);
       setPdfPage(page);
       setPopup('pdf');
