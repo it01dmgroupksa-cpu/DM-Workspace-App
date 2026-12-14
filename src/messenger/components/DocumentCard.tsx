@@ -44,7 +44,7 @@ import {
   type DocPopup,
   type DocumentApproval,
 } from '../documents';
-import type {ItemTotals, Items} from '../documents';
+import type {ItemTotals, Items, VehicleExpense} from '../documents';
 import {loadErpPdfViewer} from '../downloads';
 import {Pdf} from './MediaViewer';
 import {deviceLang} from '../../twoFactor';
@@ -239,6 +239,8 @@ function PopupBody({kind, a, lang}: {kind: DocPopup; a: DocumentApproval; lang: 
   if (kind === 'history')
     return (
       <View>
+        {a.vehicle ? <VehicleExpenses x={a.vehicle.expenses} lang={lang} /> : null}
+        {a.vehicle ? <Text style={[styles.groupTitle, dir]}>{t.thisRequest}</Text> : null}
         {(a.history || []).map((h, i) => (
           <View key={i} style={styles.line}>
             <Text style={[styles.lineName, dir]}>{h.state}</Text>
@@ -355,52 +357,92 @@ function ItemsSheet({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
   if (!found) return <ActivityIndicator color={BRAND.accent} />;
   const v = found.value;
   const cur = a.currency;
-  const pair = (label: string, value: string) => (
-    <View key={label} style={styles.row}>
-      <Text style={[styles.itemLabel, dir]}>{label}</Text>
-      <Text style={[styles.value, dir]}>{value}</Text>
-    </View>
-  );
   return (
     <View>
-      <Text style={[styles.big, dir]}>{`${money(v.total, cur)} ${t.withVat}`}</Text>
-      <Text style={[styles.lineMeta, dir]}>
-        {[t.lines(v.lines.length), `${num(v.amount)} ${t.beforeVat}`, `${t.vat} ${num(v.vat)}`, v.kg != null ? `${num(v.kg)} kg` : t.noWeights]
-          .filter(Boolean)
-          .join(' · ')}
-      </Text>
+      <Text style={[styles.big, dir]}>{`${money(v.amount, cur)} ${t.beforeVat}`}</Text>
+      <Text style={[styles.lineMeta, dir]}>{[t.lines(v.lines.length), v.kg != null ? `${num(v.kg)} kg` : t.noWeights].join(' · ')}</Text>
       {v.profit != null ? <Text style={[styles.lineMeta, dir]}>{`${t.profit} ${num(v.profit)}${v.margin != null ? ` (${num(v.margin, 1)}%)` : ''}`}</Text> : null}
       <ItemGroups v={v} lang={lang} />
       <View style={styles.gap} />
-      {v.lines.map((l, i) => {
-        const at = v.setOf[i];
-        const set = at != null ? v.sets[at] : null;
-        const own = set && l.isSet ? set.perKg : l.perKg;
-        const partOf = at != null ? (l.isSet ? t.setWithParts(at + 1) : t.partOf(at + 1)) : '';
-        const withParts = set && l.isSet && set.parts && set.kg != null ? ` · ${t.kgWithParts(num(set.kg))}` : '';
-        return (
-        <View key={i} style={styles.line}>
-          <View style={styles.lineHead}>
-            <Text style={[styles.lineName, dir]}>{`${i + 1}. ${l.name}`}</Text>
-            <Text style={styles.perKg}>{own != null ? `${num(own, 3)}/kg` : '—'}</Text>
-          </View>
-          <Text style={[styles.lineMeta, dir]}>{[l.code, l.brand, partOf, l.description].filter(Boolean).join(' · ')}</Text>
-          {pair(t.qty, [`${num(l.qty)} ${l.uom}`.trim(), l.stockQty != null ? `= ${num(l.stockQty)} ${l.stockUom}` : ''].filter(Boolean).join(' '))}
-          {pair(t.rate, [num(l.rate), l.listRate != null ? `${t.list} ${num(l.listRate)}` : '', l.discount != null ? `${t.discount} ${num(l.discount)}%` : ''].filter(Boolean).join(' · '))}
-          {pair(t.amountLabel, `${num(l.amount)} ${t.beforeVat}`)}
-          {l.vat != null ? pair(t.vat, `${l.vatRate != null ? `${num(l.vatRate)}% · ` : ''}${num(l.vat)}`) : null}
-          {l.total != null ? pair(t.total, `${money(l.total, cur)} ${t.withVat}`) : null}
-          {pair(t.weight, (l.kg != null ? `${num(l.kg)} kg${l.perKg != null && !withParts ? ` · ${num(l.perKg, 3)} ${t.perKg.toLowerCase()}` : ''}` : t.noWeight) + withParts)}
-          {l.date || l.warehouse ? pair(a.doctype === 'Purchase Order' ? t.requiredBy : t.delivery, [l.date ? day(l.date) : '', l.warehouse].filter(Boolean).join(' · ')) : null}
-          {l.inStock != null ? pair(t.inStock, `${num(l.inStock)} ${l.stockUom}`.trim()) : null}
-          {l.cost != null ? pair(t.cost, `${num(l.cost)}${l.profit != null ? ` · ${t.profit} ${num(l.profit)}${l.margin != null ? ` (${num(l.margin, 1)}%)` : ''}` : ''}`) : null}
-          {l.lastBuy != null ? pair(t.lastBuy, num(l.lastBuy)) : null}
-          {l.done != null ? pair(a.doctype === 'Purchase Order' ? t.received : t.delivered, `${num(l.done)} / ${num(l.qty)} ${l.uom}`.trim()) : null}
-          {l.quotation ? pair(t.fromQuotation, l.quotation) : null}
-        </View>
-        );
-      })}
+      <LinesTable v={v} lang={lang} />
       <Text style={[styles.hint, dir]}>{t.perKgHint}</Text>
+    </View>
+  );
+}
+
+// Every line as one table row: item name and code, quantity, weight, rate, amount before VAT, per kg
+// (a set: with its parts); Profit (orders, quotations) or Last buy (POs) only when ERP has them.
+function LinesTable({v, lang}: {v: Items; lang: 'en' | 'ar'}) {
+  const t = documentText(lang);
+  const hasProfit = v.lines.some(l => l.profit != null);
+  const hasLastBuy = v.lines.some(l => l.lastBuy != null);
+  const cell = (text: string, w: number, bold = false, key?: string) => (
+    <Text key={key} style={[styles.cell, {width: w}, bold ? styles.cellBold : null]}>{text}</Text>
+  );
+  const head = [t.qty, t.kg, t.rate, t.amountLabel, t.perKgCol, ...(hasProfit ? [t.profitCol] : []), ...(hasLastBuy ? [t.lastBuyCol] : [])];
+  return (
+    <ScrollView horizontal>
+      <View>
+        <View style={[styles.tableRow, styles.tableHead]}>
+          <Text style={[styles.cellItem, styles.cellBold]}>{t.item}</Text>
+          {head.map(h => cell(h, 74, true, h))}
+        </View>
+        {v.lines.map((l, i) => {
+          const at = v.setOf[i];
+          const set = at != null ? v.sets[at] : null;
+          const own = set && l.isSet ? set.perKg : l.perKg;
+          const partOf = at != null ? (l.isSet ? t.setWithParts(at + 1) : t.partOf(at + 1)) : '';
+          return (
+            <View key={i} style={styles.tableRow}>
+              <View style={styles.cellItem}>
+                <Text style={styles.lineName}>{`${i + 1}. ${l.name}`}</Text>
+                <Text style={styles.lineMeta}>{[l.code, partOf].filter(Boolean).join(' · ')}</Text>
+              </View>
+              {cell(`${num(l.qty)} ${l.uom}`.trim(), 74)}
+              {cell(l.kg != null ? num(l.kg) : '—', 74)}
+              {cell(num(l.rate), 74)}
+              {cell(num(l.amount), 74)}
+              {cell(own != null ? num(own, 3) : '—', 74, true)}
+              {hasProfit ? cell(l.profit != null ? `${num(l.profit)}${l.margin != null ? ` (${num(l.margin, 1)}%)` : ''}` : '—', 74) : null}
+              {hasLastBuy ? cell(l.lastBuy != null ? num(l.lastBuy) : '—', 74) : null}
+            </View>
+          );
+        })}
+        <View style={[styles.tableRow, styles.tableHead]}>
+          <Text style={[styles.cellItem, styles.cellBold]}>{t.total}</Text>
+          {cell('', 74)}
+          {cell(v.kg != null ? num(v.kg) : '', 74, true)}
+          {cell('', 74)}
+          {cell(num(v.amount), 74, true)}
+          {cell('', 74)}
+          {hasProfit ? cell(v.profit != null ? num(v.profit) : '', 74) : null}
+          {hasLastBuy ? cell('', 74) : null}
+        </View>
+      </View>
+    </ScrollView>
+  );
+}
+
+// The vehicle's earlier requests (newest first) and what the last 12 months cost.
+function VehicleExpenses({x, lang}: {x: {plate: string; rows: VehicleExpense[]} | null | undefined; lang: 'en' | 'ar'}) {
+  const t = documentText(lang);
+  const dir = lang === 'ar' ? styles.rtlText : null;
+  if (!x) return <Text style={[styles.hint, dir]}>{t.noPlate}</Text>;
+  if (!x.rows.length) return <Text style={[styles.hint, dir]}>{t.noEarlier(x.plate)}</Text>;
+  const since = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
+  const year12 = x.rows.filter(r => (r.date || '') >= since).reduce((n, r) => n + (r.amount || 0), 0);
+  return (
+    <View>
+      <Text style={[styles.groupTitle, dir]}>{`${t.earlier(x.plate)} · ${t.last12(money(year12, 'SAR'))}`}</Text>
+      {x.rows.map(r => (
+        <View key={r.name} style={styles.line}>
+          <View style={styles.lineHead}>
+            <Text style={[styles.lineName, dir]}>{r.what}</Text>
+            <Text style={styles.perKg}>{num(r.amount ?? 0)}</Text>
+          </View>
+          <Text style={[styles.lineMeta, dir]}>{[r.date ? day(r.date) : '', r.name, r.state].filter(Boolean).join(' · ')}</Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -597,6 +639,11 @@ const styles = StyleSheet.create({
   sheetBody: {padding: 14},
   full: {flex: 1, backgroundColor: BRAND.card},
   line: {paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: BRAND.line},
+  tableRow: {flexDirection: 'row', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: BRAND.line},
+  tableHead: {backgroundColor: BRAND.line},
+  cellItem: {width: 190, paddingHorizontal: 4},
+  cell: {textAlign: 'right', paddingHorizontal: 4, color: BRAND.text, fontSize: 12},
+  cellBold: {fontWeight: '700', color: BRAND.text, fontSize: 12},
   lineHead: {flexDirection: 'row', gap: 8, alignItems: 'flex-start'},
   lineName: {flex: 1, color: BRAND.text, fontWeight: '600', fontSize: 13},
   perKg: {color: BRAND.accent, fontWeight: '700', fontSize: 14},
