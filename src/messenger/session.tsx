@@ -10,6 +10,7 @@ import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {ERP_ORIGIN} from './config';
 import {nativeCalls} from './nativeCalls';
+import {logError} from './errorLog';
 import {callActive, onCallActiveChange} from './callActive';
 import {
   OtpError,
@@ -103,13 +104,18 @@ export async function erpCall<T = any>(
     });
     learnClock(response);
     json = await response.json().catch(() => ({}));
-  } catch {
+  } catch (cause: any) {
+    logError('erp', `Network request failed: ${cause?.name === 'AbortError' ? 'timed out' : cause?.message || 'no connection'}`, {method});
     throw new ErpError('No connection. Check your network.', 0);
   } finally {
     clearTimeout(timer);
   }
-  if (!response.ok || json.exc || json.exc_type)
-    throw new ErpError(errorText(json, response.status), response.status, json);
+  if (!response.ok || json.exc || json.exc_type) {
+    const error = new ErpError(errorText(json, response.status), response.status, json);
+    // ERP refusing an expired sign-in is not an error worth reporting; everything else is.
+    if (response.status !== 401) logError('erp', error, {method, status: response.status});
+    throw error;
+  }
   return {message: json.message as T, response, body: json};
 }
 // The server's clock against this phone's, from a reply's Date header (to the second):

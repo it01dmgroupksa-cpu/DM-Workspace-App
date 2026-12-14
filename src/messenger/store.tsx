@@ -1,3 +1,4 @@
+import {setErrorReportUrl} from './errorLog';
 import React, {
   createContext,
   useCallback,
@@ -1311,6 +1312,7 @@ export function createMessenger(me: string, render: () => void) {
         canBroadcast: !!boot.canBroadcast,
       };
       state.androidApp = boot.androidApp ?? null;
+      setErrorReportUrl(boot.errorReport);
       setCompanyStickers(boot.companyStickers);
       people.set(me, {...boot.me});
       const seen = new Set<string>();

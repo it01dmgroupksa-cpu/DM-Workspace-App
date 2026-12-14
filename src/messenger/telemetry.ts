@@ -1,4 +1,5 @@
 import {nativeCalls} from './nativeCalls';
+import {logError} from './errorLog';
 
 // JavaScript errors go to Crashlytics too (Telemetry.kt), next to native crashes and the
 // call-event trail, so a problem on someone's phone shows up in the Firebase console.
@@ -14,6 +15,8 @@ export function installErrorReporting() {
   installed = true;
   const previous = ErrorUtils.getGlobalHandler();
   ErrorUtils.setGlobalHandler((error, isFatal) => {
+    // The panel's error log too (errorLog.ts): works on iPhone and Android, seen live.
+    logError(isFatal ? 'crash' : 'error', error, {}, !!isFatal);
     try {
       nativeCalls.reportError(
         String(error?.message ?? error),
