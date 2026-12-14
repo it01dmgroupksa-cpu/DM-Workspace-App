@@ -39,6 +39,9 @@ export type DocumentApproval = {
   currency?: string | null;
   total: number;
   baseTotal?: number | null; // SAR, what the limits use, when the document is in USD, AED, ...
+  netTotal?: number | null; // before VAT: what the card shows (orders, quotations, POs)
+  baseNetTotal?: number | null;
+  salesPerson?: string | null;
   partyName?: string | null;
   division?: string | null;
   paymentTerms?: string | null;
@@ -70,7 +73,15 @@ export type DocumentApproval = {
     lastPaymentDate?: string | null;
     lastPaymentAmount?: number | null;
   } | null;
-  vehicle?: {plate: string; category?: string | null; details?: string | null; invoiceNo?: string | null; receipt?: string | null} | null;
+  vehicle?: {
+    plate: string;
+    category?: string | null;
+    details?: string | null;
+    invoiceNo?: string | null;
+    receipt?: string | null;
+    // The vehicle's earlier requests, newest first, for the History popup.
+    expenses?: {plate: string; rows: VehicleExpense[]} | null;
+  } | null;
   request?: {
     type?: string | null;
     subject?: string | null;
@@ -80,6 +91,7 @@ export type DocumentApproval = {
     attachment?: string | null;
   } | null;
 };
+export type VehicleExpense = {name: string; date?: string | null; what: string; amount?: number | null; state?: string | null};
 // Hold: today's workflow puts a plain card's document (a Material Request, a GMR) On-Hold, with a reason.
 export type DocAction = 'Approve' | 'Hold' | 'Reject' | 'CEO Reject';
 export type DocPopup = 'items' | 'account' | 'receivable' | 'pdf' | 'cost' | 'payments' | 'history' | 'details' | 'receipt';
@@ -109,7 +121,10 @@ const T = {
     customer: 'Customer', supplier: 'Supplier', vehicle: 'Vehicle', amount: 'Amount', date: 'Date',
     type: 'Type', request: 'Request', why: 'Why', forRef: 'For', lineCount: (n: number) => `${n} lines`,
     hold: 'Hold', holdPlaceholder: 'Why (the requester sees this)',
-    total: 'Total', withVat: 'with VAT', weight: 'Weight', noWeights: 'No weights in ERP',
+    total: 'Total', withVat: 'with VAT', salesPerson: 'Salesperson',
+    earlier: (plate: string) => `${plate}: earlier expenses`, last12: (m: string) => `last 12 months ${m}`,
+    noEarlier: (plate: string) => `No earlier expenses for ${plate}.`, noPlate: 'No plate found on this request, so no vehicle history.',
+    thisRequest: 'This request', kg: 'Kg', perKgCol: 'Per kg', profitCol: 'Profit', lastBuyCol: 'Last buy', weight: 'Weight', noWeights: 'No weights in ERP',
     weighed: (n: number, of: number) => `${n} of ${of} lines weighed`,
     terms: 'Terms', due: 'due', overdue: 'Overdue', checkedBy: 'Checked by', approvedBy: 'Approved by',
     ceo: 'CEO', rejectedBy: 'Rejected by', reason: 'Reason', reject: 'Reject',
@@ -178,7 +193,10 @@ const T = {
     customer: 'العميل', supplier: 'المورد', vehicle: 'المركبة', amount: 'المبلغ', date: 'التاريخ',
     type: 'النوع', request: 'الطلب', why: 'السبب', forRef: 'المرجع', lineCount: (n: number) => `${n} بنود`,
     hold: 'تعليق', holdPlaceholder: 'السبب (يراه مقدم الطلب)',
-    total: 'الإجمالي', withVat: 'شامل الضريبة', weight: 'الوزن', noWeights: 'لا أوزان في ERP',
+    total: 'الإجمالي', withVat: 'شامل الضريبة', salesPerson: 'المندوب',
+    earlier: (plate: string) => `${plate}: المصاريف السابقة`, last12: (m: string) => `آخر 12 شهراً ${m}`,
+    noEarlier: (plate: string) => `لا مصاريف سابقة للمركبة ${plate}.`, noPlate: 'لا توجد لوحة في هذا الطلب، فلا سجل للمركبة.',
+    thisRequest: 'هذا الطلب', kg: 'كغ', perKgCol: 'للكيلو', profitCol: 'الربح', lastBuyCol: 'آخر شراء', weight: 'الوزن', noWeights: 'لا أوزان في ERP',
     weighed: (n: number, of: number) => `${n} من ${of} بنود موزونة`,
     terms: 'الشروط', due: 'الاستحقاق', overdue: 'متأخر', checkedBy: 'دققه', approvedBy: 'وافق',
     ceo: 'الرئيس التنفيذي', rejectedBy: 'رفضه', reason: 'السبب', reject: 'الرفض',
@@ -289,6 +307,19 @@ export async function docCostSheets(a: Pick<DocumentApproval, 'doctype' | 'name'
     quotations = [...new Set((rows || []).map(r => r.prevdoc_docname).filter((q): q is string => !!q))];
   }
   if (!quotations.length) return {quotations, sheets: [] as CostSheet[]};
+  // An amended quotation (Q-…-1) keeps the calculator made for the one it replaced.
+  let look = quotations;
+  for (let i = 0; i < 3 && look.length; i++) {
+    const prev = (
+      await erpCall(
+        'frappe.client.get_list',
+        {doctype: 'Quotation', filters: [['name', 'in', look], ['amended_from', 'is', 'set']], fields: ['amended_from'], limit_page_length: 20},
+        sid,
+      )
+    ).message as {amended_from?: string | null}[] | undefined;
+    look = (prev || []).map(r => r.amended_from).filter((q): q is string => !!q && !quotations.includes(q));
+    quotations = [...quotations, ...look];
+  }
   const sheets = (
     await erpCall(
       'frappe.client.get_list',
@@ -653,8 +684,12 @@ export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string
     if ((a.account?.overdue ?? 0) > 0) rows.push([t.overdue, money(a.account!.overdue, a.currency), true]);
   } else {
     rows.push([a.doctype === 'Purchase Order' ? t.supplier : t.customer, [a.partyName, a.division].filter(Boolean).join(' · ')]);
-    const sar = a.currency && a.currency !== 'SAR' && a.baseTotal != null ? ` · ≈ ${money(a.baseTotal, 'SAR')}` : '';
-    rows.push([t.total, `${money(a.total, a.currency)} ${t.withVat}${sar}`]);
+    if (a.salesPerson) rows.push([t.salesPerson, a.salesPerson]);
+    // Before VAT (the CEO decides on the net amount); an older card without it shows its total.
+    const net = (a.netTotal ?? 0) > 0 ? a.netTotal! : a.total;
+    const baseNet = (a.baseNetTotal ?? 0) > 0 ? a.baseNetTotal : a.baseTotal;
+    const sar = a.currency && a.currency !== 'SAR' && baseNet != null ? ` · ≈ ${money(baseNet, 'SAR')}` : '';
+    rows.push([t.total, `${money(net, a.currency)} ${t.beforeVat}${sar}`]);
     const lines = a.lines || [];
     if (a.totalKg != null) {
       const part = (a.weighedLines ?? 0) < lines.length ? ` · ${t.weighed(a.weighedLines ?? 0, lines.length)}` : '';
