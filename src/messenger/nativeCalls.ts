@@ -59,8 +59,6 @@ type Native = {
   ringback?(on: boolean): void;
   tone?(kind: string): void;
   haptic?(kind: string): void;
-  // From builds made after 2026-12-14: Share in the file viewer (WhatsAppShare.kt FileShare).
-  shareFile?(path: string, mime: string | null, title: string | null): Promise<boolean>;
 };
 
 // What the call check (DiagnosticsScreen) shows, from DmCallsModule.diagnostics.
@@ -289,11 +287,6 @@ export const nativeCalls = {
     text: string | null,
   ): Promise<number> =>
     native ? native.shareToWhatsApp(path, mime, text) : Promise.resolve(0),
-  // Share in the file viewer (downloads.ts shareLocal): Android's share sheet with the file.
-  // Missing from an app built before it: the viewer then shows no Share button on Android.
-  canShareFile: typeof native?.shareFile === 'function',
-  shareFile: (path: string, mime: string | null, title: string | null): Promise<boolean> =>
-    native?.shareFile ? native.shareFile(path, mime, title) : Promise.resolve(false),
   // Reports to Crashlytics (telemetry.ts).
   reportError: (message: string, stack: string, fatal: boolean) =>
     safely(n => n.reportError(message, stack, fatal)),

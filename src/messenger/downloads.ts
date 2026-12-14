@@ -1,10 +1,9 @@
 import {useSyncExternalStore} from 'react';
-import {Alert, Platform, Share} from 'react-native';
+import {Alert, NativeModules, Platform, Share} from 'react-native';
 import RNBlobUtil from 'react-native-blob-util';
 import type {FileInfo} from './types';
 import {t} from './i18n';
 import {PANEL_ORIGIN} from './config';
-import {nativeCalls} from './nativeCalls';
 
 // Saving and printing a chat's file inside the app, never through the browser.
 // - Android: Save puts it in Downloads through the phone's Download Manager (with its
@@ -153,12 +152,20 @@ export function saveFile(file: FileInfo, fresh?: () => Promise<FileInfo>): Promi
 // (WhatsApp, email, Drive...). iPhone: always. Android: from the app build with FileShare; an older
 // install shows no Share button (canShareFiles). A chat file comes through the same "&download=1" link
 // as Download, so the panel's download rule and count apply to sharing too.
-export const canShareFiles = () => Platform.OS === 'ios' || nativeCalls.canShareFile;
+// Android's shareFile (DmCallsModule.kt, FileShare), read here rather than through nativeCalls.ts,
+// which loads CallKit and expo with it. Missing from apps built before 2026-12-14.
+type NativeShare = (path: string, mime: string | null, title: string | null) => Promise<boolean>;
+const nativeShare = (): NativeShare | null => {
+  const n = Platform.OS === 'android' ? NativeModules.DmCalls : null;
+  return typeof n?.shareFile === 'function' ? n.shareFile : null;
+};
+export const canShareFiles = () => Platform.OS === 'ios' || !!nativeShare();
 
 export async function shareLocal(path: string, mime: string, name: string) {
   if (Platform.OS === 'ios') return void (await Share.share({url: 'file://' + path, title: name}));
-  if (!nativeCalls.canShareFile) throw new Error(t('viewer.share.update'));
-  await nativeCalls.shareFile(path, mime || null, name || null);
+  const share = nativeShare();
+  if (!share) throw new Error(t('viewer.share.update'));
+  await share(path, mime || null, name || null);
 }
 
 export async function shareFile(file: FileInfo) {
