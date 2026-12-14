@@ -129,7 +129,22 @@ describe('document approval cards', () => {
     expect(docState({...cn, state: 'cancelled'}).tone).toBe('no');
   });
 
-  it('opens ERP pages with the Messenger session', () => {
+  it('shows a Material Request without an amount, with Hold for the people ERP names', () => {
+    const mr = order({
+      doctype: 'Material Request', name: 'MR-DM-2026-02332', state: 'Pending', partyName: null, division: null, total: 0,
+      account: null, approvals: {}, lines: [], lineCount: 2, totalKg: null,
+      actors: {Approve: ['info@x'], Hold: ['info@x'], Reject: ['info@x']},
+      request: {type: 'Purchase · Local', subject: 'Cotton rope', reference: 'SO-DM-2026-19602', reasons: 'Sales Order'},
+    });
+    expect(docTitle(mr)).toBe('Material request');
+    expect(docTitle(mr, 'ar')).toBe('طلب مواد');
+    expect(docState(mr).label).toBe('Waiting for approval');
+    expect(docFace(mr)).toEqual([['Type', 'Purchase · Local'], ['Request', 'Cotton rope'], ['Items', '2 lines'], ['Why', 'Sales Order'], ['For', 'SO-DM-2026-19602']]);
+    expect(docActions(mr, 'info@x')).toEqual(['Approve', 'Hold', 'Reject']);
+    expect(docState({...mr, state: 'On-Hold'}, 'ar').label).toBe('معلّق');
+  });
+
+    it('opens ERP pages with the Messenger session', () => {
     expect(docPdfUrl(order())).toBe(
       'https://dmgroup.frappe.cloud/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Order&name=SO-DM-2026-19483&no_letterhead=0&sid=s1',
     );
