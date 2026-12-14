@@ -1,5 +1,5 @@
 import React, {useEffect} from 'react';
-import {ActivityIndicator, StyleSheet, View} from 'react-native';
+import {ActivityIndicator, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {createStackNavigator} from '@react-navigation/stack';
 import {BRAND} from './config';
@@ -21,16 +21,41 @@ import {BroadcastScreen} from './screens/BroadcastScreen';
 import {SignInScreen} from './screens/SignInScreen';
 import {DiagnosticsScreen} from './screens/DiagnosticsScreen';
 import {installErrorReporting} from './telemetry';
+import {logError, startErrorLog} from './errorLog';
 import {attachVoice} from './voice';
 import {dirStyle, isRTL} from './i18n';
 
 // JavaScript errors reach Crashlytics alongside native crashes (telemetry.ts).
 installErrorReporting();
+startErrorLog();
 
 export {navigationRef, navigationReady} from './navigation';
 export {messengerStart, startPlace, watchPlace, type Place} from './entry';
 export {useUnread} from './store';
 export {useChatSession, whyMessengerSignInFailed} from './session';
+
+// A screen that throws while drawing: logged (errorLog.ts) and shown as a short message with a way back,
+// instead of a blank app.
+class DrawGuard extends React.Component<{children: React.ReactNode}, {failed: boolean}> {
+  state = {failed: false};
+  static getDerivedStateFromError() {
+    return {failed: true};
+  }
+  componentDidCatch(error: unknown, info: {componentStack?: string | null}) {
+    logError('render', error, {screen: String(info?.componentStack || '').trim().split('\n')[0].slice(0, 200)});
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <View style={[styles.fill, styles.guard]}>
+        <Text style={styles.guardText}>Something went wrong on this screen. It has been reported.</Text>
+        <Text style={styles.guardButton} onPress={() => this.setState({failed: false})}>
+          Try again
+        </Text>
+      </View>
+    );
+  }
+}
 
 function Signed({children}: {children: React.ReactNode}) {
   const {session} = useChatSession();
@@ -69,7 +94,9 @@ export function MessengerRoot({children}: {children: React.ReactNode}) {
   return (
     <SafeAreaProvider>
       <ChatSessionProvider>
-        <Signed>{children}</Signed>
+        <DrawGuard>
+          <Signed>{children}</Signed>
+        </DrawGuard>
         <SilentUpdateNotice />
       </ChatSessionProvider>
     </SafeAreaProvider>
@@ -126,4 +153,7 @@ export function MessengerScreen() {
 const styles = StyleSheet.create({
   fill: {flex: 1},
   center: {alignItems: 'center', justifyContent: 'center'},
+  guard: {alignItems: 'center', justifyContent: 'center', padding: 24},
+  guardText: {fontSize: 15, textAlign: 'center', color: '#344054'},
+  guardButton: {marginTop: 16, fontSize: 15, fontWeight: '600', color: '#1d4ed8'},
 });

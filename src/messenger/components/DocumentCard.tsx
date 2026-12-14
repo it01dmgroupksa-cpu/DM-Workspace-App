@@ -49,6 +49,7 @@ import {loadErpPdfViewer} from '../downloads';
 import {Pdf} from './MediaViewer';
 import {deviceLang} from '../../twoFactor';
 import type {Message} from '../types';
+import {logError} from '../errorLog';
 
 // A Sales Order, Quotation, Purchase Order, vehicle, general request or credit note card in its approvals group.
 // Everyone in the group sees the face and can open the popups; only the people ERP names get
@@ -76,6 +77,7 @@ export function DocumentCard({m}: {m: Message}) {
       setRejecting(null);
       setReason('');
     } catch (e: any) {
+      logError('approval', e, {doctype: a.doctype, name: a.name, action, state: a.state});
       Alert.alert(t.notDone, e.message || t.tryAgain);
     } finally {
       setBusy(false);
@@ -96,7 +98,10 @@ export function DocumentCard({m}: {m: Message}) {
         await new Promise(r => setTimeout(r, 800 * i));
         page = await loadErpPdfViewer(docPdfUrl(a), a.name, lang);
       }
-      if (!page) return Alert.alert(t.notDone, t.pdfFailed);
+      if (!page) {
+        logError('pdf', 'PDF could not open after 3 tries', {doctype: a.doctype, name: a.name});
+        return Alert.alert(t.notDone, t.pdfFailed);
+      }
       setPdfPage(page);
       setPopup('pdf');
     } finally {
