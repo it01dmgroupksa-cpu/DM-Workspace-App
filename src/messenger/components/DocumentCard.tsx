@@ -101,6 +101,8 @@ export function DocumentCard({m}: {m: Message}) {
     setPopup(null);
     setPdfPage(null);
   };
+  // Reject, Send back (Reject on an approved document) or Hold: each asks for a reason first.
+  const actionLabel = (action: DocAction) => (action === 'CEO Reject' ? t.sendBack : action === 'Hold' ? t.hold : t.reject);
   const approve = () =>
     Alert.alert(t.confirm(a.name), t.confirmBody, [
       {text: t.cancel, style: 'cancel'},
@@ -143,7 +145,7 @@ export function DocumentCard({m}: {m: Message}) {
         <View>
           <TextInput
             style={[styles.input, dir]}
-            placeholder={t.reasonPlaceholder}
+            placeholder={rejecting === 'Hold' ? t.holdPlaceholder : t.reasonPlaceholder}
             value={reason}
             onChangeText={setReason}
             multiline
@@ -152,8 +154,8 @@ export function DocumentCard({m}: {m: Message}) {
           />
           {rejecting === 'CEO Reject' ? <Text style={[styles.hint, dir]}>{t.rejectApprovedHint}</Text> : null}
           <View style={styles.actions}>
-            <Pressable style={[styles.button, styles.reject]} onPress={() => decide(rejecting)}>
-              <Text style={[styles.buttonText, styles.rejectText]}>{rejecting === 'CEO Reject' ? t.sendBack : t.reject}</Text>
+            <Pressable style={[styles.button, rejecting === 'Hold' ? styles.hold : styles.reject]} onPress={() => decide(rejecting)}>
+              <Text style={[styles.buttonText, rejecting === 'Hold' ? styles.holdText : styles.rejectText]}>{actionLabel(rejecting)}</Text>
             </Pressable>
             <Pressable style={styles.plain} onPress={() => setRejecting(null)}>
               <Text style={styles.plainText}>{t.cancel}</Text>
@@ -169,8 +171,8 @@ export function DocumentCard({m}: {m: Message}) {
                   <Text style={styles.buttonText}>{t.approve}</Text>
                 </Pressable>
               ) : (
-                <Pressable key={action} style={[styles.button, styles.reject]} onPress={() => setRejecting(action)}>
-                  <Text style={[styles.buttonText, styles.rejectText]}>{action === 'CEO Reject' ? t.sendBack : t.reject}</Text>
+                <Pressable key={action} style={[styles.button, action === 'Hold' ? styles.hold : styles.reject]} onPress={() => setRejecting(action)}>
+                  <Text style={[styles.buttonText, action === 'Hold' ? styles.holdText : styles.rejectText]}>{actionLabel(action)}</Text>
                 </Pressable>
               ),
             )}
@@ -582,6 +584,8 @@ const styles = StyleSheet.create({
   buttonText: {color: '#fff', fontWeight: '600'},
   reject: {backgroundColor: 'transparent', borderWidth: 1, borderColor: BRAND.danger},
   rejectText: {color: BRAND.danger},
+  hold: {backgroundColor: 'transparent', borderWidth: 1, borderColor: '#b45309'},
+  holdText: {color: '#b45309'},
   plain: {paddingHorizontal: 12, paddingVertical: 8},
   plainText: {color: BRAND.sub},
   input: {borderWidth: 1, borderColor: BRAND.line, borderRadius: 8, padding: 8, marginTop: 10, minHeight: 60, color: BRAND.text},
