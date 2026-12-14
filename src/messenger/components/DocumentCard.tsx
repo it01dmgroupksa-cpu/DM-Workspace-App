@@ -44,7 +44,7 @@ import {
   type DocPopup,
   type DocumentApproval,
 } from '../documents';
-import type {Items, VehicleExpense} from '../documents';
+import type {CostRow, Items, VehicleExpense} from '../documents';
 import {loadErpPdfViewer} from '../downloads';
 import {Pdf} from './MediaViewer';
 import {deviceLang} from '../../twoFactor';
@@ -393,7 +393,7 @@ function VehicleExpenses({x, lang}: {x: {plate: string; rows: VehicleExpense[]} 
 function CostSheets({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
   const t = documentText(lang);
   const dir = lang === 'ar' ? styles.rtlText : null;
-  const [found, setFound] = useState<{quotations: string[]; sheets: CostSheet[]} | null>(null);
+  const [found, setFound] = useState<{quotations: string[]; sheets: CostSheet[]; rows: CostRow[]} | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     let live = true;
@@ -409,8 +409,43 @@ function CostSheets({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
   if (!found) return <ActivityIndicator color={BRAND.accent} />;
   if (!found.quotations.length) return <Text style={dir}>{t.noQuotation}</Text>;
   if (!found.sheets.length) return <Text style={dir}>{t.noCost(found.quotations.join(', '))}</Text>;
+  const rows = found.rows;
+  const sum = (k: 'amount' | 'cost' | 'profit') => rows.reduce((n, r) => n + r[k], 0);
+  const head = [t.qty, t.netRateCol, t.amountLabel, t.valuationCol, t.costCol, t.profitCol, t.markupCol];
+  const cell = (text: string, key: number, extra?: object) => (
+    <Text key={key} style={[styles.cell, extra]} numberOfLines={2}>
+      {text}
+    </Text>
+  );
   return (
     <View>
+      {rows.length ? (
+        <View>
+          <Text style={[styles.lineMeta, dir]}>{t.costFor(found.sheets[0].quotation_name, found.sheets[0].modified ? day(found.sheets[0].modified) : '')}</Text>
+          <View style={[styles.tableRow, styles.tableHead]}>
+            <Text style={[styles.cellItem, styles.cellBold]}>{t.item}</Text>
+            {head.map((h, k) => cell(h, k, styles.cellBold))}
+          </View>
+          {rows.map((r, i) => (
+            <View key={i} style={styles.tableRow}>
+              <View style={styles.cellItem}>
+                <Text style={styles.cellName}>{`${i + 1}. ${r.name}`}</Text>
+                <Text style={styles.cellSub}>{r.code}</Text>
+              </View>
+              {[num(r.qty), num(r.rate), num(r.amount), num(r.valuation), num(r.cost)].map((c, k) => cell(c, k))}
+              {cell(num(r.profit), 5, r.profit < 0 ? styles.red : undefined)}
+              {cell(r.markup != null ? `${num(r.markup, 1)}%` : '—', 6)}
+            </View>
+          ))}
+          <View style={[styles.tableRow, styles.tableHead]}>
+            <Text style={[styles.cellItem, styles.cellBold]}>{t.total}</Text>
+            {['', '', num(sum('amount')), '', num(sum('cost'))].map((c, k) => cell(c, k, styles.cellBold))}
+            {cell(num(sum('profit')), 5, [styles.cellBold, sum('profit') < 0 ? styles.red : null])}
+            {cell('', 6)}
+          </View>
+          <View style={styles.gap} />
+        </View>
+      ) : null}
       {found.sheets.map(s => (
         <Pressable key={s.name} style={styles.line} onPress={() => Linking.openURL(costSheetUrl(s.name)).catch(() => {})} accessibilityRole="link">
           <Text style={[styles.lineName, styles.link, dir]}>{s.name}</Text>
