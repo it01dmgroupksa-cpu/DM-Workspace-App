@@ -47,7 +47,9 @@ import {
 // is stamped with all of that, the salesman picks one of his customers, and it goes to his
 // manager (ERP "reports to") in Durar Messenger, with an ERP "Customer Visit Image" entry.
 
-type Customer = {name: string; customer_name: string};
+// isNew: a customer the salesman visited who is not in ERP (or not in his list) yet. Then
+// name is empty, customer_name is what he typed, and phone is optional.
+type Customer = {name: string; customer_name: string; isNew?: boolean; phone?: string};
 type Manager = {user: string; name: string};
 type Shot = {
   uri: string; // the stamped JPEG in the cache folder
@@ -279,7 +281,9 @@ export default function CustomerVisitScreen() {
   async function saveInErp(s: Shot, c: Customer, mgr: Manager) {
     return saveCustomerVisit(
       {
-        customer: c.name,
+        ...(c.isNew
+          ? {new_customer: 1, customer_name: c.customer_name, customer_phone: c.phone || undefined}
+          : {customer: c.name}),
         visit_time: erpTime(s.at),
         employee: employeeDetails?.name,
         sales_person: salesPerson || undefined,
@@ -336,6 +340,8 @@ export default function CustomerVisitScreen() {
       const conversationId = await messenger.openDirect(manager.user);
       const caption = visitCaption({
         customer: customer.customer_name || customer.name,
+        newCustomer: customer.isNew,
+        phone: customer.phone,
         salesman: employeeDetails?.employee_name,
         at: shot.at,
         address: shot.address,
@@ -397,6 +403,9 @@ export default function CustomerVisitScreen() {
             <Text style={customer ? styles.fieldText : styles.placeholder} numberOfLines={2}>
               {customer ? customer.customer_name || customer.name : 'Select customer'}
             </Text>
+            {customer?.isNew ? (
+              <Text style={styles.newTag}>New customer{customer.phone ? ` · ${customer.phone}` : ''}</Text>
+            ) : null}
           </Pressable>
           <Text style={styles.label}>Note (optional)</Text>
           <TextInput
@@ -548,8 +557,28 @@ function CustomerPicker({
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(false);
+  // The "New customer (not in my list)" form instead of the list.
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newPhone, setNewPhone] = useState('');
   const own = !!salesPerson;
   const insets = useSafeAreaInsets();
+
+  useEffect(() => {
+    if (!visible) setAdding(false);
+  }, [visible]);
+
+  function startAdding() {
+    setNewName(query.trim());
+    setNewPhone('');
+    setAdding(true);
+  }
+
+  const nameOk = newName.trim().length >= 2;
+  function useNew() {
+    if (!nameOk) return;
+    onPick({name: '', customer_name: newName.trim().slice(0, 140), isNew: true, phone: newPhone.trim().slice(0, 30)});
+  }
 
   // Staff without a Sales Person record search all customers.
   useEffect(() => {
@@ -580,38 +609,78 @@ function CustomerPicker({
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <View style={[styles.pickerScreen, {paddingTop: insets.top + 12, paddingBottom: insets.bottom}]}>
         <View style={styles.pickerTop}>
-          <Text style={styles.pickerTitle}>{own ? 'Your customers' : 'Find customer'}</Text>
-          <Pressable onPress={onClose} hitSlop={10}>
-            <Text style={styles.close}>Close</Text>
+          <Text style={styles.pickerTitle}>{adding ? 'New customer' : own ? 'Your customers' : 'Find customer'}</Text>
+          <Pressable onPress={adding ? () => setAdding(false) : onClose} hitSlop={10}>
+            <Text style={styles.close}>{adding ? 'Back' : 'Close'}</Text>
           </Pressable>
         </View>
-        <TextInput
-          style={styles.search}
-          value={query}
-          onChangeText={setQuery}
-          placeholder={own ? 'Search your customers' : 'Type at least 2 letters'}
-          placeholderTextColor="#999"
-          autoFocus
-        />
-        {loading || salesPerson === undefined ? <ActivityIndicator style={styles.pad} color={BRAND_BLUE} /> : null}
-        <FlatList
-          data={list}
-          keyExtractor={c => c.name}
-          keyboardShouldPersistTaps="handled"
-          initialNumToRender={30}
-          renderItem={({item}) => (
-            <Pressable style={styles.customer} onPress={() => onPick(item)}>
-              <Text style={styles.customerText}>{item.customer_name || item.name}</Text>
-            </Pressable>
-          )}
-          ListEmptyComponent={
-            !loading && salesPerson !== undefined ? (
-              <Text style={styles.empty}>
-                {own ? 'No customers found.' : query.trim().length < 2 ? 'Search by customer name.' : 'No customers found.'}
-              </Text>
-            ) : null
-          }
-        />
+        {adding ? (
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <ScrollView contentContainerStyle={styles.newForm} keyboardShouldPersistTaps="handled">
+              <Text style={styles.newHelp}>For a customer who is not in your list. Your BDM sees it is a new customer.</Text>
+              <Text style={styles.label}>Customer name</Text>
+              <TextInput
+                style={[styles.field, styles.fieldText]}
+                value={newName}
+                onChangeText={setNewName}
+                placeholder="Company or shop name"
+                placeholderTextColor="#999"
+                maxLength={140}
+                autoFocus
+              />
+              <Text style={styles.label}>Phone (optional)</Text>
+              <TextInput
+                style={[styles.field, styles.fieldText]}
+                value={newPhone}
+                onChangeText={setNewPhone}
+                placeholder="05xxxxxxxx"
+                placeholderTextColor="#999"
+                keyboardType="phone-pad"
+                maxLength={30}
+              />
+              <Pressable style={[styles.primary, styles.newUse, !nameOk && styles.disabled]} onPress={useNew} disabled={!nameOk}>
+                <Text style={styles.primaryText}>Use this customer</Text>
+              </Pressable>
+            </ScrollView>
+          </KeyboardAvoidingView>
+        ) : (
+          <>
+          <TextInput
+            style={styles.search}
+            value={query}
+            onChangeText={setQuery}
+            placeholder={own ? 'Search your customers' : 'Type at least 2 letters'}
+            placeholderTextColor="#999"
+            autoFocus
+          />
+          {loading || salesPerson === undefined ? <ActivityIndicator style={styles.pad} color={BRAND_BLUE} /> : null}
+          <FlatList
+            data={list}
+            keyExtractor={c => c.name}
+            keyboardShouldPersistTaps="handled"
+            initialNumToRender={30}
+            renderItem={({item}) => (
+              <Pressable style={styles.customer} onPress={() => onPick(item)}>
+                <Text style={styles.customerText}>{item.customer_name || item.name}</Text>
+              </Pressable>
+            )}
+            ListEmptyComponent={
+              !loading && salesPerson !== undefined ? (
+                <Text style={styles.empty}>
+                  {own ? 'No customers found.' : query.trim().length < 2 ? 'Search by customer name.' : 'No customers found.'}
+                </Text>
+              ) : null
+            }
+            ListFooterComponent={
+              salesPerson !== undefined ? (
+                <Pressable style={styles.newRow} onPress={startAdding}>
+                  <Text style={styles.newRowText}>+ New customer (not in my list)</Text>
+                </Pressable>
+              ) : null
+            }
+          />
+          </>
+        )}
       </View>
     </Modal>
   );
@@ -701,4 +770,10 @@ const styles = StyleSheet.create({
   customer: {paddingVertical: 14, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#ddd'},
   customerText: {fontSize: 16, color: '#111'},
   empty: {textAlign: 'center', color: '#777', marginTop: 24},
+  newTag: {marginTop: 4, fontSize: 13, color: BRAND_BLUE, fontWeight: '600'},
+  newRow: {paddingVertical: 16, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#ddd'},
+  newRowText: {fontSize: 16, color: BRAND_BLUE, fontWeight: '700'},
+  newForm: {paddingHorizontal: 16, paddingBottom: 24},
+  newHelp: {marginTop: 12, fontSize: 14, color: '#555'},
+  newUse: {marginTop: 20},
 });
