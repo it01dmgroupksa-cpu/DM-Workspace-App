@@ -136,8 +136,11 @@ export function metresBetween(a: {lat: number; lng: number}, b: {lat: number; ln
 }
 
 // What the manager reads under the photo in Messenger.
+// A new customer (not in ERP yet) says so, with the phone the salesman typed.
 export function visitCaption(v: {
   customer: string;
+  newCustomer?: boolean;
+  phone?: string;
   salesman?: string;
   at: Date;
   address?: string;
@@ -146,7 +149,8 @@ export function visitCaption(v: {
 }) {
   return [
     '📸 Customer visit',
-    `Customer: ${v.customer}`,
+    v.newCustomer ? `New customer (not in ERP): ${v.customer}` : `Customer: ${v.customer}`,
+    v.newCustomer && (v.phone || '').trim() ? `Phone: ${v.phone!.trim()}` : '',
     v.salesman ? `Salesman: ${v.salesman}` : '',
     `Time: ${stampTime(v.at)}`,
     v.address ? `Place: ${v.address}` : '',
