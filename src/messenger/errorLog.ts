@@ -61,6 +61,14 @@ function load() {
 }
 const save = () => AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue)).catch(() => {});
 
+// The signed link and this phone's id, for the call log (callTrail.ts), which reports to the same
+// person's link on the panel.
+export const errorReportUrl = () => url;
+export const errorDevice = async () => {
+  await load();
+  return device;
+};
+
 // Where to send: the signed link from Messenger's bootstrap (null after signing out: the queue is dropped).
 export function setErrorReportUrl(next: string | null | undefined) {
   url = next || null;

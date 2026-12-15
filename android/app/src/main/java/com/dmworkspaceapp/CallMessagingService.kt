@@ -39,7 +39,13 @@ class CallMessagingService : ExpoFirebaseMessagingService() {
       // start if its ring is still on the way. Nothing to show.
       "call-cancel" -> {
         dismiss(this, push.callId)
-        CallTelecom.cancelRinging(push.callId, DisconnectCause.REMOTE)
+        if (push.ended) {
+          // Over for everyone: a call answered here ends too, even if the app (JavaScript)
+          // lost it: its "Ongoing voice call" notification and Telecom call go.
+          OngoingCallService.stopIf(this, push.callId)
+          CallTelecom.end(push.callId, DisconnectCause.REMOTE)
+          DmCallsModule.emit("DmCallsHangup", push.callId)
+        } else CallTelecom.cancelRinging(push.callId, DisconnectCause.REMOTE)
       }
       // Missed: stop the ring, then Expo shows "Missed call from X" like any message.
       "missed-call" -> {

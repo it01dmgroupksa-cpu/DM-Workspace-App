@@ -53,6 +53,15 @@ class RingService : Service() {
     }
     Telemetry.event("notification_displayed ${call.callId}" + if (inApp) " (in app)" else " full_screen_intent_requested")
     Ringer.start(this)
+    // Answer opens the app, and an app that was closed spends seconds loading its
+    // JavaScript before it can join: start loading it now, while the phone rings.
+    if (!call.isTest)
+      try {
+        (application as? com.facebook.react.ReactApplication)?.reactHost?.start()
+        Telemetry.event("app warming up while ringing ${call.callId}")
+      } catch (e: Exception) {
+        Telemetry.problem("app warm-up failed ${call.callId}", e)
+      }
     if (inApp) {
       try {
         startActivity(CallActions.screenIntent(this, call))

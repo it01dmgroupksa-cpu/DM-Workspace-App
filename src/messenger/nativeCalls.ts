@@ -55,6 +55,10 @@ type Native = {
   // From versionCode 4 builds made after 2026-12-13: chat pushes kept while the app wasn't on screen (PushInbox.kt).
   pushInbox?(): Promise<string[] | null>;
   dropPushInbox?(ids: string[]): void;
+  // From versionCode 5 ("1.4"): the call's tones and vibrations (CallFeedback.kt).
+  ringback?(on: boolean): void;
+  tone?(kind: string): void;
+  haptic?(kind: string): void;
 };
 
 // What the call check (DiagnosticsScreen) shows, from DmCallsModule.diagnostics.
@@ -81,6 +85,9 @@ const native: Native | null =
 // Android builds from versionCode 4 ("1.3"): the voice-note recording service, a larger
 // chat store (AsyncStorage_db_size_in_MB) and the methods above all arrived together.
 export const androidBuild4 = typeof native?.setClockOffset === 'function';
+// Android builds from versionCode 5 ("1.4"): native call tones and vibrations, the
+// ongoing-call service that ends itself when the app loses the call, Decline with a message.
+export const androidBuild5 = typeof native?.ringback === 'function';
 
 // "<callId>:1" / "<callId>:0" from CallTelecom.kt.
 function onCallFlag(event: string, listener: (callId: string, on: boolean) => void) {
@@ -285,6 +292,11 @@ export const nativeCalls = {
     safely(n => n.reportError(message, stack, fatal)),
   reportEvent: (message: string) => safely(n => n.reportEvent(message)),
   setUser: (id: string | null) => safely(n => n.setUser(id)),
+  // The call's tones and vibrations, played natively on the voice-call stream (1.4+).
+  nativeFeedback: androidBuild5,
+  ringback: (on: boolean) => safely(n => n.ringback?.(on)),
+  tone: (kind: string) => safely(n => n.tone?.(kind)),
+  haptic: (kind: string) => safely(n => n.haptic?.(kind)),
 };
 
 // Hang up from the ongoing-call notification, a headset, a car or a watch.

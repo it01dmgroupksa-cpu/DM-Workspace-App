@@ -58,6 +58,7 @@ import {
   useTracks,
 } from '@livekit/react-native';
 import {
+  Room,
   Track,
   TrackEvent,
   VideoPresets,
@@ -75,6 +76,8 @@ import {useMaybeMessenger} from './store';
 import {dismissCallNotifications} from './notify';
 import {nativeCalls, onNativeHangUp, usePictureInPicture} from './nativeCalls';
 import {createNativeCallGuard} from './nativeCallGuard';
+import {feel} from './callFeedback';
+import {trail} from './callTrail';
 import {callKit, type AudioRoute} from './callKit';
 import {thisDevice} from './device';
 import {reportEvent} from './telemetry';
@@ -171,6 +174,33 @@ AsyncStorage.getItem(TOUCH_UP_KEY)
 // Which call the phone's own machinery (ongoing-call service, Telecom, CallKit) holds, so a
 // call the screen lost never leaves "Ongoing voice call" stuck (nativeCallGuard.ts).
 const nativeGuard = createNativeCallGuard(AsyncStorage, id => nativeCalls.ended(id));
+
+// The LiveKit server last used (it rarely changes). A call that starts ringing, or one being
+// placed, warms the connection to it (DNS, TLS) while the server is still answering, so the
+// call connects sooner after Answer.
+const LK_URL_KEY = 'dm.call.lkurl';
+let lastLiveKitUrl: string | null = null;
+AsyncStorage.getItem(LK_URL_KEY)
+  .then(v => {
+    lastLiveKitUrl = lastLiveKitUrl ?? v;
+  })
+  .catch(() => {});
+function rememberLiveKit(url?: string) {
+  if (!url || url === lastLiveKitUrl) return;
+  lastLiveKitUrl = url;
+  AsyncStorage.setItem(LK_URL_KEY, url).catch(() => {});
+}
+function prewarm() {
+  if (!lastLiveKitUrl) return;
+  try {
+    void new Room().prepareConnection(lastLiveKitUrl).catch(() => {});
+  } catch {
+    /* only a head start */
+  }
+}
+// Declining with a message, as WhatsApp offers.
+const quickReplies = () =>
+  (['call.reply.1', 'call.reply.2', 'call.reply.3', 'call.reply.4'] as const).map(k => t(k));
 
 // LiveKit's DisconnectReason values (livekit/protocol).
 const CLIENT_INITIATED = 1;
@@ -430,8 +460,20 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     ) => {
       const current = ref.current;
       if (!current) return;
+      // A call that was on (or being placed) ends with its beeps; a declined ring doesn't.
+      if (!current.outcome && current.mode !== 'incoming' && (current.url || current.answeredAt))
+        feel.ended();
+      trail(
+        sessionId(current),
+        'released',
+        [operation, note, dropped ? 'dropped' : ''].filter(Boolean).join(' · '),
+      );
       release(current, operation, dropped);
       if (note && !current.outcome) return showEnd(current, {note});
+      // An answered call shows "Call ended" for a moment (and asks how it was), as WhatsApp
+      // does, instead of vanishing.
+      if (current.answeredAt && !current.outcome)
+        return showEnd(current, {note: t('call.ended')});
       set(null);
       promoteWaiting();
     },
@@ -442,6 +484,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     (outcome: Outcome, operation?: 'calls.leave') => {
       const current = ref.current;
       if (!current || current.outcome) return;
+      if (outcome !== 'Busy') feel.ended(); // Busy has its own tone
+      trail(sessionId(current), 'outcome', outcome);
       release(current, operation);
       showEnd(current, outcome);
     },
@@ -456,6 +500,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       busyTone(false);
       const key = ++keys;
       set({key, call: null, conversationId, mode: 'outgoing', video});
+      prewarm();
       try {
         if (!(await permissions(video)) && video) {
           video = false;
@@ -474,6 +519,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           patch(key, {call: result.call});
           return conclude('Busy');
         }
+        rememberLiveKit(result.url);
+        trail(result.call.id, 'placed', video ? 'video' : 'voice');
         // Joining a group call already under way connects straight away.
         patch(key, {
           call: result.call,
@@ -587,12 +634,13 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           ...(answer ? {answer: true} : {}),
           devices: thisDevice.tokens(),
         });
+      trail(call.id, 'join', answer ? 'answer' : 'join');
+      // The microphone check and the server's answer run together: Answer connects sooner.
+      const allowed = permissions(video).then(
+        ok => ({ok, error: null as any}),
+        (error: any) => ({ok: false, error}),
+      );
       try {
-        if (!(await permissions(video)) && video) {
-          video = false;
-          patch(key, {video: false});
-          cameraAlert();
-        }
         let result;
         for (let attempt = 0; ; attempt++) {
           try {
@@ -608,9 +656,18 @@ export function CallProvider({children}: {children: React.ReactNode}) {
             if (now()?.key !== key) return;
           }
         }
+        const perm = await allowed;
+        if (perm.error) throw perm.error;
+        if (!perm.ok && video) {
+          video = false;
+          patch(key, {video: false});
+          cameraAlert();
+        }
         if (now()?.key !== key)
           return tell('calls.leave', {callId: call.id});
         reportEvent(`call_joined ${call.id}`);
+        trail(call.id, 'joined');
+        rememberLiveKit(result.url);
         // Answered under a Ring again id: the panel answers with the real call.
         if (result.call.id !== call.id) {
           nativeCalls.stopRinging(call.id);
@@ -619,6 +676,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         patch(key, {call: result.call, url: result.url, token: result.token});
       } catch (error: any) {
         reportEvent(`call_join_refused ${call.id}: ${error?.message ?? 'error'}`);
+        trail(call.id, 'join_refused', error?.message ?? 'error');
         if (error?.mic) {
           if (now()?.key === key) finish(undefined, 'calls.decline');
           return micAlert();
@@ -633,7 +691,9 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   // Signing out of Messenger ends a call in progress.
   useEffect(
     () => () => {
-      if (ref.current) finish(undefined, 'calls.leave');
+      if (!ref.current) return;
+      trail(sessionId(ref.current), 'hangup', 'messenger closed');
+      finish(undefined, 'calls.leave');
     },
     [messenger, finish],
   );
@@ -753,6 +813,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         ring(true);
       }
       reportEvent(`incoming call on the live stream ${call.id}`);
+      trail(call.id, 'ringing', 'live stream');
+      prewarm();
       // iPhone: CallKit's own ring is already on screen (the VoIP push usually beats the
       // live stream), so the app's ringtone steps aside rather than ringing twice.
       if (callKit.available)
@@ -824,6 +886,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       ? personOf(messenger.people, current.call.startedBy).name
       : t('call.fallback');
     const {conversationId, video, incoming} = current;
+    rememberLiveKit(current.url);
     // A call the phone still holds from before is let go first (in this order: ending it
     // stops the ongoing-call service, which this call then starts again).
     void nativeGuard.reconcile(callId).then(() => {
@@ -838,7 +901,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   }, []);
   const active = s?.mode === 'active' ? sessionId(s) : null;
   useEffect(() => {
-    if (active) nativeCalls.connected(active);
+    if (!active) return;
+    nativeCalls.connected(active);
+    // The other side picked up (or the call is through): a chime and a double tap.
+    feel.connected();
+    trail(active, 'active');
   }, [active]);
   // Hung up from the ongoing-call notification, a headset, a car or a watch.
   useEffect(
@@ -849,8 +916,12 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         // Let the phone's machinery go, or its "Ongoing voice call" never leaves. A tap for
         // another call while one is on screen is left alone: ending it would stop the
         // ongoing-call service of the call in progress.
-        if (!current) return void nativeGuard.hangUpWithoutCall(id || null);
+        if (!current) {
+          trail(id, 'stale_hangup', 'no call on screen');
+          return void nativeGuard.hangUpWithoutCall(id || null);
+        }
         if (id && sessionId(current) && sessionId(current) !== id) return;
+        trail(sessionId(current), 'hangup', 'notification, headset or system');
         finish(
           undefined,
           current.mode === 'incoming' ? 'calls.decline' : 'calls.leave',
@@ -933,10 +1004,28 @@ export function CallProvider({children}: {children: React.ReactNode}) {
               ? personOf(messenger.people, s.call.startedBy)
               : undefined
           }
-          onAccept={() => s.call && join(s.call, s.video, true)}
-          onDecline={() => finish(undefined, 'calls.decline')}
-          onHangUp={() => finish(undefined, 'calls.leave')}
-          onConnected={() =>
+          onAccept={() => {
+            feel.press();
+            if (s.call) void join(s.call, s.video, true);
+          }}
+          onDecline={() => {
+            feel.press();
+            trail(sessionId(s), 'declined', 'button');
+            finish(undefined, 'calls.decline');
+          }}
+          onDeclineWithMessage={text => {
+            const conversationId = s.conversationId;
+            trail(sessionId(s), 'declined', 'with a message');
+            finish(undefined, 'calls.decline');
+            messenger.send(conversationId, text).catch(() => {});
+          }}
+          onHangUp={() => {
+            feel.press();
+            trail(sessionId(s), 'hangup', 'button');
+            finish(undefined, 'calls.leave');
+          }}
+          onConnected={() => {
+            trail(sessionId(s), 'livekit_connected');
             patch(
               s.key,
               s.mode === 'connecting'
@@ -948,8 +1037,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
                       : Date.now(),
                   }
                 : {},
-            )
-          }
+            );
+          }}
           onAnswered={() => {
             if (s.mode !== 'outgoing') return;
             if (ringTimer.current) clearTimeout(ringTimer.current);
@@ -962,10 +1051,14 @@ export function CallProvider({children}: {children: React.ReactNode}) {
               ? startWave(s.conversationId, s.wave.user, s.wave.extension)
               : start(s.conversationId, s.video)
           }
-          onError={text => finish(text, 'calls.leave')}
-          onEnded={(note, tellServer, dropped) =>
-            finish(note, tellServer ? 'calls.leave' : undefined, dropped)
-          }
+          onError={text => {
+            trail(sessionId(s), 'livekit_error', text);
+            finish(text, 'calls.leave');
+          }}
+          onEnded={(note, tellServer, dropped) => {
+            trail(sessionId(s), 'room_ended', note ?? 'by the server');
+            finish(note, tellServer ? 'calls.leave' : undefined, dropped);
+          }}
         />
       ) : null}
       {waiting ? (
@@ -992,6 +1085,7 @@ type ViewProps = {
   caller?: string;
   onAccept: () => void;
   onDecline: () => void;
+  onDeclineWithMessage?: (text: string) => void;
   onHangUp: () => void;
   onConnected: () => void;
   onAnswered: () => void;
@@ -1053,11 +1147,30 @@ function CallView(p: ViewProps) {
   }, [s.url, s.video, s.call?.id]);
   // The caller hears the ring-back tone until someone answers (or the call ends), started
   // once the call's audio is ready so the call's audio session doesn't silence it.
-  const ringing = shouldRingBack(s.mode, audioReady) && !s.outcome;
+  const ringing =
+    shouldRingBack(s.mode, audioReady, nativeCalls.nativeFeedback) && !s.outcome;
   useEffect(() => {
+    if (nativeCalls.nativeFeedback) {
+      nativeCalls.ringback(ringing);
+      return () => nativeCalls.ringback(false);
+    }
     ringBack(ringing);
     return () => ringBack(false);
   }, [ringing]);
+  // The connection dropped and is coming back (Wi-Fi to mobile data, a lift): heard and
+  // felt, not only written on the screen; and again when it is back.
+  const wasLost = useRef(false);
+  useEffect(() => {
+    if (reconnecting) {
+      wasLost.current = true;
+      feel.lost();
+      trail(sessionId(s), 'reconnecting');
+    } else if (wasLost.current) {
+      wasLost.current = false;
+      feel.back();
+      trail(sessionId(s), 'reconnected');
+    }
+  }, [reconnecting]); // eslint-disable-line react-hooks/exhaustive-deps
   const status = s.outcome
     ? endingText(s.outcome)
     : s.mode === 'incoming'
@@ -1137,6 +1250,7 @@ function RoomWatcher({
   }, [room, onReconnecting]);
   useEffect(() => {
     const onDisconnected = (reason?: number) => {
+      trail(sessionId(latest.current.s), 'livekit_disconnected', `reason ${reason ?? 'none'}`);
       const end = latest.current.onEnded;
       if (reason === CLIENT_INITIATED) return; // we hung up
       // The same employee picked the call up on another device: it carries on there.
@@ -1153,6 +1267,33 @@ function RoomWatcher({
     room.on('disconnected', onDisconnected);
     return () => {
       room.off('disconnected', onDisconnected);
+    };
+  }, [room]);
+  // How the connection held up, sent when the call's room closes (callTrail.ts): changes of
+  // this phone's connection quality, how often it was poor or lost, reconnections.
+  useEffect(() => {
+    const id = sessionId(latest.current.s);
+    const seen = {poor: 0, lost: 0, changes: 0, reconnects: 0, since: Date.now()};
+    const quality = (q: unknown, participant: any) => {
+      if (!participant?.isLocal) return;
+      seen.changes++;
+      if (q === 'poor') seen.poor++;
+      if (q === 'lost') seen.lost++;
+    };
+    const again = () => {
+      seen.reconnects++;
+    };
+    room.on('connectionQualityChanged', quality);
+    room.on('reconnecting', again);
+    return () => {
+      room.off('connectionQualityChanged', quality);
+      room.off('reconnecting', again);
+      const {since, ...counts} = seen;
+      trail(
+        id,
+        'quality',
+        JSON.stringify({seconds: Math.round((Date.now() - since) / 1000), ...counts}),
+      );
     };
   }, [room]);
   // Someone answered: start the call timer here even before the server's event.
@@ -1350,6 +1491,7 @@ function Stage({
   status,
   onAccept,
   onDecline,
+  onDeclineWithMessage,
   onHangUp,
   onMinimize,
   onClose,
@@ -1358,6 +1500,7 @@ function Stage({
 }: ViewProps & {status: string}) {
   const pip = usePictureInPicture();
   const [people, setPeople] = useState(false);
+  const [replying, setReplying] = useState(false);
   // The other side's camera is showing (one-to-one): their face isn't covered by the name.
   const [remoteVideo, setRemoteVideo] = useState(false);
   // The call's length ticks in its own small component: the screen around it (and the
@@ -1444,6 +1587,7 @@ function Stage({
           ) : null}
         </View>
       )}
+      {s.outcome && s.answeredAt ? <Rating callId={sessionId(s)} /> : null}
       {s.outcome ? (
         <View style={[styles.actions, styles.ltr]}>
           <View style={styles.endAction}>
@@ -1466,6 +1610,16 @@ function Stage({
           </View>
         </View>
       ) : s.mode === 'incoming' ? (
+        <>
+        {onDeclineWithMessage && s.call ? (
+          <Pressable
+            style={styles.replyLink}
+            onPress={() => setReplying(true)}
+            accessibilityRole="button">
+            <Ionicons name="chatbubble-ellipses" size={16} color="#fff" />
+            <Text style={styles.replyText}>{t('call.reply.message')}</Text>
+          </Pressable>
+        ) : null}
         <View style={[styles.actions, styles.ltr]}>
           <Pressable
             style={[styles.big, {backgroundColor: BRAND.danger}]}
@@ -1489,6 +1643,7 @@ function Stage({
             />
           </Pressable>
         </View>
+        </>
       ) : s.url ? (
         <Controls
           video={s.video}
@@ -1511,6 +1666,25 @@ function Stage({
           </Pressable>
         </View>
       )}
+      {replying && s.mode === 'incoming' ? (
+        <View style={styles.replySheet}>
+          {quickReplies().map(text => (
+            <Pressable
+              key={text}
+              style={styles.replyRow}
+              onPress={() => {
+                setReplying(false);
+                feel.press();
+                onDeclineWithMessage?.(text);
+              }}>
+              <Text style={styles.replyRowText}>{text}</Text>
+            </Pressable>
+          ))}
+          <Pressable style={styles.replyRow} onPress={() => setReplying(false)}>
+            <Text style={[styles.replyRowText, {opacity: 0.7}]}>{t('cancel')}</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {people && s.call ? (
         <Participants
           call={s.call}
@@ -1904,6 +2078,7 @@ function Controls({
   }, []); // each call starts on the front camera
   async function flip() {
     if (!camera || flipping) return;
+    feel.tap();
     const next: Facing = side === 'user' ? 'environment' : 'user';
     setFlipping(true);
     try {
@@ -1940,6 +2115,7 @@ function Controls({
     [video],
   );
   async function toggleSpeaker() {
+    feel.tap();
     // AirPods, a headset or a car connected: the phone's own list of outputs to pick from.
     if (Platform.OS === 'ios' && phoneRoute?.external) {
       await AudioSession.showAudioRoutePicker().catch(() => {});
@@ -2030,6 +2206,7 @@ function Controls({
     };
   }, [camera]);
   function toggleTouchUp() {
+    feel.tap();
     const next = !touchUp;
     touchUpChoice = next;
     setTouchUp(next);
@@ -2049,15 +2226,25 @@ function Controls({
     </Pressable>
   );
   return (
+    <>
+    {!isMicrophoneEnabled ? (
+      <View style={styles.mutedPill} pointerEvents="none" accessibilityLiveRegion="polite">
+        <Ionicons name="mic-off" size={14} color="#fff" />
+        <Text style={styles.mutedText}>{t('call.you.muted')}</Text>
+      </View>
+    ) : null}
     <View style={styles.controls}>
       {button(
         isMicrophoneEnabled ? 'mic' : 'mic-off',
         t('call.microphone'),
         !isMicrophoneEnabled,
-        () =>
+        () => {
+          // Muting now (the microphone is on): the low click; unmuting: the high one.
+          feel.mute(isMicrophoneEnabled);
           localParticipant
             .setMicrophoneEnabled(!isMicrophoneEnabled)
-            .catch(() => {}),
+            .catch(() => {});
+        },
       )}
       {noCamera
         ? null
@@ -2065,12 +2252,14 @@ function Controls({
             isCameraEnabled ? 'videocam' : 'videocam-off',
             t('call.camera'),
             isCameraEnabled,
-            () =>
+            () => {
+              feel.tap();
               localParticipant
                 .setCameraEnabled(!isCameraEnabled)
                 .catch(() =>
                   Alert.alert(t('call.camera'), t('call.allow.camera')),
-                ),
+                );
+            },
           )}
       {isCameraEnabled
         ? button('camera-reverse', t('call.switch.camera'), flipping, flip)
@@ -2091,10 +2280,95 @@ function Controls({
         />
       </Pressable>
     </View>
+    </>
+  );
+}
+
+// "How was the call?" on an answered call's end screen: one tap, sent with the call's
+// quality (callTrail.ts), so bad calls show up on the panel with what went wrong.
+function Rating({callId}: {callId: string | null}) {
+  const [rated, setRated] = useState(false);
+  const rate = (how: 'good' | 'bad') => {
+    feel.press();
+    trail(callId, 'rating', how);
+    setRated(true);
+  };
+  return (
+    <View style={styles.rating}>
+      {rated ? (
+        <Text style={styles.ratingText}>{t('call.rate.thanks')}</Text>
+      ) : (
+        <>
+          <Text style={styles.ratingText}>{t('call.rate')}</Text>
+          <View style={styles.ratingRow}>
+            <Pressable
+              style={styles.ratingButton}
+              onPress={() => rate('good')}
+              accessibilityLabel={t('call.rate.good')}>
+              <Ionicons name="thumbs-up" size={22} color="#fff" />
+            </Pressable>
+            <Pressable
+              style={styles.ratingButton}
+              onPress={() => rate('bad')}
+              accessibilityLabel={t('call.rate.bad')}>
+              <Ionicons name="thumbs-down" size={22} color="#fff" />
+            </Pressable>
+          </View>
+        </>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  mutedPill: {
+    position: 'absolute',
+    bottom: 124,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(217,45,32,0.9)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  mutedText: {color: '#fff', fontSize: 13, fontWeight: '600'},
+  replyLink: {
+    position: 'absolute',
+    bottom: 170,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  replyText: {color: '#fff', fontSize: 15},
+  replySheet: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 40,
+    borderRadius: 16,
+    backgroundColor: '#1f2c34',
+    paddingVertical: 6,
+  },
+  replyRow: {paddingVertical: 14, paddingHorizontal: 18},
+  replyRowText: {color: '#fff', fontSize: 16},
+  rating: {position: 'absolute', bottom: 190, alignSelf: 'center', alignItems: 'center'},
+  ratingText: {color: '#fff', fontSize: 15, marginBottom: 10},
+  ratingRow: {flexDirection: 'row', gap: 24},
+  ratingButton: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.15)',
+  },
   root: {flex: 1, backgroundColor: '#0b141a'},
   top: {flexDirection: 'row', padding: 12, minHeight: 64},
   round: {

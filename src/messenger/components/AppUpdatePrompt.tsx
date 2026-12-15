@@ -144,12 +144,14 @@ export function AppUpdatePrompt() {
   });
 
   const ready = !!installed && (!installed.updater || !!path || !wifi);
-  if (!newer || !ready || later === code) return null;
+  // Required (the panel marks a release as needed for calls): no Later, no dismissing.
+  const required = !!offer?.required;
+  if (!newer || !ready || (later === code && !required)) return null;
   const inBrowser = !!browser && browser.code === code && Date.now() - browser.at < BROWSER_LOCK_MS;
   const sentToBrowser = !!browser && browser.code === code;
   const step = busy && progress ? downloadProgress(progress) : null;
   return (
-    <Modal transparent animationType="fade" visible onRequestClose={() => setLater(code)}>
+    <Modal transparent animationType="fade" visible onRequestClose={() => !required && setLater(code)}>
       <View style={[styles.backdrop, dirStyle()]}>
         <View style={styles.card} accessibilityViewIsModal>
           <Text style={styles.title}>{t('update.title')}</Text>
@@ -158,6 +160,7 @@ export function AppUpdatePrompt() {
             {path ? '' : t('update.size', {n: Math.round(offer.size / 1024 / 1024)})}
             {t('update.keeps')}
           </Text>
+          {required ? <Text style={styles.note}>{t('update.required')}</Text> : null}
           {offer.notes ? <Text style={styles.notes}>{offer.notes}</Text> : null}
           {step ? (
             <View accessible accessibilityRole="progressbar" accessibilityValue={{min: 0, max: 100, now: step.percent}}>
@@ -171,12 +174,14 @@ export function AppUpdatePrompt() {
           ) : null}
           {note ? <Text style={styles.note}>{note}</Text> : null}
           <View style={styles.actions}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setLater(code)}
-              style={({pressed}) => [styles.button, pressed && styles.pressed]}>
-              <Text style={styles.later}>{t('update.later')}</Text>
-            </Pressable>
+            {required ? null : (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setLater(code)}
+                style={({pressed}) => [styles.button, pressed && styles.pressed]}>
+                <Text style={styles.later}>{t('update.later')}</Text>
+              </Pressable>
+            )}
             <Pressable
               accessibilityRole="button"
               accessibilityState={{disabled: busy || inBrowser, busy}}

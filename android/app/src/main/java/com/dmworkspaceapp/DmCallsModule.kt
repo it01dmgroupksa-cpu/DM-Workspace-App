@@ -56,6 +56,7 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
 
   @ReactMethod
   fun callEnded(callId: String) {
+    CallFeedback.ringback(false)
     try {
       OngoingCallService.stop(context)
     } catch (e: Exception) {
@@ -138,6 +139,22 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
       ServerClock.set(context, ms.toLong())
     } catch (e: Exception) {
     }
+  }
+
+  // From versionCode 5 ("1.4"): the call's own tones and vibrations (CallFeedback.kt).
+  @ReactMethod
+  fun ringback(on: Boolean) {
+    CallFeedback.ringback(on)
+  }
+
+  @ReactMethod
+  fun tone(kind: String) {
+    CallFeedback.tone(kind)
+  }
+
+  @ReactMethod
+  fun haptic(kind: String) {
+    CallFeedback.haptic(context, kind)
   }
 
   // The call screen's Mute. A headset or car can mute the whole phone's microphone
