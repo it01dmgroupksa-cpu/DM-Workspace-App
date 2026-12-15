@@ -1307,6 +1307,9 @@ export function createMessenger(me: string, render: () => void) {
         ...boot.limits,
         translation: !!boot.translation,
         callsEnabled: !!boot.callsEnabled,
+        waveEnabled: !!boot.waveEnabled,
+        waveLinks:
+          boot.waveLinks && typeof boot.waveLinks === 'object' ? boot.waveLinks : {},
         travelApprover: !!boot.travelApprover,
         canCreateGroups: !!boot.canCreateGroups,
         canBroadcast: !!boot.canBroadcast,

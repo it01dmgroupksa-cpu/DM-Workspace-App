@@ -859,6 +859,12 @@ const S = {
 
   // ---- a call (calls.tsx) ----
   'call.ringing': ['Ringing…', 'يرن…'],
+  'call.wave': ['Wave call', 'مكالمة Wave'],
+  'call.wave.q': [
+    'Call {name} on their office phone and Wave app (ext. {ext})?',
+    'الاتصال بـ {name} على هاتف المكتب وتطبيق Wave (تحويلة {ext})؟',
+  ],
+  'call.wave.ringing': ['Ringing Wave · ext. {ext}…', 'يرن Wave · تحويلة {ext}…'],
   'call.calling': ['Calling…', 'جارٍ الاتصال…'],
   'call.connecting': ['Connecting…', 'جارٍ الربط…'],
   'call.reconnecting': ['Reconnecting…', 'جارٍ إعادة الاتصال…'],
