@@ -102,6 +102,18 @@ describe('customer visit photo', () => {
       'Note: met the buyer',
     ]);
     expect(visitCaption({customer: 'X', at: new Date(), fix: {lat: 1, lng: 2}})).not.toMatch(/Note|Salesman|Place/);
+    // A customer who is not in ERP yet: the BDM sees it, with the phone typed in.
+    const fresh = visitCaption({
+      customer: 'Noor Trading',
+      newCustomer: true,
+      phone: ' 0501234567 ',
+      at: new Date(),
+      fix: {lat: 1, lng: 2},
+    }).split('\n');
+    expect(fresh[1]).toBe('New customer (not in ERP): Noor Trading');
+    expect(fresh[2]).toBe('Phone: 0501234567');
+    expect(visitCaption({customer: 'Y', newCustomer: true, at: new Date(), fix: {lat: 1, lng: 2}})).not.toMatch(/Phone/);
+    expect(visitCaption({customer: 'Z', phone: '05', at: new Date(), fix: {lat: 1, lng: 2}})).not.toMatch(/Phone|New/);
   });
 
   it('names the file safely', () => {
