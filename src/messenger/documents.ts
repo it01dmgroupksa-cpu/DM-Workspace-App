@@ -31,7 +31,10 @@ export type DocumentApproval = {
     | 'Vehicle Expense Request'
     | 'Materials Service General Request Form'
     | 'Credit Note Request - Sales Return'
-    | 'Material Request';
+    | 'Material Request'
+    | 'DM Letters'
+    | 'DM Official Memo'
+    | 'Salary Change';
   name: string;
   state: string;
   company?: string | null;
@@ -94,13 +97,21 @@ export type DocumentApproval = {
 export type VehicleExpense = {name: string; date?: string | null; what: string; amount?: number | null; state?: string | null};
 // Hold: today's workflow puts a plain card's document (a Material Request, a GMR) On-Hold, with a reason.
 export type DocAction = 'Approve' | 'Hold' | 'Reject' | 'CEO Reject';
+type RequestLabels = {type?: string; subject?: string; reasons?: string; reference?: string; noAmount?: boolean};
 export type DocPopup = 'items' | 'account' | 'receivable' | 'pdf' | 'cost' | 'payments' | 'history' | 'details' | 'receipt' | 'expenses' | 'requests';
 export const isDocumentApproval = (a: unknown): a is DocumentApproval =>
   !!a && typeof a === 'object' && (a as {kind?: unknown}).kind === 'document';
 
 const T = {
   en: {
-    titles: {'Sales Order': 'Sales order', Quotation: 'Quotation', 'Purchase Order': 'Purchase order', 'Vehicle Expense Request': 'Vehicle expense', 'Materials Service General Request Form': 'Vehicle request', 'Credit Note Request - Sales Return': 'Credit note request', 'Material Request': 'Material request'} as Record<string, string>,
+    titles: {'Sales Order': 'Sales order', Quotation: 'Quotation', 'Purchase Order': 'Purchase order', 'Vehicle Expense Request': 'Vehicle expense', 'Materials Service General Request Form': 'Vehicle request', 'Credit Note Request - Sales Return': 'Credit note request', 'Material Request': 'Material request', 'DM Letters': 'Letter', 'DM Official Memo': 'Official memo', 'Salary Change': 'Salary change'} as Record<string, string>,
+    // A letter, memo or salary change names its own rows.
+    requestLabels: {
+      'DM Letters': {type: 'Company', subject: 'Subject', reasons: 'Why', reference: 'Asked by', noAmount: true},
+      'DM Official Memo': {type: 'Kind', subject: 'Subject', reasons: 'Category', reference: 'To', noAmount: true},
+      'Salary Change': {type: 'Change', subject: 'Employee', reasons: 'Why', reference: 'Salary'},
+    } as Record<string, RequestLabels>,
+    newSalary: 'New salary',
     generalRequest: 'General request',
     states: {
       'Pending Check': 'Waiting for the check',
@@ -180,7 +191,13 @@ const T = {
     pdfFailed: "The PDF didn't open. Try again.",
   },
   ar: {
-    titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة', 'Materials Service General Request Form': 'طلب مركبة', 'Credit Note Request - Sales Return': 'طلب إشعار دائن', 'Material Request': 'طلب مواد'} as Record<string, string>,
+    titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة', 'Materials Service General Request Form': 'طلب مركبة', 'Credit Note Request - Sales Return': 'طلب إشعار دائن', 'Material Request': 'طلب مواد', 'DM Letters': 'خطاب', 'DM Official Memo': 'تعميم رسمي', 'Salary Change': 'تعديل راتب'} as Record<string, string>,
+    requestLabels: {
+      'DM Letters': {type: 'الشركة', subject: 'الموضوع', reasons: 'السبب', reference: 'بطلب من', noAmount: true},
+      'DM Official Memo': {type: 'النوع', subject: 'الموضوع', reasons: 'الفئة', reference: 'إلى', noAmount: true},
+      'Salary Change': {type: 'التعديل', subject: 'الموظف', reasons: 'السبب', reference: 'الراتب'},
+    } as Record<string, RequestLabels>,
+    newSalary: 'الراتب الجديد',
     generalRequest: 'طلب عام',
     states: {
       'Pending Check': 'بانتظار التدقيق',
@@ -750,13 +767,16 @@ export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string
   } else if (a.request) {
     // A plain request card: a GMR on today's steps, a credit note request, or a Material Request (no prices).
     const r = a.request;
-    if (r.type) rows.push([t.type, r.type]);
+    const L: RequestLabels = t.requestLabels[a.doctype] || {};
+    if (r.type) rows.push([L.type || t.type, r.type]);
     if (a.partyName) rows.push([t.customer, a.partyName]);
-    if (r.subject) rows.push([t.request, r.subject]);
-    if (a.doctype !== 'Material Request') rows.push([t.amount, money(a.total, a.currency)]);
-    else if (a.lineCount) rows.push([t.popups.items, t.lineCount(a.lineCount)]);
-    if (r.reasons) rows.push([t.why, r.reasons]);
-    if (r.reference) rows.push([t.forRef, r.reference]);
+    if (r.subject) rows.push([L.subject || t.request, r.subject]);
+    if (a.doctype === 'Salary Change') rows.push([t.newSalary, money(a.total, a.currency)]);
+    else if (a.doctype === 'Material Request') {
+      if (a.lineCount) rows.push([t.popups.items, t.lineCount(a.lineCount)]);
+    } else if (!L.noAmount) rows.push([t.amount, money(a.total, a.currency)]);
+    if (r.reasons) rows.push([L.reasons || t.why, r.reasons]);
+    if (r.reference) rows.push([L.reference || t.forRef, r.reference]);
     if ((a.account?.overdue ?? 0) > 0) rows.push([t.overdue, money(a.account!.overdue, a.currency), true]);
   } else {
     rows.push([a.doctype === 'Purchase Order' ? t.supplier : t.customer, [a.partyName, a.division].filter(Boolean).join(' · ')]);
