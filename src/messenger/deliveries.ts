@@ -1,5 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
+import {AppState} from 'react-native';
+import RNBlobUtil from 'react-native-blob-util';
 import * as Location from 'expo-location';
 import {ERP_ORIGIN} from './config';
 import {currentSession, erpCall} from './session';
@@ -69,8 +71,13 @@ export function stamp(at: string, now = new Date()) {
 }
 export const kg = (n?: number | null) => (n ? `${Math.round(n).toLocaleString('en-US')} kg` : '');
 
-// ---- Trip taps, saved on the phone until ERP has them ---------------------------------------------
+// ---- Taps and photos, saved on the phone until ERP has them -----------------------------------------
+// Nothing a driver or the warehouse does on a card is lost to a dead zone: each trip tap and each photo
+// is written to this phone first (taps in AsyncStorage, photos as files) and sent in order whenever
+// there is a network: at once, when the network comes back, when the app opens or comes to the front.
+// A photo that reached ERP as a record but not yet as a file is only attached on the next try.
 export type QueuedTap = {
+  type?: 'tap';
   clientId: string;
   deliveryNote: string;
   step: Step;
@@ -80,8 +87,21 @@ export type QueuedTap = {
   accuracy?: number;
   tries: number;
 };
+export type QueuedPhoto = {
+  type: 'photo';
+  clientId: string;
+  deliveryNote: string;
+  kind: ProofKind;
+  at: string;
+  lat?: number;
+  lng?: number;
+  path: string;
+  proof?: string;
+  tries: number;
+};
+type Job = QueuedTap | QueuedPhoto;
 const KEY = 'durar.deliveryTaps.v1';
-let queue: QueuedTap[] | null = null;
+let queue: Job[] | null = null;
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach(fn => fn());
 export function onTapsChange(fn: () => void) {
@@ -94,7 +114,7 @@ async function load() {
   if (queue) return queue;
   try {
     const raw = await AsyncStorage.getItem(KEY);
-    queue = raw ? (JSON.parse(raw) as QueuedTap[]) : [];
+    queue = raw ? (JSON.parse(raw) as Job[]) : [];
   } catch {
     queue = [];
   }
@@ -104,7 +124,14 @@ async function save() {
   await AsyncStorage.setItem(KEY, JSON.stringify(queue || [])).catch(() => {});
   changed();
 }
-export const waitingTaps = (deliveryNote: string) => (queue || []).filter(t => t.deliveryNote === deliveryNote);
+const isPhoto = (j: Job): j is QueuedPhoto => j.type === 'photo';
+export const waitingTaps = (deliveryNote: string) =>
+  (queue || []).filter((t): t is QueuedTap => !isPhoto(t) && t.deliveryNote === deliveryNote);
+export const waitingPhotos = (deliveryNote: string) =>
+  (queue || []).filter((t): t is QueuedPhoto => isPhoto(t) && t.deliveryNote === deliveryNote);
+const drop = (clientId: string) => {
+  queue = (queue || []).filter(t => t.clientId !== clientId);
+};
 
 // Where the phone is now: a fresh fix if one comes within 15 s (GPS works with no network), else the
 // last known one, else none (the tap still counts; ERP just has no place for it).
@@ -128,23 +155,40 @@ export function nextStep(done: Step[]): Step | null {
   return STEPS.find(s => !done.includes(s)) ?? null;
 }
 
+async function enqueue(job: Job) {
+  await load();
+  queue = [...(queue || []), job];
+  await save();
+  const r = await flushTaps();
+  return {sent: !(queue || []).some(t => t.clientId === job.clientId) && r.ok, refused: r.refused};
+}
+
 export async function tapStep(deliveryNote: string, step: Step) {
   const user = currentSession()?.user || 'phone';
   const at = new Date();
   const place = await where();
-  const tap: QueuedTap = {
+  const r = await enqueue({
     clientId: `${deliveryNote}:${step}:${user}:${at.getTime()}`.slice(0, 140),
     deliveryNote,
     step,
     at: erpTime(at),
     ...(place || {}),
     tries: 0,
-  };
-  await load();
-  queue = [...(queue || []), tap];
-  await save();
-  const sent = await flushTaps();
-  return {place: !!place, sent: !waitingTaps(deliveryNote).some(t => t.clientId === tap.clientId) && sent.ok};
+  });
+  return {place: !!place, ...r};
+}
+
+const PHOTO_DIR = `${RNBlobUtil.fs.dirs.DocumentDir}/delivery-photos`;
+// The photo is kept as a file on this phone until ERP has it.
+export async function uploadProof(deliveryNote: string, kind: ProofKind, base64: string) {
+  const user = currentSession()?.user || 'phone';
+  const at = new Date();
+  const clientId = `${deliveryNote}:${kind === 'Delivered photo' ? 'delivered' : 'signed'}:${user}:${at.getTime()}`.slice(0, 140);
+  await RNBlobUtil.fs.mkdir(PHOTO_DIR).catch(() => {});
+  const path = `${PHOTO_DIR}/${at.getTime()}.jpg`;
+  await RNBlobUtil.fs.writeFile(path, base64, 'base64');
+  const place = await where();
+  return enqueue({type: 'photo', clientId, deliveryNote, kind, at: erpTime(at), lat: place?.lat, lng: place?.lng, path, tries: 0});
 }
 
 let flushing: Promise<{ok: boolean; refused: string[]}> | null = null;
@@ -155,45 +199,82 @@ export function flushTaps() {
     });
   return flushing;
 }
+
+async function sendTap(tap: QueuedTap, sid: string) {
+  await erpCall(
+    'frappe.client.insert',
+    {
+      doc: {
+        doctype: 'Delivery Trip Log',
+        delivery_note: tap.deliveryNote,
+        step: tap.step,
+        recorded_at: tap.at,
+        latitude: tap.lat,
+        longitude: tap.lng,
+        accuracy: tap.accuracy,
+        client_id: tap.clientId,
+      },
+    },
+    sid,
+  );
+}
+async function sendPhoto(job: QueuedPhoto, sid: string) {
+  if (!job.proof) {
+    const made = (
+      await erpCall(
+        'frappe.client.insert',
+        {doc: {doctype: 'Delivery Note Proof', delivery_note: job.deliveryNote, kind: job.kind, taken_at: job.at, latitude: job.lat, longitude: job.lng}},
+        sid,
+      )
+    ).message as {name: string};
+    job.proof = made.name;
+    await save(); // a retry now only attaches the file
+  }
+  const base64 = await RNBlobUtil.fs.readFile(job.path, 'base64');
+  const file = `${job.deliveryNote}-${job.kind === 'Delivered photo' ? 'delivered' : 'signed'}-${job.at.replace(/\D/g, '')}.jpg`;
+  await erpCall(
+    'frappe.client.attach_file',
+    {filename: file, filedata: base64, doctype: 'Delivery Note Proof', docname: job.proof, docfield: 'image', is_private: 1, decode_base64: 1},
+    sid,
+    180_000,
+  );
+}
+
 async function sendAll() {
   await load();
   const sid = currentSession()?.sid;
   const refused: string[] = [];
   if (!sid || !(queue || []).length) return {ok: !(queue || []).length, refused};
   let offline = false;
-  for (const tap of [...(queue || [])]) {
+  for (const job of [...(queue || [])]) {
     try {
-      await erpCall(
-        'frappe.client.insert',
-        {
-          doc: {
-            doctype: 'Delivery Trip Log',
-            delivery_note: tap.deliveryNote,
-            step: tap.step,
-            recorded_at: tap.at,
-            latitude: tap.lat,
-            longitude: tap.lng,
-            accuracy: tap.accuracy,
-            client_id: tap.clientId,
-          },
-        },
-        sid,
-      );
-      queue = (queue || []).filter(t => t.clientId !== tap.clientId);
+      if (isPhoto(job)) {
+        const there = await RNBlobUtil.fs.exists(job.path).catch(() => false);
+        if (!there) {
+          logError('upload', 'Delivery photo file missing on the phone', {deliveryNote: job.deliveryNote, kind: job.kind});
+          refused.push(`${job.kind}: the photo was no longer on this phone`);
+          drop(job.clientId);
+          continue;
+        }
+        await sendPhoto(job, sid);
+        await RNBlobUtil.fs.unlink(job.path).catch(() => {});
+      } else await sendTap(job, sid);
+      drop(job.clientId);
     } catch (e: any) {
       const status = e?.status ?? 0;
-      if (/Already recorded/i.test(e?.message || '')) {
-        queue = (queue || []).filter(t => t.clientId !== tap.clientId);
-      } else if (status === 0 || status === 401 || status >= 500) {
-        // No network, signed out or ERP busy: keep it for the next try.
+      if (!isPhoto(job) && /Already recorded/i.test(e?.message || '')) {
+        drop(job.clientId);
+      } else if (status === 0 || status === 401 || status === 408 || status === 429 || status >= 500) {
+        // No network, signed out or ERP busy: keep it (and everything after it) for the next try.
         offline = true;
-        tap.tries++;
+        job.tries++;
         break;
       } else {
         // ERP refused it (the note was cancelled, say): it would never go, so it goes.
-        logError('erp', e, {what: 'delivery trip tap', deliveryNote: tap.deliveryNote, step: tap.step});
-        refused.push(`${tap.step}: ${e?.message || 'refused'}`);
-        queue = (queue || []).filter(t => t.clientId !== tap.clientId);
+        logError(isPhoto(job) ? 'upload' : 'erp', e, {what: isPhoto(job) ? 'delivery photo' : 'delivery trip tap', deliveryNote: job.deliveryNote});
+        refused.push(`${isPhoto(job) ? job.kind : job.step}: ${e?.message || 'refused'}`);
+        if (isPhoto(job)) await RNBlobUtil.fs.unlink(job.path).catch(() => {});
+        drop(job.clientId);
       }
     }
   }
@@ -201,39 +282,22 @@ async function sendAll() {
   return {ok: !offline, refused};
 }
 
-// Taps waiting on this phone go when the network comes back (and when a card opens).
+// Whatever waits on this phone goes when the network comes back, when the app opens and when it comes
+// back to the front. Started once, at app start (DeliveryBridge in index.tsx) and by any card.
 let watching = false;
 export function watchNetwork() {
   if (watching) return;
   watching = true;
-  load().then(() => {
+  const kick = () => {
     if ((queue || []).length) flushTaps();
-  });
+  };
+  load().then(kick);
   NetInfo.addEventListener(s => {
-    if (s.isConnected && (queue || []).length) flushTaps();
+    if (s.isConnected) kick();
   });
-}
-
-// ---- Photos ----------------------------------------------------------------------------------------
-export async function uploadProof(deliveryNote: string, kind: ProofKind, base64: string) {
-  const sid = currentSession()?.sid;
-  if (!sid) throw new Error('Sign in to Messenger first.');
-  const place = await where();
-  const proof = (
-    await erpCall(
-      'frappe.client.insert',
-      {doc: {doctype: 'Delivery Note Proof', delivery_note: deliveryNote, kind, latitude: place?.lat, longitude: place?.lng}},
-      sid,
-    )
-  ).message as {name: string};
-  const file = `${deliveryNote}-${kind === 'Delivered photo' ? 'delivered' : 'signed'}-${Date.now()}.jpg`;
-  await erpCall(
-    'frappe.client.attach_file',
-    {filename: file, filedata: base64, doctype: 'Delivery Note Proof', docname: proof.name, docfield: 'image', is_private: 1, decode_base64: 1},
-    sid,
-    180_000,
-  );
-  return proof.name;
+  AppState.addEventListener('change', s => {
+    if (s === 'active') kick();
+  });
 }
 
 // ---- PDFs ------------------------------------------------------------------------------------------
