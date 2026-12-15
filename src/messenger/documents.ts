@@ -94,7 +94,7 @@ export type DocumentApproval = {
 export type VehicleExpense = {name: string; date?: string | null; what: string; amount?: number | null; state?: string | null};
 // Hold: today's workflow puts a plain card's document (a Material Request, a GMR) On-Hold, with a reason.
 export type DocAction = 'Approve' | 'Hold' | 'Reject' | 'CEO Reject';
-export type DocPopup = 'items' | 'account' | 'receivable' | 'pdf' | 'cost' | 'payments' | 'history' | 'details' | 'receipt';
+export type DocPopup = 'items' | 'account' | 'receivable' | 'pdf' | 'cost' | 'payments' | 'history' | 'details' | 'receipt' | 'expenses' | 'requests';
 export const isDocumentApproval = (a: unknown): a is DocumentApproval =>
   !!a && typeof a === 'object' && (a as {kind?: unknown}).kind === 'document';
 
@@ -131,7 +131,14 @@ const T = {
     ceo: 'CEO', rejectedBy: 'Rejected by', reason: 'Reason', reject: 'Reject',
     sentBackBy: 'Rejected by', now: 'Now', waitingAgain: (name: string) => `${name}, waiting for approval again`, replaces: 'Replaces',
     blocked: (why: string) => `Not possible any more: already ${why}`,
-    popups: {items: 'Items', account: 'Account', receivable: 'Receivable', pdf: 'PDF', cost: 'Cost calculator', payments: 'Payments', history: 'History', details: 'Details', receipt: 'Receipt'} as Record<DocPopup, string>,
+    popups: {items: 'Items', account: 'Account', receivable: 'Receivable', pdf: 'PDF', cost: 'Cost calculator', payments: 'Collection', history: 'History', details: 'Details', receipt: 'Receipt', expenses: 'Expenses', requests: 'Request history'} as Record<DocPopup, string>,
+    profitPctCol: 'Profit %', totalSelling: 'Total selling (before VAT)', totalCost: 'Total cost', totalProfit: 'Total profit',
+    profitPctHint: 'Profit % = total profit ÷ total selling price × 100.',
+    ytd: (y: string) => `Year to date (${y})`, lastMonth: (m: string) => `Last month (${m})`, requests: (n: number) => `${n} request${n === 1 ? '' : 's'}`,
+    vehicleHint: (plate: string) => `${plate}: submitted requests, without rejected ones and this one.`, noPlateShort: 'No plate found on this request.',
+    noRequester: 'No requester on this card.', noEarlierRequests: (who: string) => `No earlier requests from ${who}.`,
+    earlierRequests: (who: string, n: number) => `${who} · ${n} earlier request${n === 1 ? '' : 's'}`,
+    share: 'Share', shareFailed: "Couldn't share the PDF.",
     noCustomer: 'No customer on this card.',
     outstandingFrom: (party: string, asOf: string) => `outstanding from ${party} · as of ${asOf}`,
     nothingOutstanding: 'Nothing outstanding.',
@@ -204,7 +211,14 @@ const T = {
     ceo: 'الرئيس التنفيذي', rejectedBy: 'رفضه', reason: 'السبب', reject: 'الرفض',
     sentBackBy: 'رفضه', now: 'الآن', waitingAgain: (name: string) => `${name} بانتظار الموافقة مجدداً`, replaces: 'بدلاً من',
     blocked: (why: string) => `لم يعد ممكناً: تم ${why}`,
-    popups: {items: 'البنود', account: 'الحساب', receivable: 'الذمم المدينة', pdf: 'PDF', cost: 'حاسبة التكلفة', payments: 'الدفعات', history: 'السجل', details: 'التفاصيل', receipt: 'الإيصال'} as Record<DocPopup, string>,
+    popups: {items: 'البنود', account: 'الحساب', receivable: 'الذمم المدينة', pdf: 'PDF', cost: 'حاسبة التكلفة', payments: 'التحصيل', history: 'السجل', details: 'التفاصيل', receipt: 'الإيصال', expenses: 'المصاريف', requests: 'سجل الطلبات'} as Record<DocPopup, string>,
+    profitPctCol: 'الربح %', totalSelling: 'إجمالي البيع (قبل الضريبة)', totalCost: 'إجمالي التكلفة', totalProfit: 'إجمالي الربح',
+    profitPctHint: 'الربح % = إجمالي الربح ÷ إجمالي سعر البيع × 100.',
+    ytd: (y: string) => `منذ بداية السنة (${y})`, lastMonth: (m: string) => `الشهر الماضي (${m})`, requests: (n: number) => `${n} طلب`,
+    vehicleHint: (plate: string) => `${plate}: الطلبات المقدمة، دون المرفوضة وهذا الطلب.`, noPlateShort: 'لا توجد لوحة في هذا الطلب.',
+    noRequester: 'لا يوجد مقدم طلب في هذه البطاقة.', noEarlierRequests: (who: string) => `لا طلبات سابقة من ${who}.`,
+    earlierRequests: (who: string, n: number) => `${who} · ${n} طلب سابق`,
+    share: 'مشاركة', shareFailed: 'تعذرت مشاركة الملف.',
     noCustomer: 'لا يوجد عميل في هذه البطاقة.',
     outstandingFrom: (party: string, asOf: string) => `مستحق على ${party} · حتى ${asOf}`,
     nothingOutstanding: 'لا يوجد مستحق.',
@@ -280,14 +294,81 @@ export const docActions = (a: DocumentApproval, user?: string | null): DocAction
 
 export const docPopups = (a: DocumentApproval): DocPopup[] =>
   a.vehicle
-    ? (['details', 'receipt', 'history'] as DocPopup[]).filter(k => k !== 'receipt' || !!a.vehicle?.receipt)
+    ? (['details', 'receipt', 'expenses', 'history'] as DocPopup[]).filter(k => k !== 'receipt' || !!a.vehicle?.receipt)
     : a.request
-      ? (['details', 'receipt', 'account', 'pdf', 'history'] as DocPopup[]).filter(
+      ? // a general request: the employee's earlier requests instead of its approval steps (those stay on the face)
+        (['details', 'receipt', 'account', 'pdf', a.doctype === GENERAL_REQUEST ? 'requests' : 'history'] as DocPopup[]).filter(
           k => (k !== 'receipt' || !!a.request?.attachment) && (k !== 'account' || !!a.account),
         )
       : COST_DOCTYPES.includes(a.doctype)
       ? ['items', 'receivable', 'pdf', 'cost', 'payments'] // a customer's document: its receivable and payments
       : ['items', 'account', 'pdf', 'history'];
+
+const GENERAL_REQUEST = 'Materials Service General Request Form';
+type GmrRow = {name: string; date?: string | null; request_type?: string | null; description_req?: string | null; total_amount?: string | number | null; custom_approval_amount?: number | null; workflow_state?: string | null};
+// A request's amount: the approval amount, else the number typed in its total.
+const gmrAmount = (r: GmrRow) => Number(r.custom_approval_amount) || Number(String(r.total_amount ?? '').replace(/[^0-9.]/g, '')) || 0;
+export const voidedRequest = (state?: string | null) => /reject|cancel/i.test(state || '');
+
+// A vehicle card's Expenses: what the vehicle cost this year and last month (its submitted requests,
+// rejected ones and this one left out), looked up in ERP when the popup opens.
+export function vehicleMonths(today: string) {
+  const [y, m] = today.split('-').map(Number);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {year: `${y}-01-01`, lastMonth: m === 1 ? `${y - 1}-12-01` : `${y}-${pad(m - 1)}-01`, thisMonth: `${y}-${pad(m)}-01`};
+}
+export type VehicleTotals = {plate: string; ytd: number; ytdCount: number; lastMonth: number; lastMonthCount: number; month: string; year: string; rows: VehicleExpense[]};
+export function vehicleTotalsView(rows: GmrRow[], plate: string, today: string): VehicleTotals {
+  const d = vehicleMonths(today);
+  const kept = rows
+    .filter(r => !voidedRequest(r.workflow_state))
+    .map(r => ({name: r.name, date: String(r.date || '').slice(0, 10), what: r.description_req || '', amount: gmrAmount(r), state: r.workflow_state}));
+  const add = (list: typeof kept) => list.reduce((n, r) => n + r.amount, 0);
+  const ytd = kept.filter(r => r.date >= d.year);
+  const last = kept.filter(r => r.date >= d.lastMonth && r.date < d.thisMonth);
+  return {plate, ytd: add(ytd), ytdCount: ytd.length, lastMonth: add(last), lastMonthCount: last.length, month: d.lastMonth, year: d.year.slice(0, 4), rows: ytd};
+}
+export async function vehicleTotals(a: DocumentApproval, today = docToday()): Promise<VehicleTotals | null> {
+  const plate = a.vehicle?.expenses?.plate || a.vehicle?.plate;
+  if (!plate) return null;
+  const d = vehicleMonths(today);
+  const rows =
+    ((
+      await erpCall(
+        'frappe.client.get_list',
+        {
+          doctype: GENERAL_REQUEST,
+          filters: [['description_req', 'like', `${plate} %`], ['docstatus', '=', 1], ['date', '>=', d.lastMonth < d.year ? d.lastMonth : d.year], ['name', '!=', a.name]],
+          fields: ['name', 'date', 'description_req', 'total_amount', 'custom_approval_amount', 'workflow_state'],
+          order_by: 'date desc',
+          limit_page_length: 500,
+        },
+        sessionSid(),
+      )
+    ).message as GmrRow[] | undefined) || [];
+  return vehicleTotalsView(rows, plate, today);
+}
+// A general request's Request history: the same employee's earlier general requests, newest first.
+export type EarlierRequest = {name: string; date: string; type: string; what: string; amount: number; state: string};
+export async function requesterHistory(a: DocumentApproval): Promise<EarlierRequest[] | null> {
+  const user = a.owner?.user;
+  if (!user) return null;
+  const rows =
+    ((
+      await erpCall(
+        'frappe.client.get_list',
+        {
+          doctype: GENERAL_REQUEST,
+          filters: [['owner', '=', user], ['name', '!=', a.name], ['docstatus', '<', 2]],
+          fields: ['name', 'date', 'request_type', 'description_req', 'total_amount', 'custom_approval_amount', 'workflow_state'],
+          order_by: 'date desc, creation desc',
+          limit_page_length: 30,
+        },
+        sessionSid(),
+      )
+    ).message as GmrRow[] | undefined) || [];
+  return rows.map(r => ({name: r.name, date: String(r.date || '').slice(0, 10), type: r.request_type || '', what: r.description_req || '', amount: gmrAmount(r), state: r.workflow_state || ''}));
+}
 
 // A Sales Order's or Quotation's Quotation Cost Calculator (QCC-…), looked up in ERP when the popup opens,
 // with the Messenger ERP session (so ERP applies the viewer's permissions, and one made after the card was

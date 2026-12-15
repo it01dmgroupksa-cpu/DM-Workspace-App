@@ -141,11 +141,14 @@ async function openWithApp(path: string, file: FileInfo) {
 // viewer's module script; nothing is timed. Returns null when ERP sent no PDF or the panel's page
 // didn't load.
 export const ERP_PDF_VIEWER = `${PANEL_ORIGIN}/api/messenger/v1/files/erp-document/view`;
-const DOC_DIR = `${RNBlobUtil.fs.dirs.CacheDir}/doc-pdf`;
+// Kept in the cache's share folder (the one Android lets other apps read) for the viewer's Share
+// button; only the latest PDF is kept.
+const DOC_DIR = `${RNBlobUtil.fs.dirs.CacheDir}/share/doc-pdf`;
 export async function loadErpPdfViewer(url: string, name: string, lang: 'en' | 'ar') {
   await RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
   await RNBlobUtil.fs.mkdir(DOC_DIR).catch(() => {});
   const path = `${DOC_DIR}/${safeName(name)}.pdf`;
+  let ok = false;
   try {
     const [res, page] = await Promise.all([
       RNBlobUtil.config({path, timeout: 60_000}).fetch('GET', url),
@@ -155,13 +158,15 @@ export async function loadErpPdfViewer(url: string, name: string, lang: 'en' | '
     const type = String(info.headers?.['Content-Type'] ?? info.headers?.['content-type'] ?? '');
     if (info.status !== 200 || !/pdf/i.test(type) || !page) return null;
     const html = pdfViewerHtml(page, await RNBlobUtil.fs.readFile(path, 'base64'));
-    return html ? {html, baseUrl: ERP_PDF_VIEWER + (lang === 'ar' ? '?lang=ar' : '')} : null;
+    ok = !!html;
+    return html ? {html, baseUrl: ERP_PDF_VIEWER + (lang === 'ar' ? '?lang=ar' : ''), file: path} : null;
   } catch {
     return null;
   } finally {
-    RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
+    if (!ok) RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
   }
 }
+
 
 // The viewer page with the PDF handed over: its fetch of a Messenger file answers with these bytes
 // (no X-Durar-Can-Print header, so no Print button, as in any phone WebView). '' if the page isn't

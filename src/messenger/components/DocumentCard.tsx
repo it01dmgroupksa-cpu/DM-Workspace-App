@@ -25,6 +25,9 @@ import {
   docItems,
   docPayments,
   docReceivable,
+  requesterHistory,
+  vehicleTotals,
+  voidedRequest,
   receivableUrl,
   docActions,
   docFace,
@@ -44,8 +47,9 @@ import {
   type DocPopup,
   type DocumentApproval,
 } from '../documents';
-import type {CostRow, Items, VehicleExpense} from '../documents';
+import type {CostRow, EarlierRequest, Items, VehicleExpense, VehicleTotals} from '../documents';
 import {loadErpPdfViewer} from '../downloads';
+import {shareErpPdf} from '../whatsapp';
 import {Pdf} from './MediaViewer';
 import {deviceLang} from '../../twoFactor';
 import type {Message} from '../types';
@@ -85,7 +89,17 @@ export function DocumentCard({m}: {m: Message}) {
   }
   // PDF: the sheet below holds Messenger's own PDF viewer (as for a PDF sent in a chat) with ERP's PDF
   // in it, on Android and iPhone alike; nothing goes to another app or the phone's files.
-  const [pdfPage, setPdfPage] = useState<{html: string; baseUrl: string} | null>(null);
+  const [pdfPage, setPdfPage] = useState<{html: string; baseUrl: string; file: string} | null>(null);
+  const sharePdf = () => {
+    if (!pdfPage) return;
+    shareErpPdf(pdfPage.file, `${a.name}.pdf`).then(
+      shared => !shared && Alert.alert(t.notDone, t.shareFailed),
+      (e: any) => {
+        logError('pdf', e, {doctype: a.doctype, name: a.name, share: true});
+        Alert.alert(t.notDone, t.shareFailed);
+      },
+    );
+  };
   async function openPopup(kind: DocPopup) {
     if (kind !== 'pdf') return setPopup(kind);
     if (pdfBusy) return;
@@ -196,6 +210,9 @@ export function DocumentCard({m}: {m: Message}) {
           <SafeAreaView style={styles.full}>
             <View style={styles.sheetHead}>
               <Text style={[styles.sheetTitle, dir]}>{`${docTitle(a, lang)} ${a.name}`}</Text>
+              <Pressable onPress={sharePdf} accessibilityLabel={t.share} hitSlop={10} style={styles.shareButton}>
+                <Ionicons name="share-outline" size={23} color={BRAND.text} />
+              </Pressable>
               <Pressable onPress={closePopup} accessibilityLabel={t.close} hitSlop={10}>
                 <Ionicons name="close" size={24} color={BRAND.text} />
               </Pressable>
@@ -247,6 +264,8 @@ function PopupBody({kind, a, lang}: {kind: DocPopup; a: DocumentApproval; lang: 
   if (kind === 'cost') return <CostSheets a={a} lang={lang} />;
   if (kind === 'receivable') return <ReceivableSheet a={a} lang={lang} />;
   if (kind === 'payments') return <PaymentsSheet a={a} lang={lang} />;
+  if (kind === 'expenses') return <VehicleTotalsSheet a={a} lang={lang} />;
+  if (kind === 'requests') return <RequestHistorySheet a={a} lang={lang} />;
   if (kind === 'history')
     return (
       <View>
@@ -400,6 +419,75 @@ function VehicleExpenses({x, lang}: {x: {plate: string; rows: VehicleExpense[]} 
   );
 }
 
+// Expenses: what the vehicle cost this year and last month (see vehicleTotals).
+function VehicleTotalsSheet({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
+  const t = documentText(lang);
+  const dir = lang === 'ar' ? styles.rtlText : null;
+  const {found, error} = useErpLookup<VehicleTotals | null>(() => vehicleTotals(a), t.tryAgain);
+  if (error) return <Text style={[styles.red, dir]}>{error}</Text>;
+  if (!found) return <ActivityIndicator color={BRAND.accent} />;
+  const v = found.value;
+  if (!v) return <Text style={[styles.hint, dir]}>{t.noPlateShort}</Text>;
+  const month = new Date(`${v.month}T00:00:00`).toLocaleDateString(lang === 'ar' ? 'ar' : 'en-GB', {month: 'long', year: 'numeric'});
+  return (
+    <View>
+      {[
+        [t.ytd(v.year), v.ytd, v.ytdCount],
+        [t.lastMonth(month), v.lastMonth, v.lastMonthCount],
+      ].map(([label, amount, count]) => (
+        <View key={label as string} style={styles.row}>
+          <Text style={[styles.label, dir]}>{label as string}</Text>
+          <Text style={[styles.value, dir]}>
+            <Text style={styles.cellBold}>{money(amount as number, 'SAR')}</Text>
+            {`  ·  ${t.requests(count as number)}`}
+          </Text>
+        </View>
+      ))}
+      <View style={styles.gap} />
+      {v.rows.map(r => (
+        <View key={r.name} style={styles.line}>
+          <View style={styles.lineHead}>
+            <Text style={[styles.lineName, dir]}>{r.what.replace(v.plate, '').replace(/^\s*-\s*/, '')}</Text>
+            <Text style={styles.perKg}>{num(r.amount ?? 0)}</Text>
+          </View>
+          <Text style={[styles.lineMeta, dir]}>{[r.date ? day(r.date) : '', r.name].filter(Boolean).join(' · ')}</Text>
+        </View>
+      ))}
+      <Text style={[styles.hint, dir]}>{t.vehicleHint(v.plate)}</Text>
+    </View>
+  );
+}
+
+// Request history: the employee's earlier general requests, newest first (see requesterHistory).
+function RequestHistorySheet({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
+  const t = documentText(lang);
+  const dir = lang === 'ar' ? styles.rtlText : null;
+  const {found, error} = useErpLookup<EarlierRequest[] | null>(() => requesterHistory(a), t.tryAgain);
+  if (error) return <Text style={[styles.red, dir]}>{error}</Text>;
+  if (!found) return <ActivityIndicator color={BRAND.accent} />;
+  const rows = found.value;
+  if (!rows) return <Text style={[styles.hint, dir]}>{t.noRequester}</Text>;
+  const who = a.owner?.name || a.owner?.user || '';
+  if (!rows.length) return <Text style={[styles.hint, dir]}>{t.noEarlierRequests(who)}</Text>;
+  return (
+    <View>
+      <Text style={[styles.groupTitle, dir]}>{t.earlierRequests(who, rows.length)}</Text>
+      {rows.map(r => (
+        <View key={r.name} style={styles.line}>
+          <View style={styles.lineHead}>
+            <Text style={[styles.lineName, dir]}>{r.what || r.type}</Text>
+            <Text style={styles.perKg}>{r.amount ? num(r.amount) : '—'}</Text>
+          </View>
+          <Text style={[styles.lineMeta, dir]}>
+            {[r.date ? day(r.date) : '', r.name, r.what ? r.type : ''].filter(Boolean).join(' · ')}
+            {r.state ? <Text style={voidedRequest(r.state) ? styles.red : null}>{` · ${r.state}`}</Text> : null}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 // Cost calculator: looked up when the popup opens; each QCC opens in ERP (the browser, like Payment history).
 function CostSheets({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
   const t = documentText(lang);
@@ -422,7 +510,10 @@ function CostSheets({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
   if (!found.sheets.length) return <Text style={dir}>{t.noCost(found.quotations.join(', '))}</Text>;
   const rows = found.rows;
   const sum = (k: 'amount' | 'cost' | 'profit') => rows.reduce((n, r) => n + r[k], 0);
-  const head = [t.qty, t.netRateCol, t.amountLabel, t.valuationCol, t.costCol, t.profitCol, t.markupCol];
+  const head = [t.qty, t.netRateCol, t.amountLabel, t.valuationCol, t.costCol, t.profitCol, t.profitPctCol, t.markupCol];
+  // Profit % = profit ÷ selling amount (before VAT) × 100; the total's is total profit ÷ total selling.
+  const pct = (profit: number, amount: number) => (amount ? `${num((profit / amount) * 100, 1)}%` : '—');
+  const total = {amount: sum('amount'), cost: sum('cost'), profit: sum('profit')};
   const cell = (text: string, key: number, extra?: object) => (
     <Text key={key} style={[styles.cell, extra]} numberOfLines={2}>
       {text}
@@ -444,16 +535,31 @@ function CostSheets({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
                 <Text style={styles.cellSub}>{r.code}</Text>
               </View>
               {[num(r.qty), num(r.rate), num(r.amount), num(r.valuation), num(r.cost)].map((c, k) => cell(c, k))}
-              {cell(`${num(r.profit)}${r.amount ? ` ${num((r.profit / r.amount) * 100, 1)}%` : ''}`, 5, r.profit < 0 ? styles.red : undefined)}
-              {cell(r.markup != null ? `${num(r.markup, 1)}%` : '—', 6)}
+              {cell(num(r.profit), 5, r.profit < 0 ? styles.red : undefined)}
+              {cell(pct(r.profit, r.amount), 6, r.profit < 0 ? styles.red : undefined)}
+              {cell(r.markup != null ? `${num(r.markup, 1)}%` : '—', 7)}
             </View>
           ))}
           <View style={[styles.tableRow, styles.tableHead]}>
             <Text style={[styles.cellItem, styles.cellBold]}>{t.total}</Text>
-            {['', '', num(sum('amount')), '', num(sum('cost'))].map((c, k) => cell(c, k, styles.cellBold))}
-            {cell(`${num(sum('profit'))}${sum('amount') ? ` ${num((sum('profit') / sum('amount')) * 100, 1)}%` : ''}`, 5, [styles.cellBold, sum('profit') < 0 ? styles.red : null])}
-            {cell('', 6)}
+            {['', '', num(total.amount), '', num(total.cost)].map((c, k) => cell(c, k, styles.cellBold))}
+            {cell(num(total.profit), 5, [styles.cellBold, total.profit < 0 ? styles.red : null])}
+            {cell(pct(total.profit, total.amount), 6, [styles.cellBold, total.profit < 0 ? styles.red : null])}
+            {cell('', 7)}
           </View>
+          <View style={styles.gap} />
+          {[
+            [t.totalSelling, num(total.amount), false],
+            [t.totalCost, num(total.cost), false],
+            [t.totalProfit, num(total.profit), total.profit < 0],
+            [t.profitPctCol, pct(total.profit, total.amount), total.profit < 0],
+          ].map(([label, value, red]) => (
+            <View key={label as string} style={styles.row}>
+              <Text style={[styles.label, dir]}>{label as string}</Text>
+              <Text style={[styles.value, styles.cellBold, dir, red ? styles.red : null]}>{value as string}</Text>
+            </View>
+          ))}
+          <Text style={[styles.hint, dir]}>{t.profitPctHint}</Text>
           <View style={styles.gap} />
         </View>
       ) : null}
@@ -519,7 +625,7 @@ function ReceivableSheet({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
             <Text style={[styles.lineMeta, dir, r.age > 60 && r.outstanding > 0 && styles.red]}>
               {r.outstanding < 0
                 ? `${t.notAllocated(r.type)} · ${t.days(r.age)}`
-                : [day(r.date), r.due && `${t.due} ${day(r.due)}`, t.days(r.age), `${t.invoiced} ${num(r.invoiced)}`].filter(Boolean).join(' · ')}
+                : [day(r.date), r.due && `${t.due} ${day(r.due)}`, `${t.invoiced} ${num(r.invoiced)}`, t.days(r.age)].filter(Boolean).join(' · ')}
             </Text>
           </View>
         ))
@@ -624,6 +730,7 @@ const styles = StyleSheet.create({
   sheet: {backgroundColor: BRAND.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '80%', paddingBottom: 24},
   sheetHead: {flexDirection: 'row', alignItems: 'center', gap: 8, padding: 14, borderBottomWidth: 1, borderBottomColor: BRAND.line},
   sheetTitle: {flex: 1, fontWeight: '700', fontSize: 15, color: BRAND.text},
+  shareButton: {marginEnd: 6},
   sheetBody: {padding: 14},
   full: {flex: 1, backgroundColor: BRAND.card},
   line: {paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: BRAND.line},
