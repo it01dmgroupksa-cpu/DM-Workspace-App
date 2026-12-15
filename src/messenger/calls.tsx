@@ -74,6 +74,7 @@ import {clock, convTitle, groupCaller, personOf} from './format';
 import {useMaybeMessenger} from './store';
 import {dismissCallNotifications} from './notify';
 import {nativeCalls, onNativeHangUp, usePictureInPicture} from './nativeCalls';
+import {createNativeCallGuard} from './nativeCallGuard';
 import {callKit, type AudioRoute} from './callKit';
 import {thisDevice} from './device';
 import {reportEvent} from './telemetry';
@@ -166,6 +167,10 @@ AsyncStorage.getItem(TOUCH_UP_KEY)
     if (v != null) touchUpChoice = v === '1';
   })
   .catch(() => {});
+
+// Which call the phone's own machinery (ongoing-call service, Telecom, CallKit) holds, so a
+// call the screen lost never leaves "Ongoing voice call" stuck (nativeCallGuard.ts).
+const nativeGuard = createNativeCallGuard(AsyncStorage, id => nativeCalls.ended(id));
 
 // LiveKit's DisconnectReason values (livekit/protocol).
 const CLIENT_INITIATED = 1;
@@ -374,9 +379,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       if (current.call) {
         dismissCallNotifications(current.call.id);
         nativeCalls.ended(current.call.id);
+        void nativeGuard.released(current.call.id);
       }
       if (current.wave?.id) {
         nativeCalls.ended(current.wave.id);
+        void nativeGuard.released(current.wave.id);
         if (operation) void tell('calls.leave', {callId: current.wave.id});
         return;
       }
@@ -816,14 +823,19 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       : current.call && messenger
       ? personOf(messenger.people, current.call.startedBy).name
       : t('call.fallback');
-    nativeCalls.started(
-      callId,
-      current.conversationId,
-      name,
-      current.video,
-      !!current.incoming,
-    );
+    const {conversationId, video, incoming} = current;
+    // A call the phone still holds from before is let go first (in this order: ending it
+    // stops the ongoing-call service, which this call then starts again).
+    void nativeGuard.reconcile(callId).then(() => {
+      if (sessionId(ref.current) !== callId || !ref.current?.url) return; // over already
+      nativeCalls.started(callId, conversationId, name, video, !!incoming);
+      return nativeGuard.started(callId);
+    });
   }, [callId, messenger]);
+  // The app's JavaScript just started: a call held from before it is over.
+  useEffect(() => {
+    void nativeGuard.reconcile(sessionId(ref.current));
+  }, []);
   const active = s?.mode === 'active' ? sessionId(s) : null;
   useEffect(() => {
     if (active) nativeCalls.connected(active);
@@ -833,7 +845,12 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     () =>
       onNativeHangUp(id => {
         const current = ref.current;
-        if (!current || (id && sessionId(current) && sessionId(current) !== id)) return;
+        // No call on screen: the notification outlived its call (the screen lost it).
+        // Let the phone's machinery go, or its "Ongoing voice call" never leaves. A tap for
+        // another call while one is on screen is left alone: ending it would stop the
+        // ongoing-call service of the call in progress.
+        if (!current) return void nativeGuard.hangUpWithoutCall(id || null);
+        if (id && sessionId(current) && sessionId(current) !== id) return;
         finish(
           undefined,
           current.mode === 'incoming' ? 'calls.decline' : 'calls.leave',
