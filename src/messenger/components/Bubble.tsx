@@ -24,6 +24,8 @@ import {AgentCard} from './AgentCard';
 import {TravelCard} from './TravelCard';
 import {SignalCard} from './SignalCard';
 import {DocumentCard} from './DocumentCard';
+import {DeliveryCard} from './DeliveryCard';
+import {isDeliveryCard} from '../deliveries';
 import {isDocumentApproval} from '../documents';
 import {PollCard} from './Poll';
 import {LocationCard} from './LocationCard';
@@ -233,6 +235,8 @@ const BubbleContent = memo(function BubbleContent({
   if (m.approval?.doctype === 'Travel Request' && !m.deleted) return <TravelCard m={m} isApprover={!!travelApprover} />;
   // A CEO signal given to someone: only they get Actioned / Send justification.
   if (m.approval?.doctype === 'CEO Signal' && !m.deleted) return <SignalCard m={m} me={me} />;
+  // A delivery note's warehouse or driver card (Dispatch and transport groups).
+  if (isDeliveryCard(m.approval) && !m.deleted) return <DeliveryCard m={m} />;
   // A Sales Order, Quotation, Purchase Order or vehicle expense in its approvals group.
   if (isDocumentApproval(m.approval) && !m.deleted) return <DocumentCard m={m} />;
   if (m.kind === 'system') {

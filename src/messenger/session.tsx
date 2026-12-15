@@ -86,9 +86,10 @@ export async function erpCall<T = any>(
   method: string,
   body: Record<string, unknown>,
   sid?: string | null,
+  timeoutMs = 30_000,
 ) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   let json: any = {};
   try {
