@@ -23,7 +23,7 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import {GestureHandlerRootView} from 'react-native-gesture-handler';
-import {Ionicons} from '@expo/vector-icons';
+import {Ionicons, MaterialCommunityIcons} from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import type {StackScreenProps} from '@react-navigation/stack';
 import {relay} from '../api';
@@ -573,6 +573,19 @@ export function ChatScreen({
     !blocked &&
     c.peer !== ASSISTANT &&
     (c.kind === 'group' || !!c.peer);
+  // Wave: this person has an office extension (the panel's Wave phones page).
+  const waveExt =
+    callable && limits.waveEnabled && c.kind === 'direct' && c.peer
+      ? limits.waveLinks?.[c.peer]
+      : undefined;
+  function waveCall() {
+    if (!waveExt || !c?.peer) return;
+    const peer = c.peer;
+    Alert.alert(t('call.wave'), t('call.wave.q', {name: title, ext: waveExt}), [
+      {text: t('cancel'), style: 'cancel'},
+      {text: t('call'), onPress: () => calls.startWave(id, peer, waveExt)},
+    ]);
+  }
   const live = messenger.liveCalls.get(id);
   const inThisCall = calls.current?.call?.id === live?.id;
   const myState = live?.members.find(x => x.user === me)?.state;
@@ -1021,6 +1034,14 @@ export function ChatScreen({
                 accessibilityLabel={t('call.voice')}>
                 <Ionicons name="call" size={20} color="#fff" />
               </Pressable>
+              {waveExt ? (
+                <Pressable
+                  onPress={waveCall}
+                  style={styles.hBtn}
+                  accessibilityLabel={`${t('call.wave')} ${waveExt}`}>
+                  <MaterialCommunityIcons name="deskphone" size={22} color="#fff" />
+                </Pressable>
+              ) : null}
             </>
           ) : null}
           <Pressable
