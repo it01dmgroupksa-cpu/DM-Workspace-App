@@ -16,6 +16,9 @@ import {
   docPdfUrl,
   docPayments,
   docPopups,
+  vehicleTotals,
+  vehicleTotalsView,
+  requesterHistory,
   docReceivable,
   docState,
   docTitle,
@@ -109,7 +112,7 @@ describe('document approval cards', () => {
 
   it('shows vehicle popups and Arabic wording', () => {
     const vehicle = order({doctype: 'Vehicle Expense Request', vehicle: {plate: '1412 KTR', category: 'Maintenance', receipt: '/private/files/r.jpg'}, lines: []});
-    expect(docPopups(vehicle)).toEqual(['details', 'receipt', 'history']);
+    expect(docPopups(vehicle)).toEqual(['details', 'receipt', 'expenses', 'history']);
     expect(docFace(vehicle, 'ar')[0][0]).toBe('المركبة');
   });
 
@@ -122,7 +125,7 @@ describe('document approval cards', () => {
     expect(docTitle(gmr)).toBe('General request');
     expect(docTitle({...gmr, vehicle: {plate: '1412'}}, 'ar')).toBe('طلب مركبة');
     expect(docFace(gmr)).toEqual([['Type', 'IT Related Requests'], ['Request', 'Laptop'], ['Amount', '3,450.00 SAR']]);
-    expect(docPopups(gmr)).toEqual(['details', 'receipt', 'pdf', 'history']);
+    expect(docPopups(gmr)).toEqual(['details', 'receipt', 'pdf', 'requests']);
     expect(docState(gmr).label).toBe('Waiting for the first approval');
     const cn = order({
       doctype: 'Credit Note Request - Sales Return', name: 'CR-DM-2026-00818', state: 'Pending Approval by CEO', partyName: 'Al-Bawani',
@@ -353,5 +356,25 @@ describe('document approval cards', () => {
   it("passes ERP's refusal on with its status", async () => {
     mockErpCall.mockRejectedValue(Object.assign(new Error('From 25000 SAR the CEO approves.'), {status: 417}));
     await expect(decideDocument(order(), 'Approve')).rejects.toMatchObject({message: 'From 25000 SAR the CEO approves.'});
+  });
+  it("a vehicle's Expenses add this year and last month, without rejected requests", async () => {
+    mockErpCall.mockResolvedValueOnce({
+      message: [
+        {name: 'GMR-3', date: '2026-11-20', description_req: '1412 ABC - Tyres', custom_approval_amount: 800, workflow_state: 'Approved'},
+        {name: 'GMR-2', date: '2026-11-02', description_req: '1412 ABC - Oil', total_amount: 'SAR 150.50', workflow_state: 'Approved'},
+        {name: 'GMR-4', date: '2026-11-05', description_req: '1412 ABC - Battery', custom_approval_amount: 400, workflow_state: 'Rejected'},
+        {name: 'GMR-1', date: '2026-03-01', description_req: '1412 ABC - Service', custom_approval_amount: 1000, workflow_state: 'Approved'},
+      ],
+    });
+    const v = await vehicleTotals(order({name: 'GMR-9', vehicle: {plate: 'x', expenses: {plate: '1412 ABC', rows: []}}} as any), '2026-12-15');
+    expect(mockErpCall.mock.calls.at(-1)?.[1]).toMatchObject({filters: [['description_req', 'like', '1412 ABC %'], ['docstatus', '=', 1], ['date', '>=', '2026-01-01'], ['name', '!=', 'GMR-9']]});
+    expect([v?.ytd, v?.lastMonth, v?.lastMonthCount]).toEqual([1950.5, 950.5, 2]);
+    expect(vehicleTotalsView([{name: 'A', date: '2025-12-10', custom_approval_amount: 50}], 'P', '2026-01-05').lastMonth).toBe(50);
+  });
+  it("a general request's Request history lists the employee's earlier requests", async () => {
+    mockErpCall.mockResolvedValueOnce({message: [{name: 'GMR-5', date: '2026-11-01', request_type: 'IT', description_req: 'Mouse', total_amount: '45', workflow_state: 'Approved'}]});
+    const rows = await requesterHistory(order({doctype: 'Materials Service General Request Form', name: 'GMR-9', owner: {user: 'it@x', name: 'IT'}} as any));
+    expect(mockErpCall.mock.calls.at(-1)?.[1]).toMatchObject({filters: [['owner', '=', 'it@x'], ['name', '!=', 'GMR-9'], ['docstatus', '<', 2]]});
+    expect(rows).toEqual([{name: 'GMR-5', date: '2026-11-01', type: 'IT', what: 'Mouse', amount: 45, state: 'Approved'}]);
   });
 });

@@ -81,3 +81,14 @@ export async function forwardToWhatsApp(m: Message) {
   // iPhone: the share sheet, where WhatsApp is one of the choices.
   await Share.share({url: `file://${path}`, message: text || undefined});
 }
+
+// The viewer's Share: iPhone's share sheet (WhatsApp, Mail, Files…); on Android the PDF goes to
+// WhatsApp (the app's share bridge; false when WhatsApp isn't installed).
+export async function shareErpPdf(path: string, name: string) {
+  if (Platform.OS === 'android') {
+    if (!nativeCalls.canShareToWhatsApp) return false;
+    return (await nativeCalls.shareToWhatsApp(path, 'application/pdf', null)) > 0;
+  }
+  await Share.share({url: 'file://' + path, title: name});
+  return true;
+}

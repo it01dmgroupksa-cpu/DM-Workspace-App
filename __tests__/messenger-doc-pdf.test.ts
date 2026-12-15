@@ -57,15 +57,16 @@ describe("an approval card's PDF on Android", () => {
     const page = await loadErpPdfViewer(URL, 'SO-DM/2026:1', 'en');
     expect(ERP_PDF_VIEWER).toBe('https://panel.durar.ai/api/messenger/v1/files/erp-document/view');
     expect(pageCalls).toEqual([ERP_PDF_VIEWER]);
-    expect(mockCalls.fetched).toEqual([['GET', URL, '/cache/doc-pdf/SO-DM_2026_1.pdf']]);
-    expect(mockCalls.read).toEqual(['/cache/doc-pdf/SO-DM_2026_1.pdf base64']);
+    expect(mockCalls.fetched).toEqual([['GET', URL, '/cache/share/doc-pdf/SO-DM_2026_1.pdf']]);
+    expect(mockCalls.read).toEqual(['/cache/share/doc-pdf/SO-DM_2026_1.pdf base64']);
     expect(page?.baseUrl).toBe(ERP_PDF_VIEWER); // the viewer's scripts and pdf.js load from the panel
     // The PDF is in the page, before the viewer's own script, so the viewer always finds it.
     const html = page!.html;
     expect(html.indexOf('"JVBERi0xLjQK"')).toBeGreaterThan(0);
     expect(html.indexOf('"JVBERi0xLjQK"')).toBeLessThan(html.indexOf('viewer.mjs'));
-    // Nothing stays on the phone.
-    expect(mockCalls.unlinked).toEqual(['/cache/doc-pdf', '/cache/doc-pdf']);
+    // Only the latest PDF stays, in the cache, for the viewer's Share button.
+    expect(mockCalls.unlinked).toEqual(['/cache/share/doc-pdf']);
+    expect(page!.file).toBe('/cache/share/doc-pdf/SO-DM_2026_1.pdf');
     expect((await loadErpPdfViewer(URL, 'SO-1', 'ar'))?.baseUrl).toBe(ERP_PDF_VIEWER + '?lang=ar');
   });
 
