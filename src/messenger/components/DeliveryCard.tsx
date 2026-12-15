@@ -40,7 +40,7 @@ export function DeliveryCard({m}: {m: Message}) {
   const [, redraw] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [items, setItems] = useState(false);
-  const [pdf, setPdf] = useState<{title: string; page: {html: string; baseUrl: string; file: string}} | null>(null);
+  const [pdf, setPdf] = useState<{title: string; page: {html: string; baseUrl: string; path: string}} | null>(null);
 
   useEffect(() => {
     watchNetwork();

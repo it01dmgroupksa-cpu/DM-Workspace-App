@@ -31,7 +31,7 @@ jest.mock('react-native-blob-util', () => ({
   }),
 }));
 
-import {ERP_PDF_VIEWER, loadErpPdfViewer, pdfViewerHtml} from '../src/messenger/downloads';
+import {ERP_PDF_VIEWER, loadErpPdfViewer, pdfViewerHtml, dropErpPdf} from '../src/messenger/downloads';
 
 const URL = 'https://erp.example/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Order&name=SO-1&no_letterhead=0&sid=s1';
 const PAGE = '<!doctype html>\n<html><head><meta charset="utf-8"><script type="module" src="/api/messenger/v1/pdf/viewer.mjs"></script></head><body></body></html>';
@@ -64,9 +64,12 @@ describe("an approval card's PDF on Android", () => {
     const html = page!.html;
     expect(html.indexOf('"JVBERi0xLjQK"')).toBeGreaterThan(0);
     expect(html.indexOf('"JVBERi0xLjQK"')).toBeLessThan(html.indexOf('viewer.mjs'));
-    // Only the latest PDF stays, in the cache, for the viewer's Share button.
+    // The PDF stays in the app's cache only while its viewer is open (Share, Download); closing it removes it.
     expect(mockCalls.unlinked).toEqual(['/cache/share/doc-pdf']);
-    expect(page!.file).toBe('/cache/share/doc-pdf/SO-DM_2026_1.pdf');
+    expect((await loadErpPdfViewer(URL, 'SO-DM/2026/1', 'en'))?.path).toBe('/cache/share/doc-pdf/SO-DM_2026_1.pdf');
+    mockCalls.unlinked = [];
+    await dropErpPdf();
+    expect(mockCalls.unlinked).toEqual(['/cache/share/doc-pdf']);
     expect((await loadErpPdfViewer(URL, 'SO-1', 'ar'))?.baseUrl).toBe(ERP_PDF_VIEWER + '?lang=ar');
   });
 

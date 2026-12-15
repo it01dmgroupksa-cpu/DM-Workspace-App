@@ -1,5 +1,5 @@
 import {useSyncExternalStore} from 'react';
-import {Alert, Platform, Share} from 'react-native';
+import {Alert, NativeModules, Platform, Share} from 'react-native';
 import RNBlobUtil from 'react-native-blob-util';
 import type {FileInfo} from './types';
 import {t} from './i18n';
@@ -148,6 +148,58 @@ export function saveFile(file: FileInfo, fresh?: () => Promise<FileInfo>): Promi
   return job;
 }
 
+// "Share" in the file viewer: the phone's share sheet with the file itself, so it can go to any app
+// (WhatsApp, email, Drive...). iPhone: always. Android: from the app build with FileShare; an older
+// install shows no Share button (canShareFiles). A chat file comes through the same "&download=1" link
+// as Download, so the panel's download rule and count apply to sharing too.
+// Android's shareFile (DmCallsModule.kt, FileShare), read here rather than through nativeCalls.ts,
+// which loads CallKit and expo with it. Missing from apps built before 2026-12-14.
+type NativeShare = (path: string, mime: string | null, title: string | null) => Promise<boolean>;
+const nativeShare = (): NativeShare | null => {
+  const n = Platform.OS === 'android' ? NativeModules.DmCalls : null;
+  return typeof n?.shareFile === 'function' ? n.shareFile : null;
+};
+export const canShareFiles = () => Platform.OS === 'ios' || !!nativeShare();
+
+export async function shareLocal(path: string, mime: string, name: string) {
+  if (Platform.OS === 'ios') return void (await Share.share({url: 'file://' + path, title: name}));
+  const share = nativeShare();
+  if (!share) throw new Error(t('viewer.share.update'));
+  await share(path, mime || null, name || null);
+}
+
+export async function shareFile(file: FileInfo) {
+  refused(file);
+  await shareLocal(await fetchToCache(file), file.mime || 'application/octet-stream', file.name);
+}
+
+// "Download" for a PDF already on the phone (an approval card's ERP PDF): Android copies it into
+// Downloads (Android 10+ through MediaStore; older phones straight into the folder) and offers to
+// open it; iPhone opens the share sheet, which has Save to Files.
+export async function saveLocalPdf(path: string, name: string) {
+  const fileName = safeName(/\.pdf$/i.test(name) ? name : `${name}.pdf`);
+  if (Platform.OS === 'ios') return shareLocal(path, 'application/pdf', fileName);
+  let saved = `${RNBlobUtil.fs.dirs.LegacyDownloadDir}/${fileName}`;
+  if (Number(Platform.Version) >= 29) {
+    saved = await RNBlobUtil.MediaCollection.copyToMediaStore(
+      {name: fileName, parentFolder: '', mimeType: 'application/pdf'},
+      'Download',
+      path,
+    );
+  } else {
+    await RNBlobUtil.fs.cp(path, saved);
+    await RNBlobUtil.fs.scanFile([{path: saved, mime: 'application/pdf'}]).catch(() => {});
+  }
+  Alert.alert(t('download.saved'), fileName, [
+    {text: t('ok'), style: 'cancel'},
+    {
+      text: t('open'),
+      onPress: () =>
+        RNBlobUtil.android.actionViewIntent(saved, 'application/pdf').catch(() => Alert.alert(t('download'), t('download.no.app'))),
+    },
+  ]);
+}
+
 // "Print": on iPhone the share sheet has Print; on Android the file opens in an app that prints.
 export async function printFile(file: FileInfo) {
   refused(file);
@@ -172,10 +224,14 @@ async function openWithApp(path: string, file: FileInfo) {
 // viewer's module script; nothing is timed. Returns null when ERP sent no PDF or the panel's page
 // didn't load.
 export const ERP_PDF_VIEWER = `${PANEL_ORIGIN}/api/messenger/v1/files/erp-document/view`;
-// Kept in the cache's share folder (the one Android lets other apps read) for the viewer's Share
-// button; only the latest PDF is kept.
+// Kept in the cache's share folder (Android lets other apps read it: the file viewer's Share, and
+// WhatsApp on builds without it) while its viewer is open.
 const DOC_DIR = `${RNBlobUtil.fs.dirs.CacheDir}/share/doc-pdf`;
-export async function loadErpPdfViewer(url: string, name: string, lang: 'en' | 'ar') {
+export async function loadErpPdfViewer(
+  url: string,
+  name: string,
+  lang: 'en' | 'ar',
+): Promise<{html: string; baseUrl: string; path: string} | null> {
   await RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
   await RNBlobUtil.fs.mkdir(DOC_DIR).catch(() => {});
   const path = `${DOC_DIR}/${safeName(name)}.pdf`;
@@ -189,14 +245,16 @@ export async function loadErpPdfViewer(url: string, name: string, lang: 'en' | '
     const type = String(info.headers?.['Content-Type'] ?? info.headers?.['content-type'] ?? '');
     if (info.status !== 200 || !/pdf/i.test(type) || !page) return null;
     const html = pdfViewerHtml(page, await RNBlobUtil.fs.readFile(path, 'base64'));
-    ok = !!html;
-    return html ? {html, baseUrl: ERP_PDF_VIEWER + (lang === 'ar' ? '?lang=ar' : ''), file: path} : null;
+    if (!html) throw new Error('not the viewer');
+    // The PDF stays in the app's cache while its viewer is open, for Share and Download; the
+    // next card's PDF (or closing the viewer, dropErpPdf) removes it.
+    return {html, baseUrl: ERP_PDF_VIEWER + (lang === 'ar' ? '?lang=ar' : ''), path};
   } catch {
+    RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
     return null;
-  } finally {
-    if (!ok) RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
   }
 }
+export const dropErpPdf = () => RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
 
 
 // The viewer page with the PDF handed over: its fetch of a Messenger file answers with these bytes

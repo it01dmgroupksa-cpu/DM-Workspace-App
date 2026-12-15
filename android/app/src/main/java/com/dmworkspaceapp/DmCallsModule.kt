@@ -404,6 +404,19 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
     }
   }
 
+  // ---- Share a file from the file viewer (downloads.ts shareLocal, WhatsAppShare.kt FileShare) ----
+
+  // path: a file in one of the cache folders res/xml/share_paths.xml lists.
+  @ReactMethod
+  fun shareFile(path: String, mime: String?, title: String?, promise: Promise) {
+    try {
+      FileShare.share(context, reactApplicationContext.currentActivity, path, mime, title)
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("share", e.message ?: "Couldn't share the file.", e)
+    }
+  }
+
   // ---- In-app updater (appInstaller.ts, AppInstaller.kt) ----
 
   // This build's version: {versionCode, versionName}. Builds without it have no updater.

@@ -1205,6 +1205,7 @@ const S = {
   // ---- the photo and file viewer (MediaViewer) ----
   'viewer.download': ['Download', 'تنزيل'],
   'viewer.print': ['Print', 'طباعة'],
+  'viewer.share.update': ['Update the app to share files from here.', 'حدّث التطبيق لمشاركة الملفات من هنا.'],
   'viewer.share': ['Share', 'مشاركة'],
   'viewer.go.to': ['Go to message', 'الانتقال إلى الرسالة'],
 

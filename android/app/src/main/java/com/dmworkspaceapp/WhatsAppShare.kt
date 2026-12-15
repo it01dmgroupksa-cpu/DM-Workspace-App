@@ -12,6 +12,27 @@ import java.io.File
 class ShareFileProvider : FileProvider()
 
 /**
+ * "Share" in Messenger's file viewer (downloads.ts shareLocal): Android's own share sheet with the
+ * file, so any app can take it (WhatsApp, Gmail, Drive, Bluetooth...). The file is in the app's
+ * cache (a folder listed in res/xml/share_paths.xml); only read access is granted, to the app chosen.
+ */
+object FileShare {
+  fun share(context: Context, activity: Activity?, path: String, mime: String?, title: String?) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.share", File(path))
+    val send = Intent(Intent.ACTION_SEND)
+      .setType(mime?.takeIf { it.isNotBlank() } ?: "application/octet-stream")
+      .putExtra(Intent.EXTRA_STREAM, uri)
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = ClipData.newRawUri("", uri)
+    if (!title.isNullOrBlank()) send.putExtra(Intent.EXTRA_SUBJECT, title)
+    val chooser = Intent.createChooser(send, title?.takeIf { it.isNotBlank() } ?: "Share")
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    if (activity != null) activity.startActivity(chooser)
+    else context.startActivity(chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+  }
+}
+
+/**
  * "Forward to WhatsApp" (ChatScreen.tsx): a message's text and/or file go straight to
  * WhatsApp, or WhatsApp Business, where the person picks the customer's chat. With both
  * installed, Android asks which one.
