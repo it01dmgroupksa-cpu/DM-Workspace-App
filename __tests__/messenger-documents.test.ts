@@ -377,4 +377,15 @@ describe('document approval cards', () => {
     expect(mockErpCall.mock.calls.at(-1)?.[1]).toMatchObject({filters: [['owner', '=', 'it@x'], ['name', '!=', 'GMR-9'], ['docstatus', '<', 2]]});
     expect(rows).toEqual([{name: 'GMR-5', date: '2026-11-01', type: 'IT', what: 'Mouse', amount: 45, state: 'Approved'}]);
   });
+  it('letters, memos and salary changes get their own titles and rows; no amount on a letter or memo', () => {
+    const plain = (over: any) => order({partyName: null, division: null, account: null, lines: [], approvals: {}, ...over} as any);
+    const letter = plain({doctype: 'DM Letters', total: 0, request: {type: 'DM Trading', subject: 'No Objection Letter', reasons: 'Sponsorship', reference: 'Bader'}});
+    expect(docTitle(letter)).toBe('Letter');
+    expect(docFace(letter).slice(0, 4)).toEqual([['Company', 'DM Trading'], ['Subject', 'No Objection Letter'], ['Why', 'Sponsorship'], ['Asked by', 'Bader']]);
+    const memo = plain({doctype: 'DM Official Memo', total: 0, request: {type: 'HR Related', subject: 'Fingerprint'}});
+    expect(docFace(memo).some(([k]) => k === 'Amount')).toBe(false);
+    const salary = plain({doctype: 'Salary Change', total: 5500, request: {type: 'Increase 10%', subject: 'Fay'}});
+    expect(docTitle(salary)).toBe('Salary change');
+    expect(docFace(salary)[2][0]).toBe('New salary');
+  });
 });
