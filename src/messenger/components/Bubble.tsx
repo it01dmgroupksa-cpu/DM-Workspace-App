@@ -20,6 +20,8 @@ import {SwipeToReply} from './SwipeToReply';
 import {VoicePlayer} from './VoicePlayer';
 import {AgentCard} from './AgentCard';
 import {TravelCard} from './TravelCard';
+import {FleetCard} from './FleetCard';
+import {FLEET_DOCTYPE} from '../fleet';
 import {PollCard} from './Poll';
 import {LocationCard} from './LocationCard';
 import {saveFile} from '../downloads';
@@ -226,6 +228,8 @@ const BubbleContent = memo(function BubbleContent({
   if (m.sender === ASSISTANT && m.agent?.requestId && !m.deleted) return <AgentCard m={m} />;
   // An air ticket sent for the CEO's approval.
   if (m.approval?.doctype === 'Travel Request' && !m.deleted) return <TravelCard m={m} isApprover={!!travelApprover} />;
+  // A Fleet Alerts card from ERP's Vehicle Tracking job.
+  if (m.approval?.doctype === FLEET_DOCTYPE && !m.deleted) return <FleetCard m={m} />;
   if (m.kind === 'system') {
     const call = callEntry(m);
     const pinned = pinEntry(m);

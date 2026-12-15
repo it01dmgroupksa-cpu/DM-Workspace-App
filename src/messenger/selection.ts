@@ -14,7 +14,7 @@ export const selectionKey = (m: Message, me: string) =>
 export function selectable(m: Message) {
   if (m.kind === 'system' || m.deleted) return false;
   if (m.sender === ASSISTANT && m.agent?.requestId) return false;
-  if (m.approval?.doctype === 'Travel Request') return false;
+  if (m.approval?.doctype === 'Travel Request' || m.approval?.doctype === 'Fleet Alert Batch') return false;
   return true;
 }
 
