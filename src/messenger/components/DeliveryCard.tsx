@@ -17,6 +17,7 @@ import {
   tapStep,
   tel,
   uploadProof,
+  waitingPhotos,
   waitingTaps,
   watchNetwork,
   type DeliveryCardData,
@@ -63,8 +64,11 @@ export function DeliveryCard({m}: {m: Message}) {
   const done: Step[] = [...(a.trip || []).map(t => t.step), ...waiting.map(t => t.step)];
   const next = nextStep(done);
   const atSite = done.includes('Site In') || done.includes('Site Out');
+  const photosWaiting = waitingPhotos(a.name);
   const signed = proofOf(a, 'Signed delivery note');
   const delivered = proofOf(a, 'Delivered photo');
+  const signedWaiting = photosWaiting.find(p => p.kind === 'Signed delivery note');
+  const deliveredWaiting = photosWaiting.find(p => p.kind === 'Delivered photo');
   const invoice = invoiceLine(a);
   const lines = a.lines || [];
   const maps = safeMaps(a.site?.maps);
@@ -91,7 +95,8 @@ export function DeliveryCard({m}: {m: Message}) {
     setBusy(step);
     try {
       const r = await tapStep(a.name, step);
-      if (!r.sent) Alert.alert(step, 'Saved on this phone with the time. It goes to ERP when the network is back.');
+      if (r.refused.length) Alert.alert(step, r.refused.join('\n'));
+      else if (!r.sent) Alert.alert(step, 'Saved on this phone with the time. It goes to ERP when the network is back.');
       else if (!r.place) Alert.alert(step, 'Saved. The location could not be read: turn on location for the next step.');
     } catch (e: any) {
       logError('erp', e, {what: 'delivery trip tap', name: a.name, step});
@@ -115,11 +120,13 @@ export function DeliveryCard({m}: {m: Message}) {
       const result = from === 'camera' ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
       if (result.canceled || !result.assets[0]?.base64) return;
       setBusy(kind);
-      await uploadProof(a.name, kind, result.assets[0].base64);
-      Alert.alert('Uploaded', kind === 'Delivered photo' ? 'Saved in ERP: this delivery is marked done.' : 'The signed delivery note is saved in ERP.');
+      const r = await uploadProof(a.name, kind, result.assets[0].base64);
+      if (r.refused.length) Alert.alert('Not uploaded', r.refused.join('\n'));
+      else if (!r.sent) Alert.alert('Saved on this phone', 'The photo goes to ERP by itself when the network is back. Keep the app installed until then.');
+      else Alert.alert('Uploaded', kind === 'Delivered photo' ? 'Saved in ERP: this delivery is marked done.' : 'The signed delivery note is saved in ERP.');
     } catch (e: any) {
       logError('upload', e, {what: 'delivery note proof', name: a.name, kind});
-      Alert.alert('Not uploaded', e?.status === 0 ? 'No connection. Try again when you have network.' : e?.message || 'Try again.');
+      Alert.alert('Not saved', e?.message || 'The photo could not be saved on this phone. Try again.');
     } finally {
       setBusy(null);
     }
@@ -233,7 +240,9 @@ export function DeliveryCard({m}: {m: Message}) {
               </View>
             );
           })}
-          {waiting.length ? <Text style={styles.warnText}>No network: saved on this phone, sent when the network is back.</Text> : null}
+          {waiting.length || photosWaiting.length ? (
+            <Text style={styles.warnText}>No network: saved on this phone, sent by itself when the network is back.</Text>
+          ) : null}
         </View>
       ) : (a.trip || []).length ? (
         <Row label="Trip" value={(a.trip || []).slice(-1).map(t => `${t.step} ${stamp(t.at)}`)[0]} />
@@ -241,10 +250,16 @@ export function DeliveryCard({m}: {m: Message}) {
 
       {!driverCard ? (
         <Text style={[styles.proof, signed && styles.proofOk]}>
-          {signed ? `Signed delivery note uploaded · ${[signed.by, stamp(signed.at)].filter(Boolean).join(' · ')}` : 'Signed delivery note: not uploaded yet'}
+          {signed
+            ? `Signed delivery note uploaded · ${[signed.by, stamp(signed.at)].filter(Boolean).join(' · ')}`
+            : signedWaiting
+              ? `Signed delivery note: saved on this phone ${stamp(signedWaiting.at)}, waiting for network`
+              : 'Signed delivery note: not uploaded yet'}
         </Text>
       ) : delivered ? (
         <Text style={[styles.proof, styles.proofOk]}>{`Delivered photo uploaded · ${[delivered.by, stamp(delivered.at)].filter(Boolean).join(' · ')}`}</Text>
+      ) : deliveredWaiting ? (
+        <Text style={styles.proof}>{`Delivered photo saved on this phone ${stamp(deliveredWaiting.at)}, waiting for network`}</Text>
       ) : null}
 
       <View style={styles.chips}>
@@ -268,7 +283,7 @@ export function DeliveryCard({m}: {m: Message}) {
                 <Text style={styles.buttonText}>{next}</Text>
               </Pressable>
             ) : null}
-            {atSite && !delivered ? (
+            {atSite && !delivered && !deliveredWaiting ? (
               <Pressable style={[styles.button, styles.secondary]} onPress={() => askPhoto('Delivered photo')} accessibilityRole="button">
                 <Text style={[styles.buttonText, styles.secondaryText]}>Upload delivered photo</Text>
               </Pressable>

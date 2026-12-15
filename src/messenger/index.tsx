@@ -1,4 +1,5 @@
 import React, {useEffect} from 'react';
+import {watchNetwork} from './deliveries';
 import {ActivityIndicator, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {createStackNavigator} from '@react-navigation/stack';
@@ -76,6 +77,7 @@ function Push() {
       <ShareBridge />
       <AppUpdatePrompt />
       <VoiceBridge />
+      <DeliveryBridge />
     </>
   ) : null;
 }
@@ -83,6 +85,12 @@ function Push() {
 function VoiceBridge() {
   const messenger = useMaybeMessenger();
   useEffect(() => (messenger ? attachVoice(messenger) : undefined), [messenger]);
+  return null;
+}
+
+// Delivery card taps and photos saved with no network go once it is back, even if no card is open.
+function DeliveryBridge() {
+  useEffect(() => watchNetwork(), []);
   return null;
 }
 
