@@ -53,6 +53,7 @@ import {
   useTracks,
 } from '@livekit/react-native';
 import {
+  Room,
   Track,
   TrackEvent,
   VideoPresets,
@@ -66,6 +67,9 @@ import {clock, convTitle, groupCaller, personOf} from './format';
 import {useMaybeMessenger} from './store';
 import {dismissCallNotifications} from './notify';
 import {nativeCalls, onNativeHangUp, usePictureInPicture} from './nativeCalls';
+import {createNativeCallGuard} from './nativeCallGuard';
+import {feel} from './callFeedback';
+import {trail} from './callTrail';
 import {callKit} from './callKit';
 import {thisDevice} from './device';
 import {reportEvent} from './telemetry';
@@ -97,6 +101,33 @@ type Session = {
 };
 // The id a call is known by on this phone (its record, CallKit, Android Telecom).
 const sessionId = (s: Session | null | undefined) => s?.call?.id ?? s?.wave?.id ?? null;
+
+// Which call the phone's own machinery (CallKit; Android's ongoing-call service) holds, so a
+// call the screen lost never stays on the phone (nativeCallGuard.ts).
+const nativeGuard = createNativeCallGuard(AsyncStorage, id => nativeCalls.ended(id));
+// The LiveKit server last used: a ringing call, or one being placed, warms the connection.
+const LK_URL_KEY = 'dm.call.lkurl';
+let lastLiveKitUrl: string | null = null;
+AsyncStorage.getItem(LK_URL_KEY)
+  .then(v => {
+    lastLiveKitUrl = lastLiveKitUrl ?? v;
+  })
+  .catch(() => {});
+function rememberLiveKit(url?: string) {
+  if (!url || url === lastLiveKitUrl) return;
+  lastLiveKitUrl = url;
+  AsyncStorage.setItem(LK_URL_KEY, url).catch(() => {});
+}
+function prewarm() {
+  if (!lastLiveKitUrl) return;
+  try {
+    void new Room().prepareConnection(lastLiveKitUrl).catch(() => {});
+  } catch {
+    /* only a head start */
+  }
+}
+const quickReplies = () =>
+  (['call.reply.1', 'call.reply.2', 'call.reply.3', 'call.reply.4'] as const).map(k => t(k));
 // A Wave call's phone side has answered when its SIP status turns "active".
 const phoneAnswered = (p: {attributes?: Record<string, string>}) =>
   p.attributes?.['sip.callStatus'] === 'active';
@@ -302,9 +333,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       if (current.call) {
         dismissCallNotifications(current.call.id);
         nativeCalls.ended(current.call.id);
+        void nativeGuard.released(current.call.id);
       }
       if (current.wave?.id) {
         nativeCalls.ended(current.wave.id);
+        void nativeGuard.released(current.wave.id);
         if (operation) relay('calls.leave', {callId: current.wave.id}).catch(() => {});
         return;
       }
@@ -336,6 +369,14 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     ) => {
       const current = ref.current;
       if (!current) return;
+      // A call that was on (or being placed) ends with its beeps; a declined ring doesn't.
+      if (!current.outcome && current.mode !== 'incoming' && (current.url || current.answeredAt))
+        feel.ended();
+      trail(
+        sessionId(current),
+        'released',
+        [operation, note, dropped ? 'dropped' : ''].filter(Boolean).join(' · '),
+      );
       release(current, operation, dropped);
       set(null);
       promoteWaiting();
@@ -349,6 +390,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     (outcome: Outcome, operation?: 'calls.leave') => {
       const current = ref.current;
       if (!current || current.outcome) return;
+      if (outcome !== 'Busy') feel.ended();
+      trail(sessionId(current), 'outcome', outcome);
       release(current, operation);
       set({...current, outcome, url: undefined, token: undefined});
       if (outcome === 'Busy') busyTone();
@@ -370,6 +413,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       busyTone(false);
       const key = ++keys;
       set({key, call: null, conversationId, mode: 'outgoing', video});
+      prewarm();
       try {
         await permissions(video);
         const result = await relay('calls.start', {conversationId, video});
@@ -504,6 +548,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         if (now()?.key !== key)
           return relay('calls.leave', {callId: call.id}).catch(() => {});
         reportEvent(`call_joined ${call.id}`);
+        trail(call.id, 'joined');
+        rememberLiveKit(result.url);
         // Answered under a Ring again id: the panel answers with the real call.
         if (result.call.id !== call.id) {
           nativeCalls.stopRinging(call.id);
@@ -522,7 +568,9 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   // Signing out of Messenger ends a call in progress.
   useEffect(
     () => () => {
-      if (ref.current) finish(undefined, 'calls.leave');
+      if (!ref.current) return;
+      trail(sessionId(ref.current), 'hangup', 'messenger closed');
+      finish(undefined, 'calls.leave');
     },
     [messenger, finish],
   );
@@ -640,6 +688,8 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         ring(true);
       }
       reportEvent(`incoming call on the live stream ${call.id}`);
+      trail(call.id, 'ringing', 'live stream');
+      prewarm();
       // iPhone: CallKit's own ring is already on screen (the VoIP push usually beats the
       // live stream), so the app's ringtone steps aside rather than ringing twice.
       if (callKit.available)
@@ -710,24 +760,37 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       : current.call && messenger
       ? personOf(messenger.people, current.call.startedBy).name
       : t('call.fallback');
-    nativeCalls.started(
-      callId,
-      current.conversationId,
-      name,
-      current.video,
-      !!current.incoming,
-    );
+    const {conversationId, video, incoming} = current;
+    rememberLiveKit(current.url);
+    // A call the phone still holds from before is let go first.
+    void nativeGuard.reconcile(callId).then(() => {
+      if (sessionId(ref.current) !== callId || !ref.current?.url) return; // over already
+      nativeCalls.started(callId, conversationId, name, video, !!incoming);
+      return nativeGuard.started(callId);
+    });
   }, [callId, messenger]);
+  // The app's JavaScript just started: a call held from before it is over.
+  useEffect(() => {
+    void nativeGuard.reconcile(sessionId(ref.current));
+  }, []);
   const active = s?.mode === 'active' ? sessionId(s) : null;
   useEffect(() => {
-    if (active) nativeCalls.connected(active);
+    if (!active) return;
+    nativeCalls.connected(active);
+    feel.connected();
+    trail(active, 'active');
   }, [active]);
   // Hung up from the ongoing-call notification, a headset, a car or a watch.
   useEffect(
     () =>
       onNativeHangUp(id => {
         const current = ref.current;
-        if (!current || (id && sessionId(current) && sessionId(current) !== id)) return;
+        if (!current) {
+          trail(id, 'stale_hangup', 'no call on screen');
+          return void nativeGuard.hangUpWithoutCall(id || null);
+        }
+        if (id && sessionId(current) && sessionId(current) !== id) return;
+        trail(sessionId(current), 'hangup', 'notification, headset or system');
         finish(
           undefined,
           current.mode === 'incoming' ? 'calls.decline' : 'calls.leave',
@@ -809,10 +872,28 @@ export function CallProvider({children}: {children: React.ReactNode}) {
               ? personOf(messenger.people, s.call.startedBy)
               : undefined
           }
-          onAccept={() => s.call && join(s.call, s.video, true)}
-          onDecline={() => finish(undefined, 'calls.decline')}
-          onHangUp={() => finish(undefined, 'calls.leave')}
-          onConnected={() =>
+          onAccept={() => {
+            feel.press();
+            if (s.call) void join(s.call, s.video, true);
+          }}
+          onDecline={() => {
+            feel.press();
+            trail(sessionId(s), 'declined', 'button');
+            finish(undefined, 'calls.decline');
+          }}
+          onDeclineWithMessage={text => {
+            const conversationId = s.conversationId;
+            trail(sessionId(s), 'declined', 'with a message');
+            finish(undefined, 'calls.decline');
+            messenger.send(conversationId, text).catch(() => {});
+          }}
+          onHangUp={() => {
+            feel.press();
+            trail(sessionId(s), 'hangup', 'button');
+            finish(undefined, 'calls.leave');
+          }}
+          onConnected={() => {
+            trail(sessionId(s), 'livekit_connected');
             patch(
               s.key,
               s.mode === 'connecting'
@@ -824,18 +905,22 @@ export function CallProvider({children}: {children: React.ReactNode}) {
                       : Date.now(),
                   }
                 : {},
-            )
-          }
+            );
+          }}
           onAnswered={() => {
             if (s.mode !== 'outgoing') return;
             if (ringTimer.current) clearTimeout(ringTimer.current);
             patch(s.key, {mode: 'active', answeredAt: Date.now()});
           }}
           onMinimize={minimized => patch(s.key, {minimized})}
-          onError={text => finish(text, 'calls.leave')}
-          onEnded={(note, tellServer, dropped) =>
-            finish(note, tellServer ? 'calls.leave' : undefined, dropped)
-          }
+          onError={text => {
+            trail(sessionId(s), 'livekit_error', text);
+            finish(text, 'calls.leave');
+          }}
+          onEnded={(note, tellServer, dropped) => {
+            trail(sessionId(s), 'room_ended', note ?? 'by the server');
+            finish(note, tellServer ? 'calls.leave' : undefined, dropped);
+          }}
         />
       ) : null}
       {waiting ? (
@@ -862,6 +947,7 @@ type ViewProps = {
   caller?: string;
   onAccept: () => void;
   onDecline: () => void;
+  onDeclineWithMessage?: (text: string) => void;
   onHangUp: () => void;
   onConnected: () => void;
   onAnswered: () => void;
@@ -920,6 +1006,19 @@ function CallView(p: ViewProps) {
     ringBack(ringing);
     return () => ringBack(false);
   }, [ringing]);
+  // The connection dropped and is coming back: heard and felt, and again when it is back.
+  const wasLost = useRef(false);
+  useEffect(() => {
+    if (reconnecting) {
+      wasLost.current = true;
+      feel.lost();
+      trail(sessionId(s), 'reconnecting');
+    } else if (wasLost.current) {
+      wasLost.current = false;
+      feel.back();
+      trail(sessionId(s), 'reconnected');
+    }
+  }, [reconnecting]); // eslint-disable-line react-hooks/exhaustive-deps
   const status = s.outcome
     ? t(OUTCOME[s.outcome])
     : s.mode === 'incoming'
@@ -994,6 +1093,7 @@ function RoomWatcher({
   }, [room, onReconnecting]);
   useEffect(() => {
     const onDisconnected = (reason?: number) => {
+      trail(sessionId(latest.current.s), 'livekit_disconnected', `reason ${reason ?? 'none'}`);
       const end = latest.current.onEnded;
       if (reason === CLIENT_INITIATED) return; // we hung up
       // The same employee picked the call up on another device: it carries on there.
@@ -1141,12 +1241,14 @@ function Stage({
   status,
   onAccept,
   onDecline,
+  onDeclineWithMessage,
   onHangUp,
   onMinimize,
   barTop = 44,
 }: ViewProps & {status: string}) {
   const pip = usePictureInPicture();
   const [people, setPeople] = useState(false);
+  const [replying, setReplying] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -1238,6 +1340,16 @@ function Stage({
         </View>
       )}
       {s.outcome ? null : s.mode === 'incoming' ? (
+        <>
+        {onDeclineWithMessage && s.call ? (
+          <Pressable
+            style={styles.replyLink}
+            onPress={() => setReplying(true)}
+            accessibilityRole="button">
+            <Ionicons name="chatbubble-ellipses" size={16} color="#fff" />
+            <Text style={styles.replyText}>{t('call.reply.message')}</Text>
+          </Pressable>
+        ) : null}
         <View style={[styles.actions, styles.ltr]}>
           <Pressable
             style={[styles.big, {backgroundColor: BRAND.danger}]}
@@ -1261,6 +1373,7 @@ function Stage({
             />
           </Pressable>
         </View>
+        </>
       ) : s.url ? (
         <Controls
           video={s.video}
@@ -1283,6 +1396,25 @@ function Stage({
           </Pressable>
         </View>
       )}
+      {replying && s.mode === 'incoming' ? (
+        <View style={styles.replySheet}>
+          {quickReplies().map(text => (
+            <Pressable
+              key={text}
+              style={styles.replyRow}
+              onPress={() => {
+                setReplying(false);
+                feel.press();
+                onDeclineWithMessage?.(text);
+              }}>
+              <Text style={styles.replyRowText}>{text}</Text>
+            </Pressable>
+          ))}
+          <Pressable style={styles.replyRow} onPress={() => setReplying(false)}>
+            <Text style={[styles.replyRowText, {opacity: 0.7}]}>{t('cancel')}</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {people && s.call ? (
         <Participants
           call={s.call}
@@ -1574,6 +1706,7 @@ function Controls({
   }, []); // each call starts on the front camera
   async function flip() {
     if (!camera || flipping) return;
+    feel.tap();
     const next: Facing = side === 'user' ? 'environment' : 'user';
     setFlipping(true);
     try {
@@ -1610,6 +1743,7 @@ function Controls({
     [video],
   );
   async function toggleSpeaker() {
+    feel.tap();
     const next = !speaker;
     chosen.current = next;
     setSpeaker(next);
@@ -1645,6 +1779,7 @@ function Controls({
     };
   }, [camera]);
   function toggleTouchUp() {
+    feel.tap();
     const next = !touchUp;
     touchUpChoice = next;
     setTouchUp(next);
@@ -1664,15 +1799,24 @@ function Controls({
     </Pressable>
   );
   return (
+    <>
+    {!isMicrophoneEnabled ? (
+      <View style={styles.mutedPill} pointerEvents="none">
+        <Ionicons name="mic-off" size={14} color="#fff" />
+        <Text style={styles.mutedText}>{t('call.you.muted')}</Text>
+      </View>
+    ) : null}
     <View style={styles.controls}>
       {button(
         isMicrophoneEnabled ? 'mic' : 'mic-off',
         t('call.microphone'),
         !isMicrophoneEnabled,
-        () =>
+        () => {
+          feel.mute(isMicrophoneEnabled);
           localParticipant
             .setMicrophoneEnabled(!isMicrophoneEnabled)
-            .catch(() => {}),
+            .catch(() => {});
+        },
       )}
       {noCamera
         ? null
@@ -1680,12 +1824,14 @@ function Controls({
             isCameraEnabled ? 'videocam' : 'videocam-off',
             t('call.camera'),
             isCameraEnabled,
-            () =>
+            () => {
+              feel.tap();
               localParticipant
                 .setCameraEnabled(!isCameraEnabled)
                 .catch(() =>
                   Alert.alert(t('call.camera'), t('call.allow.camera')),
-                ),
+                );
+            },
           )}
       {isCameraEnabled
         ? button('camera-reverse', t('call.switch.camera'), flipping, flip)
@@ -1706,10 +1852,48 @@ function Controls({
         />
       </Pressable>
     </View>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
+  mutedPill: {
+    position: 'absolute',
+    bottom: 124,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(217,45,32,0.9)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  mutedText: {color: '#fff', fontSize: 13, fontWeight: '600'},
+  replyLink: {
+    position: 'absolute',
+    bottom: 170,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  replyText: {color: '#fff', fontSize: 15},
+  replySheet: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 40,
+    borderRadius: 16,
+    backgroundColor: '#1f2c34',
+    paddingVertical: 6,
+  },
+  replyRow: {paddingVertical: 14, paddingHorizontal: 18},
+  replyRowText: {color: '#fff', fontSize: 16},
   root: {flex: 1, backgroundColor: '#0b141a'},
   top: {flexDirection: 'row', padding: 12, minHeight: 64},
   round: {

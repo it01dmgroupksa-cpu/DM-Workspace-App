@@ -170,6 +170,11 @@ export const nativeCalls = {
     safely(n => n.reportError(message, stack, fatal)),
   reportEvent: (message: string) => safely(n => n.reportEvent(message)),
   setUser: (id: string | null) => safely(n => n.setUser(id)),
+  // Native call tones and vibrations: Android 1.4+ only (CallFeedback.kt); iPhone plays WAVs.
+  nativeFeedback: typeof (native as any)?.ringback === 'function',
+  ringback: (on: boolean) => safely(n => (n as any).ringback?.(on)),
+  tone: (kind: string) => safely(n => (n as any).tone?.(kind)),
+  haptic: (kind: string) => safely(n => (n as any).haptic?.(kind)),
 };
 
 // Hang up from the ongoing-call notification, a headset, a car or a watch.
