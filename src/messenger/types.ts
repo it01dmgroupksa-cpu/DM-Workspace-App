@@ -216,6 +216,10 @@ export type Limits = {
   deleteForAllHours: number;
   translation: boolean;
   callsEnabled: boolean;
+  // Wave calls (the office Grandstream phones): who has an extension (employee -> extension).
+  // Their one-to-one chat shows a Wave button that rings their desk phone and Wave app.
+  waveEnabled?: boolean;
+  waveLinks?: Record<string, string>;
   // This person approves air tickets (gets the card's buttons).
   travelApprover?: boolean;
   // Only the people the panel names create groups; everyone else doesn't see "New group".

@@ -100,12 +100,22 @@ type Session = {
   // connected), or why it ended ("The call dropped…"). It shows on the call screen for a
   // moment with Call again and Close, then the screen closes by itself.
   outcome?: Ending;
+  // A Wave call: this employee's office extension rings (their desk phone and Wave app),
+  // dialled by the panel into a room of its own; id is that call's (calls.leave hangs it up).
+  wave?: {id?: string; user: string; extension: string};
 };
+// The id a call is known by on this phone (its record, CallKit, Android Telecom).
+const sessionId = (s: Session | null | undefined) => s?.call?.id ?? s?.wave?.id ?? null;
+// A Wave call's phone side has answered when its SIP status turns "active".
+const phoneAnswered = (p: {attributes?: Record<string, string>}) =>
+  p.attributes?.['sip.callStatus'] === 'active';
 type Ending = Outcome | {note: string};
 // How long an ended call's screen stays (Call again, Close) before it closes by itself.
 const END_MS = 4000;
 type CallsApi = {
   start: (conversationId: string, video: boolean) => void;
+  // Wave: ring this employee's office extension. conversationId: the chat it was started from.
+  startWave: (conversationId: string, user: string, extension: string) => void;
   // answer: pressed Answer on a ringing call (refused if answered on another device).
   join: (call: Call, video: boolean, answer?: boolean, title?: string) => void;
   // A call known to be ringing for me (the call alert was tapped): show it now, as if the
@@ -365,6 +375,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         dismissCallNotifications(current.call.id);
         nativeCalls.ended(current.call.id);
       }
+      if (current.wave?.id) {
+        nativeCalls.ended(current.wave.id);
+        if (operation) void tell('calls.leave', {callId: current.wave.id});
+        return;
+      }
       if (operation && current.call)
         void tell(operation, {
           callId: current.call.id,
@@ -478,6 +493,40 @@ export function CallProvider({children}: {children: React.ReactNode}) {
         }
         if (now()?.key === key)
           finish(error.message || t('call.start.failed'));
+      }
+    },
+    [set, patch, finish, conclude, now],
+  );
+
+  const startWave = useCallback(
+    async (conversationId: string, user: string, extension: string) => {
+      if (ref.current?.outcome) set(null);
+      if (ref.current) return Alert.alert(t('call.fallback'), t('call.already'));
+      busyTone(false);
+      const key = ++keys;
+      set({key, call: null, conversationId, mode: 'outgoing', video: false, wave: {user, extension}});
+      try {
+        await permissions(false);
+        const result = await relay('calls.start', {video: false, wave: user});
+        if (now()?.key !== key) return tell('calls.leave', {callId: result.wave.id});
+        patch(key, {
+          url: result.url,
+          token: result.token,
+          wave: {user, extension: result.wave.extension ?? extension, id: result.wave.id},
+        });
+        ringTimer.current = setTimeout(
+          () =>
+            now()?.key === key &&
+            now()?.mode === 'outgoing' &&
+            conclude('No answer', 'calls.leave'),
+          (RING_SECONDS + 5) * 1000,
+        );
+      } catch (error: any) {
+        if (error?.mic) {
+          if (now()?.key === key) finish();
+          return micAlert();
+        }
+        if (now()?.key === key) finish(error.message || t('call.start.failed'));
       }
     },
     [set, patch, finish, conclude, now],
@@ -754,13 +803,15 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   // locked (an ongoing-call service) and is registered with Telecom for headset, car and
   // watch buttons. Registered once per call.
   const registered = useRef<string | null>(null);
-  const callId = s?.url && s.call ? s.call.id : null;
+  const callId = s?.url ? sessionId(s) : null;
   useEffect(() => {
     const current = ref.current;
     if (!callId || !current || registered.current === callId) return;
     registered.current = callId;
     const conv = messenger?.convs.get(current.conversationId);
-    const name = conv
+    const name = current.wave && messenger
+      ? personOf(messenger.people, current.wave.user).name
+      : conv
       ? convTitle(conv, messenger!.people)
       : current.call && messenger
       ? personOf(messenger.people, current.call.startedBy).name
@@ -773,7 +824,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       !!current.incoming,
     );
   }, [callId, messenger]);
-  const active = s?.mode === 'active' ? s.call?.id : null;
+  const active = s?.mode === 'active' ? sessionId(s) : null;
   useEffect(() => {
     if (active) nativeCalls.connected(active);
   }, [active]);
@@ -782,7 +833,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
     () =>
       onNativeHangUp(id => {
         const current = ref.current;
-        if (!current || (id && current.call && current.call.id !== id)) return;
+        if (!current || (id && sessionId(current) && sessionId(current) !== id)) return;
         finish(
           undefined,
           current.mode === 'incoming' ? 'calls.decline' : 'calls.leave',
@@ -819,15 +870,17 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   }, [s?.url]);
   const present = useCallback((call: Call) => onEvent.current(call), []);
   const api = useMemo(
-    () => ({start, join, present, current: s?.outcome ? null : s}),
-    [start, join, present, s],
+    () => ({start, startWave, join, present, current: s?.outcome ? null : s}),
+    [start, startWave, join, present, s],
   );
   // Always the same Provider, signed in or not, so signing in or out of Messenger never
   // remounts the app below it.
   if (!messenger)
     return <Context.Provider value={api}>{children}</Context.Provider>;
   const c = s ? messenger.convs.get(s.conversationId) : null;
-  const title = c
+  const title = s?.wave
+    ? personOf(messenger.people, s.wave.user).name
+    : c
     ? convTitle(c, messenger.people)
     : s?.title
     ? s.title
@@ -855,7 +908,9 @@ export function CallProvider({children}: {children: React.ReactNode}) {
               : undefined
           }
           peer={
-            c?.peer
+            s.wave
+              ? personOf(messenger.people, s.wave.user)
+              : c?.peer
               ? personOf(messenger.people, c.peer)
               : s.call?.startedBy
               ? personOf(messenger.people, s.call.startedBy)
@@ -885,7 +940,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           }}
           onMinimize={minimized => patch(s.key, {minimized})}
           onClose={() => finish()}
-          onCallAgain={() => start(s.conversationId, s.video)}
+          onCallAgain={() =>
+            s.wave
+              ? startWave(s.conversationId, s.wave.user, s.wave.extension)
+              : start(s.conversationId, s.video)
+          }
           onError={text => finish(text, 'calls.leave')}
           onEnded={(note, tellServer, dropped) =>
             finish(note, tellServer ? 'calls.leave' : undefined, dropped)
@@ -993,7 +1052,9 @@ function CallView(p: ViewProps) {
       : reconnecting
       ? t('call.reconnecting')
       : s.mode === 'outgoing'
-      ? outgoingStatus(s.call)
+      ? s.wave
+        ? t('call.wave.ringing', {ext: s.wave.extension})
+        : outgoingStatus(s.call)
       : s.mode === 'connecting'
       ? t('call.connecting')
       : '';
@@ -1017,7 +1078,7 @@ function CallView(p: ViewProps) {
           p.onError(t('call.connection.failed'));
         }}>
         <RoomWatcher {...p} onReconnecting={setReconnecting} />
-        <SystemControls callId={s.call?.id} />
+        <SystemControls callId={sessionId(s) ?? undefined} />
         {inner}
       </LiveKitRoom>
     </Shell>
@@ -1064,8 +1125,12 @@ function RoomWatcher({
       // The same employee picked the call up on another device: it carries on there.
       if (reason === DUPLICATE_IDENTITY)
         return end(t('call.other.device'), false);
-      if (reason === ROOM_DELETED || reason === PARTICIPANT_REMOVED)
+      if (reason === ROOM_DELETED || reason === PARTICIPANT_REMOVED) {
+        // A Wave call the phone never answered: its room closes when the phone stops ringing.
+        const {s: now} = latest.current;
+        if (now.wave && now.mode === 'outgoing') return end(t('call.no.answer'), false);
         return end(undefined, false); // the server ended the call
+      }
       end(t('call.dropped'), true, true);
     };
     room.on('disconnected', onDisconnected);
@@ -1074,10 +1139,27 @@ function RoomWatcher({
     };
   }, [room]);
   // Someone answered: start the call timer here even before the server's event.
+  // A Wave call's phone joins as soon as it is dialled: it has answered when its SIP status
+  // turns "active".
+  const waveCall = !!s.wave;
   useEffect(() => {
-    if (remote.length && latest.current.s.mode === 'outgoing')
-      latest.current.onAnswered();
-  }, [remote.length]);
+    if (!remote.length || latest.current.s.mode !== 'outgoing') return;
+    if (!waveCall || remote.some(phoneAnswered)) latest.current.onAnswered();
+  }, [remote, waveCall]);
+  useEffect(() => {
+    if (!waveCall) return;
+    const changed = () => {
+      if (
+        latest.current.s.mode === 'outgoing' &&
+        [...room.remoteParticipants.values()].some(phoneAnswered)
+      )
+        latest.current.onAnswered();
+    };
+    room.on('participantAttributesChanged', changed);
+    return () => {
+      room.off('participantAttributesChanged', changed);
+    };
+  }, [room, waveCall]);
   // Everyone else gone for a while (their app was killed, or this phone missed the
   // server's "ended" while in the background): end it rather than sit in an empty room.
   const answered = !!s.answeredAt;
@@ -1394,6 +1476,7 @@ function Stage({
         <Controls
           video={s.video}
           active={s.mode === 'active'}
+          noCamera={!!s.wave}
           onHangUp={onHangUp}
         />
       ) : (
@@ -1773,10 +1856,13 @@ function SelfView({children}: {children: React.ReactNode}) {
 function Controls({
   video,
   active,
+  noCamera,
   onHangUp,
 }: {
   video: boolean;
   active: boolean;
+  // A Wave call: the phone side has no video.
+  noCamera?: boolean;
   onHangUp: () => void;
 }) {
   const {localParticipant, isMicrophoneEnabled, isCameraEnabled, cameraTrack} =
@@ -1956,17 +2042,19 @@ function Controls({
             .setMicrophoneEnabled(!isMicrophoneEnabled)
             .catch(() => {}),
       )}
-      {button(
-        isCameraEnabled ? 'videocam' : 'videocam-off',
-        t('call.camera'),
-        isCameraEnabled,
-        () =>
-          localParticipant
-            .setCameraEnabled(!isCameraEnabled)
-            .catch(() =>
-              Alert.alert(t('call.camera'), t('call.allow.camera')),
-            ),
-      )}
+      {noCamera
+        ? null
+        : button(
+            isCameraEnabled ? 'videocam' : 'videocam-off',
+            t('call.camera'),
+            isCameraEnabled,
+            () =>
+              localParticipant
+                .setCameraEnabled(!isCameraEnabled)
+                .catch(() =>
+                  Alert.alert(t('call.camera'), t('call.allow.camera')),
+                ),
+          )}
       {isCameraEnabled
         ? button('camera-reverse', t('call.switch.camera'), flipping, flip)
         : null}
