@@ -21,8 +21,14 @@ export const TONE_OPTIONS = {keepAudioSessionActive: true} as const;
 let player: AudioPlayer | null = null;
 let watch: ReturnType<typeof setInterval> | null = null;
 
-export const shouldRingBack = (mode: string | undefined, audioReady: boolean) =>
-  mode === 'outgoing' && audioReady;
+// `native`: Android 1.4+ plays the tone itself on the voice-call stream (CallFeedback.kt),
+// which no audio session can silence, so it starts the moment Call is tapped instead of
+// leaving the caller in silence until the server answers and the call's audio is ready.
+export const shouldRingBack = (
+  mode: string | undefined,
+  audioReady: boolean,
+  native = false,
+) => mode === 'outgoing' && (native || audioReady);
 
 // Called just before the call's audio session starts, never during a call: on Android,
 // setAudioModeAsync also switches the phone out of call mode (MODE_NORMAL, speaker on), which

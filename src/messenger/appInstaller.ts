@@ -20,6 +20,8 @@ export type AppOffer = {
   size: number;
   sha256: string;
   url: string;
+  // The panel marked this release as required (calls need it): the prompt has no Later.
+  required?: boolean;
 };
 export type Installed = {
   versionCode: number;

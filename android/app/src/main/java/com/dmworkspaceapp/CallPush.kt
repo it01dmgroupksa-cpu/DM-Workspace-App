@@ -18,7 +18,11 @@ import java.net.URL
  *  - sentAt: when the panel sent it (epoch milliseconds), so a late push doesn't ring;
  *  - ackUrl: a signed link this phone POSTs to the moment it rings, so the caller sees
  *    "Ringing" and the panel stops re-sending;
- *  - declineUrl: a signed link that declines without the app having to start.
+ *  - declineUrl: a signed link that declines without the app having to start;
+ *  - replyUrl: a signed link that sends a message in the call's chat (Decline with a
+ *    message), from panels since 2026-12-15;
+ *  - ended (call-cancel only): the call is over for everyone, so a call answered here
+ *    ends too (its ongoing-call notification and Telecom call), not only a ringing one.
  *
  * Nothing in a push is trusted beyond showing and ringing: Answer always asks the panel
  * whether the call can still be taken.
@@ -34,6 +38,8 @@ data class CallPush(
   val ackUrl: String,
   val declineUrl: String,
   val sentAt: Long,
+  val replyUrl: String = "",
+  val ended: Boolean = false,
 ) {
   // Rings for at most RING_MS after it was sent; an older push is a call that is over.
   // A phone whose clock is far behind would see every push as "from the future": those ring.
@@ -68,12 +74,14 @@ data class CallPush(
         ackUrl = link("ackUrl"),
         declineUrl = link("declineUrl"),
         sentAt = body.optLong("sentAt", 0L),
+        replyUrl = link("replyUrl"),
+        ended = body.optBoolean("ended", false),
       )
     }
 
     // POST to one of the panel's signed call links, off the main thread. Best effort: a
     // failed confirmation only means the panel sends the push once more.
-    fun post(url: String, what: String) {
+    fun post(url: String, what: String, json: String = "{}") {
       if (!url.startsWith("https://")) return
       Thread {
         try {
@@ -83,7 +91,7 @@ data class CallPush(
           c.readTimeout = 8000
           c.doOutput = true
           c.setRequestProperty("Content-Type", "application/json")
-          c.outputStream.use { it.write("{}".toByteArray()) }
+          c.outputStream.use { it.write(json.toByteArray()) }
           val code = c.responseCode
           c.disconnect()
           if (code in 200..299) Telemetry.event("$what sent")

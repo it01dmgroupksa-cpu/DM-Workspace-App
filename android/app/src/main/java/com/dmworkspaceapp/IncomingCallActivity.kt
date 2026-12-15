@@ -1,6 +1,7 @@
 package com.dmworkspaceapp
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -18,6 +19,7 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.lang.ref.WeakReference
+import java.util.Locale
 
 /**
  * The incoming call screen, in Kotlin like a phone app's, so it shows at once over the
@@ -135,6 +137,7 @@ class IncomingCallActivity : Activity() {
       button("Decline", R.drawable.ic_call_end, RED) {
         if (acted) return@button
         acted = true
+        CallFeedback.haptic(this, "tick")
         CallActions.decline(this, c, canOpenApp = true)
         finish()
       },
@@ -143,12 +146,41 @@ class IncomingCallActivity : Activity() {
       button("Answer", R.drawable.ic_call_answer, GREEN) {
         if (acted) return@button
         acted = true
+        CallFeedback.haptic(this, "tick")
         CallActions.answer(this, c)
         finish()
       },
     )
     root.addView(buttons)
+    // Decline with a message, as WhatsApp offers.
+    if (!c.isTest && c.replyUrl.isNotEmpty())
+      root.addView(
+        text(if (arabic()) "رد برسالة" else "Reply with a message", 15f, MUTED).apply {
+          layoutParams = LinearLayout.LayoutParams(-1, dp(44))
+          isClickable = true
+          isFocusable = true
+          setOnClickListener { if (!acted) chooseMessage(c) }
+        },
+      )
     return root
+  }
+
+  private fun arabic() = Locale.getDefault().language == "ar"
+
+  private fun chooseMessage(c: IncomingCall) {
+    val replies =
+      if (arabic()) arrayOf("لا أستطيع التحدث الآن، سأتصل بك لاحقاً.", "أنا في اجتماع.", "سأتصل بك بعد قليل.", "هل يمكنك مراسلتي؟")
+      else arrayOf("Can't talk now. I'll call you back.", "I'm in a meeting.", "I'll call you in a few minutes.", "Can you text me?")
+    AlertDialog.Builder(this)
+      .setItems(replies) { _, which ->
+        if (acted) return@setItems
+        acted = true
+        CallFeedback.haptic(this, "tick")
+        CallActions.declineWithMessage(this, c, replies[which])
+        finish()
+      }
+      .setNegativeButton(if (arabic()) "إلغاء" else "Cancel", null)
+      .show()
   }
 
   private fun button(label: String, icon: Int, color: Int, onTap: () -> Unit): View {

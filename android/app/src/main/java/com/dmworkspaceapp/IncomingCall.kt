@@ -19,6 +19,7 @@ data class IncomingCall(
   val title: String,
   val text: String,
   val declineUrl: String,
+  val replyUrl: String = "",
 ) {
   val isTest get() = callId == TEST
 
@@ -29,13 +30,14 @@ data class IncomingCall(
     putString("title", title)
     putString("text", text)
     putString("declineUrl", declineUrl)
+    putString("replyUrl", replyUrl)
   }
 
   companion object {
     const val TEST = "test"
 
     fun from(push: CallPush) =
-      IncomingCall(push.callId, push.conversationId, push.video, push.title, push.text, push.declineUrl)
+      IncomingCall(push.callId, push.conversationId, push.video, push.title, push.text, push.declineUrl, push.replyUrl)
 
     fun test() = IncomingCall(TEST, "", false, "Test call", "This is how a call rings", "")
 
@@ -49,6 +51,7 @@ data class IncomingCall(
         e.getString("title") ?: "Incoming call",
         e.getString("text") ?: "",
         e.getString("declineUrl") ?: "",
+        e.getString("replyUrl") ?: "",
       )
     }
   }
@@ -146,5 +149,18 @@ object CallActions {
       canOpenApp -> context.startActivity(CallLinks.intent(context, "decline", call.callId, call.conversationId, call.video))
       else -> Telemetry.problem("decline without declineUrl or app: ${call.callId}")
     }
+  }
+
+  // Decline with a message ("Can't talk now…"), as WhatsApp offers: declined here, and the
+  // message goes to the call's chat with the push's replyUrl, without opening the app. A
+  // push without one (an older panel, or rung through Expo): only declined.
+  fun declineWithMessage(context: Context, call: IncomingCall, message: String) {
+    decline(context, call, canOpenApp = call.replyUrl.isEmpty())
+    if (call.isTest || call.replyUrl.isEmpty()) return
+    val body = org.json.JSONObject()
+      .put("clientId", java.util.UUID.randomUUID().toString())
+      .put("body", message)
+      .toString()
+    CallPush.post(call.replyUrl, "decline message ${call.callId}", body)
   }
 }

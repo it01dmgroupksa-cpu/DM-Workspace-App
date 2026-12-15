@@ -10,7 +10,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.telecom.DisconnectCause
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.ServiceCompat
@@ -25,22 +28,59 @@ import androidx.core.content.ContextCompat
  * Its notification has a Hang up button, which tells the JavaScript call screen.
  */
 class OngoingCallService : Service() {
+  private val handler = Handler(Looper.getMainLooper())
+
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_HANG_UP) {
+      val id = intent.getStringExtra(EXTRA_CALL_ID)
       // The call screen (JavaScript) hangs up and then stops this service. If it is gone,
       // there is no call to keep alive.
-      if (!DmCallsModule.emit("DmCallsHangup", intent.getStringExtra(EXTRA_CALL_ID))) stopSelf()
+      if (!DmCallsModule.emit("DmCallsHangup", id)) {
+        endStale("hang up with no app to hear it")
+        return START_NOT_STICKY
+      }
+      // It heard, but a call screen that lost the call does nothing: the notification must
+      // still go (Arshad, 2026-12-15: "Ongoing voice call" stayed until a reinstall).
+      handler.postDelayed({
+        if (running && (id.isNullOrEmpty() || id == callId)) endStale("hang up not handled by the app")
+      }, HANG_UP_GRACE_MS)
       return START_NOT_STICKY
     }
     running = true
+    callId = intent?.getStringExtra(EXTRA_CALL_ID) ?: ""
+    // The JavaScript that started this call. If it is replaced (the app reloaded) or gone,
+    // the call's audio went with it: nothing is left to keep alive.
+    owner = DmCallsModule.instance
+    watch()
     show(
-      callId = intent?.getStringExtra(EXTRA_CALL_ID) ?: "",
+      callId = callId ?: "",
       title = intent?.getStringExtra(EXTRA_TITLE) ?: "Call",
       video = intent?.getBooleanExtra(EXTRA_VIDEO, false) ?: false,
     )
     return START_NOT_STICKY
+  }
+
+  private fun watch() {
+    handler.removeCallbacks(check)
+    handler.postDelayed(check, CHECK_MS)
+  }
+
+  private val check = object : Runnable {
+    override fun run() {
+      if (!running) return
+      if (owner != null && DmCallsModule.instance !== owner) return endStale("the app's JavaScript restarted")
+      handler.postDelayed(this, CHECK_MS)
+    }
+  }
+
+  // The call screen can no longer end this call: end it here, Telecom's side too.
+  private fun endStale(why: String) {
+    Telemetry.event("ongoing call ${callId ?: ""} ended by the phone: $why")
+    callId?.takeIf { it.isNotEmpty() }?.let { CallTelecom.end(it, DisconnectCause.LOCAL) }
+    CallFeedback.ringback(false)
+    stopSelf()
   }
 
   private fun show(callId: String, title: String, video: Boolean) {
@@ -102,6 +142,9 @@ class OngoingCallService : Service() {
 
   override fun onDestroy() {
     running = false
+    callId = null
+    owner = null
+    handler.removeCallbacksAndMessages(null)
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     super.onDestroy()
   }
@@ -114,9 +157,20 @@ class OngoingCallService : Service() {
     const val EXTRA_TITLE = "title"
     const val EXTRA_VIDEO = "video"
 
+    private const val HANG_UP_GRACE_MS = 3_000L
+    private const val CHECK_MS = 10_000L
+
     // True while a call is under way (Ringer must not touch the audio mode then).
     @Volatile
     var running = false
+
+    // The call this service keeps alive, and the JavaScript (DmCallsModule) that started it.
+    @Volatile
+    var callId: String? = null
+      private set
+
+    @Volatile
+    private var owner: DmCallsModule? = null
 
     fun start(context: Context, callId: String, title: String, video: Boolean) {
       val intent = Intent(context, OngoingCallService::class.java)
@@ -128,6 +182,11 @@ class OngoingCallService : Service() {
 
     fun stop(context: Context) {
       context.stopService(Intent(context, OngoingCallService::class.java))
+    }
+
+    // The panel says this call is over: stop, if it is the call being kept alive.
+    fun stopIf(context: Context, id: String) {
+      if (running && callId == id) stop(context)
     }
   }
 }

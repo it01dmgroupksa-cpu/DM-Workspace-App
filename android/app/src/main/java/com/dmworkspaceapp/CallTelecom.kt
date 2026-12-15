@@ -122,8 +122,19 @@ object CallTelecom {
           }
           launch {
             availableEndpoints.collect {
+              val before = live.endpoints
               live.endpoints = it
-              keepRoute(live)
+              // A Bluetooth or wired headset connected during the call: the sound moves to
+              // it, as on a phone call (the Speaker choice no longer applies).
+              val added = if (before.isEmpty()) null else it.firstOrNull { e ->
+                (e.type == CallEndpointCompat.TYPE_BLUETOOTH || e.type == CallEndpointCompat.TYPE_WIRED_HEADSET) &&
+                  before.none { b -> b.identifier == e.identifier }
+              }
+              if (added != null) {
+                live.speaker = null
+                Telemetry.event("headset connected mid-call: ${added.name}")
+                request(live, added)
+              } else keepRoute(live)
             }
           }
           // Telecom picks its own route when the call is answered or goes active (the
@@ -202,12 +213,17 @@ object CallTelecom {
   // alone: only the phone's own speaker and earpiece are swapped.
   private fun keepRoute(live: Live, force: Boolean = false) {
     val on = live.speaker ?: return
-    val control = live.control ?: return
+    live.control ?: return
     val wanted = if (on) CallEndpointCompat.TYPE_SPEAKER else CallEndpointCompat.TYPE_EARPIECE
     val now = live.current?.type
     if (now == wanted) return
     if (!force && now != null && now != CallEndpointCompat.TYPE_SPEAKER && now != CallEndpointCompat.TYPE_EARPIECE) return
     val endpoint = live.endpoints.firstOrNull { it.type == wanted } ?: return
+    request(live, endpoint)
+  }
+
+  private fun request(live: Live, endpoint: CallEndpointCompat) {
+    val control = live.control ?: return
     scope.launch {
       try {
         val result = control.requestEndpointChange(endpoint)
