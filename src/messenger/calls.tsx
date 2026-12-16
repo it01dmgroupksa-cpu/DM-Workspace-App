@@ -35,7 +35,14 @@ import {
   type AudioPlayer,
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
-import {beforeCallAudio, busyTone, ringBack, shouldRingBack, TONE_OPTIONS} from './ringback';
+import {
+  beforeCallAudio,
+  busyTone,
+  ringBack,
+  ringBackPlaying,
+  shouldRingBack,
+  TONE_OPTIONS,
+} from './ringback';
 import {
   OUTCOME_MS,
   outgoingEnd,
@@ -76,7 +83,7 @@ import {useMaybeMessenger} from './store';
 import {dismissCallNotifications} from './notify';
 import {nativeCalls, onNativeHangUp, usePictureInPicture} from './nativeCalls';
 import {createNativeCallGuard} from './nativeCallGuard';
-import {feel} from './callFeedback';
+import {feel, setToneReporter} from './callFeedback';
 import {trail} from './callTrail';
 import {callKit, type AudioRoute} from './callKit';
 import {thisDevice} from './device';
@@ -116,6 +123,8 @@ const phoneAnswered = (p: {attributes?: Record<string, string>}) =>
 type Ending = Outcome | {note: string};
 // How long an ended call's screen stays (Call again, Close) before it closes by itself.
 const END_MS = 4000;
+// An answered call's end screen asks how it was: long enough to answer.
+const RATE_MS = 8000;
 type CallsApi = {
   start: (conversationId: string, video: boolean) => void;
   // Wave: ring this employee's office extension. conversationId: the chat it was started from.
@@ -448,7 +457,7 @@ export function CallProvider({children}: {children: React.ReactNode}) {
           set(null);
           promoteWaiting();
         }
-      }, END_MS);
+      }, current.answeredAt && !waitingRef.current ? RATE_MS : END_MS); // a waiting caller first
     },
     [set, promoteWaiting],
   );
@@ -463,11 +472,13 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       // A call that was on (or being placed) ends with its beeps; a declined ring doesn't.
       if (!current.outcome && current.mode !== 'incoming' && (current.url || current.answeredAt))
         feel.ended();
-      trail(
-        sessionId(current),
-        'released',
-        [operation, note, dropped ? 'dropped' : ''].filter(Boolean).join(' · '),
-      );
+      // Once per call: closing the end screen finishes again, but released nothing new.
+      if (!current.outcome)
+        trail(
+          sessionId(current),
+          'released',
+          [operation, note, dropped ? 'dropped' : ''].filter(Boolean).join(' · '),
+        );
       release(current, operation, dropped);
       if (note && !current.outcome) return showEnd(current, {note});
       // An answered call shows "Call ended" for a moment (and asks how it was), as WhatsApp
@@ -899,6 +910,13 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   useEffect(() => {
     void nativeGuard.reconcile(sessionId(ref.current));
   }, []);
+  // Each sound's fate goes into the trail of the call on screen (callFeedback.ts). Kept after
+  // the call ends: its "ended" beeps report a moment later.
+  const onScreen = s ? sessionId(s) : null;
+  useEffect(() => {
+    if (onScreen)
+      setToneReporter((kind, how, result) => trail(onScreen, 'tone', `${kind} ${how} ${result}`));
+  }, [onScreen]);
   const active = s?.mode === 'active' ? sessionId(s) : null;
   useEffect(() => {
     if (!active) return;
@@ -1115,6 +1133,7 @@ function CallView(p: ViewProps) {
     if (!s.url) return;
     let stopped = false;
     setAudioReady(false);
+    const began = Date.now();
     (async () => {
       try {
         // Android: the ring-back tone mixes with the call instead of taking audio focus
@@ -1137,6 +1156,8 @@ function CallView(p: ViewProps) {
       }
       if (!stopped) {
         reportEvent(`livekit_connection_started ${s.call?.id ?? ''}`);
+        // How long the phone's audio took before LiveKit could connect (Answer to voice).
+        trail(sessionId(s), 'audio_ready', `${Date.now() - began} ms`);
         setAudioReady(true);
       }
     })();
@@ -1149,14 +1170,28 @@ function CallView(p: ViewProps) {
   // once the call's audio is ready so the call's audio session doesn't silence it.
   const ringing =
     shouldRingBack(s.mode, audioReady, nativeCalls.nativeFeedback) && !s.outcome;
+  // Whether it really sounded goes into the call's trail.
   useEffect(() => {
+    const id = sessionId(s);
     if (nativeCalls.nativeFeedback) {
-      nativeCalls.ringback(ringing);
-      return () => nativeCalls.ringback(false);
+      if (ringing)
+        void nativeCalls.ringback(true).then(r => {
+          if (r) trail(id, 'tone', `ringback native ${r}`);
+        });
+      else void nativeCalls.ringback(false);
+      return () => void nativeCalls.ringback(false);
     }
     ringBack(ringing);
-    return () => ringBack(false);
-  }, [ringing]);
+    if (!ringing) return () => ringBack(false);
+    const check = setTimeout(
+      () => trail(id, 'tone', `ringback wav ${ringBackPlaying() ? 'ok' : 'not playing'}`),
+      2000,
+    );
+    return () => {
+      clearTimeout(check);
+      ringBack(false);
+    };
+  }, [ringing]); // eslint-disable-line react-hooks/exhaustive-deps
   // The connection dropped and is coming back (Wi-Fi to mobile data, a lift): heard and
   // felt, not only written on the screen; and again when it is back.
   const wasLost = useRef(false);
@@ -1208,6 +1243,7 @@ function CallView(p: ViewProps) {
           p.onError(t('call.connection.failed'));
         }}>
         <RoomWatcher {...p} onReconnecting={setReconnecting} />
+        <WeakConnection />
         <SystemControls callId={sessionId(s) ?? undefined} />
         {inner}
       </LiveKitRoom>
@@ -1215,6 +1251,35 @@ function CallView(p: ViewProps) {
   );
 }
 // Why the connection ended decides what to tell the person and the server.
+// This phone's own connection is poor or lost: said on screen, as phone apps do, after 3 s so
+// a passing dip doesn't flash. Gone as soon as it is good again.
+function WeakConnection() {
+  const room = useRoomContext();
+  const [weak, setWeak] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const changed = (q: unknown, participant: any) => {
+      if (!participant?.isLocal) return;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (q === 'poor' || q === 'lost') timer = setTimeout(() => setWeak(true), 3000);
+      else setWeak(false);
+    };
+    room.on('connectionQualityChanged', changed);
+    return () => {
+      if (timer) clearTimeout(timer);
+      room.off('connectionQualityChanged', changed);
+    };
+  }, [room]);
+  if (!weak) return null;
+  return (
+    <View style={styles.weakPill} pointerEvents="none" accessibilityLiveRegion="polite">
+      <Ionicons name="cellular-outline" size={14} color="#fff" />
+      <Text style={styles.mutedText}>{t('call.weak')}</Text>
+    </View>
+  );
+}
+
 function RoomWatcher({
   s,
   group,
@@ -2286,17 +2351,35 @@ function Controls({
 
 // "How was the call?" on an answered call's end screen: one tap, sent with the call's
 // quality (callTrail.ts), so bad calls show up on the panel with what went wrong.
+// A thumbs down asks what went wrong, so a bad call says why (no sound, echo…).
+const WHY = ['no_sound', 'echo', 'cut', 'delay'] as const;
 function Rating({callId}: {callId: string | null}) {
-  const [rated, setRated] = useState(false);
+  const [stage, setStage] = useState<'ask' | 'why' | 'done'>('ask');
   const rate = (how: 'good' | 'bad') => {
     feel.press();
     trail(callId, 'rating', how);
-    setRated(true);
+    setStage(how === 'bad' ? 'why' : 'done');
+  };
+  const why = (reason: (typeof WHY)[number]) => {
+    feel.press();
+    trail(callId, 'rating_why', reason);
+    setStage('done');
   };
   return (
     <View style={styles.rating}>
-      {rated ? (
+      {stage === 'done' ? (
         <Text style={styles.ratingText}>{t('call.rate.thanks')}</Text>
+      ) : stage === 'why' ? (
+        <>
+          <Text style={styles.ratingText}>{t('call.rate.why')}</Text>
+          <View style={styles.reasonRow}>
+            {WHY.map(reason => (
+              <Pressable key={reason} style={styles.reasonChip} onPress={() => why(reason)}>
+                <Text style={styles.reasonText}>{t(`call.rate.why.${reason}`)}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </>
       ) : (
         <>
           <Text style={styles.ratingText}>{t('call.rate')}</Text>
@@ -2334,6 +2417,32 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   mutedText: {color: '#fff', fontSize: 13, fontWeight: '600'},
+  weakPill: {
+    position: 'absolute',
+    bottom: 160,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(181,71,8,0.9)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  reasonRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    maxWidth: 320,
+  },
+  reasonChip: {
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 16,
+  },
+  reasonText: {color: '#fff', fontSize: 14},
   replyLink: {
     position: 'absolute',
     bottom: 170,

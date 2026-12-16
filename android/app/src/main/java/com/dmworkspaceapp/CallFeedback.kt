@@ -35,21 +35,37 @@ object CallFeedback {
     }
   }
 
+  // What became of a tone, for the call's trail (callTrail.ts): "ok 4/7" (started, at that
+  // call volume out of the most), "volume 0/7" (started but silent), "refused", "failed",
+  // "no tones". The panel can then show that the sounds really played on each call.
+  private fun heard(context: Context?, started: Boolean): String {
+    if (!started) return "refused"
+    val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return "ok"
+    val now = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+    val most = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+    return if (now == 0) "volume 0/$most" else "ok $now/$most"
+  }
+
   // The caller's ring-back: 425 Hz, 1 s on, 4 s off (Saudi Arabia and Europe), until stopped.
-  fun ringback(on: Boolean) = main.post {
-    if (on == ringback) return@post
+  fun ringback(on: Boolean, context: Context? = null, done: ((String) -> Unit)? = null) = main.post {
+    if (on == ringback) run { done?.invoke("unchanged"); return@post }
     ringback = on
-    val g = generator() ?: return@post
+    val g = generator() ?: run { done?.invoke("no tones"); return@post }
     try {
-      if (on) g.startTone(ToneGenerator.TONE_SUP_RINGTONE) else g.stopTone()
+      if (on) done?.invoke(heard(context, g.startTone(ToneGenerator.TONE_SUP_RINGTONE)))
+      else {
+        g.stopTone()
+        done?.invoke("stopped")
+      }
     } catch (e: Exception) {
       Telemetry.problem("ring-back tone failed", e)
+      done?.invoke("failed")
     }
   }
 
   // One short sound. A ring-back still playing is stopped first: the call moved on.
-  fun tone(kind: String) = main.post {
-    val g = generator() ?: return@post
+  fun tone(kind: String, context: Context? = null, done: ((String) -> Unit)? = null) = main.post {
+    val g = generator() ?: run { done?.invoke("no tones"); return@post }
     val (tone, ms) = when (kind) {
       "connected" -> ToneGenerator.TONE_PROP_ACK to 300
       "ended" -> ToneGenerator.TONE_CDMA_CALLDROP_LITE to 900
@@ -59,14 +75,15 @@ object CallFeedback {
       "mute" -> ToneGenerator.TONE_PROP_BEEP to 80
       "unmute" -> ToneGenerator.TONE_PROP_BEEP2 to 120
       "click" -> ToneGenerator.TONE_PROP_BEEP to 40
-      else -> return@post
+      else -> run { done?.invoke("unknown"); return@post }
     }
     try {
       ringback = false
       g.stopTone()
-      g.startTone(tone, ms)
+      done?.invoke(heard(context, g.startTone(tone, ms)))
     } catch (e: Exception) {
       Telemetry.problem("call tone $kind failed", e)
+      done?.invoke("failed")
     }
   }
 

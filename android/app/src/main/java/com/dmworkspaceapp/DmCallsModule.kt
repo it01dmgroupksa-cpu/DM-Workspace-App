@@ -142,14 +142,16 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
   }
 
   // From versionCode 5 ("1.4"): the call's own tones and vibrations (CallFeedback.kt).
+  // Each resolves with what became of the tone ("ok 4/7", "volume 0/7", "refused"…), which
+  // the call's trail records (callFeedback.ts).
   @ReactMethod
-  fun ringback(on: Boolean) {
-    CallFeedback.ringback(on)
+  fun ringback(on: Boolean, promise: Promise) {
+    CallFeedback.ringback(on, context) { promise.resolve(it) }
   }
 
   @ReactMethod
-  fun tone(kind: String) {
-    CallFeedback.tone(kind)
+  fun tone(kind: String, promise: Promise) {
+    CallFeedback.tone(kind, context) { promise.resolve(it) }
   }
 
   @ReactMethod

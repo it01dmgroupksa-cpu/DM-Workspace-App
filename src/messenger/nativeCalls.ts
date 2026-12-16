@@ -56,8 +56,9 @@ type Native = {
   pushInbox?(): Promise<string[] | null>;
   dropPushInbox?(ids: string[]): void;
   // From versionCode 5 ("1.4"): the call's tones and vibrations (CallFeedback.kt).
-  ringback?(on: boolean): void;
-  tone?(kind: string): void;
+  // Resolve with what became of the tone ("ok 4/7", "volume 0/7", "refused"…).
+  ringback?(on: boolean): Promise<string> | void;
+  tone?(kind: string): Promise<string> | void;
   haptic?(kind: string): void;
 };
 
@@ -98,6 +99,16 @@ function onCallFlag(event: string, listener: (callId: string, on: boolean) => vo
     listener(value.slice(0, at), value.slice(at + 1) === '1');
   });
   return () => sub.remove();
+}
+
+// A native tone's result for the call trail; undefined when the build has none.
+async function heard(run: () => Promise<string> | void): Promise<string | undefined> {
+  try {
+    const result = await run();
+    return typeof result === 'string' ? result : undefined;
+  } catch {
+    return 'failed';
+  }
 }
 
 function safely(run: (n: Native) => void) {
@@ -294,8 +305,8 @@ export const nativeCalls = {
   setUser: (id: string | null) => safely(n => n.setUser(id)),
   // The call's tones and vibrations, played natively on the voice-call stream (1.4+).
   nativeFeedback: androidBuild5,
-  ringback: (on: boolean) => safely(n => n.ringback?.(on)),
-  tone: (kind: string) => safely(n => n.tone?.(kind)),
+  ringback: (on: boolean) => heard(() => native?.ringback?.(on)),
+  tone: (kind: string) => heard(() => native?.tone?.(kind)),
   haptic: (kind: string) => safely(n => n.haptic?.(kind)),
 };
 

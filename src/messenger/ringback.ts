@@ -69,6 +69,15 @@ export function ringBack(on: boolean) {
   }
 }
 
+// Whether the WAV ring-back is really sounding (the call's trail, callTrail.ts).
+export function ringBackPlaying() {
+  try {
+    return !!player?.playing;
+  } catch {
+    return false;
+  }
+}
+
 // The busy tone (425 Hz, 0.5 s on, 0.5 s off, twice): the person called is on another
 // call. Played once while the call screen says "Busy", before any call audio exists, so it
 // mixes with whatever plays and sounds even with the ringer switch off.

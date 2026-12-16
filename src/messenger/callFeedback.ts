@@ -44,20 +44,32 @@ const PATTERNS: Record<Haptic, number[]> = {
 type Deps = {
   os: string;
   native: boolean;
-  nativeTone(kind: Tone): void;
+  // Each says what became of the tone ("ok 4/7", "volume 0/7", "not playing"…), or nothing.
+  nativeTone(kind: Tone): Promise<string | undefined> | void;
   nativeHaptic(kind: Haptic): void;
-  play(kind: Tone): void;
+  play(kind: Tone): Promise<string | undefined> | void;
   vibrate(pattern: number[] | number): void;
+  // The call's trail (callTrail.ts): proof that the sounds really played on each call.
+  report?(kind: Tone, how: 'native' | 'wav', result: string): void;
 };
 
+// The moments worth a line in the call's trail; clicks only when they fail.
+const MOMENTS: Tone[] = ['connected', 'ended', 'reconnecting'];
+
 export function createCallFeedback(d: Deps) {
+  const tell = (kind: Tone, how: 'native' | 'wav', result: string | undefined) => {
+    if (!result || !d.report) return;
+    if (MOMENTS.includes(kind) || !result.startsWith('ok')) d.report(kind, how, result);
+  };
   return {
     tone(kind: Tone) {
-      if (d.native) return d.nativeTone(kind);
+      const how = d.native ? 'native' : 'wav';
       try {
-        d.play(kind);
+        const result = d.native ? d.nativeTone(kind) : d.play(kind);
+        if (result) result.then(r => tell(kind, how, r), () => tell(kind, how, 'failed'));
       } catch {
-        /* a tone is a nicety; the screen still says what happened */
+        // A tone is a nicety; the screen still says what happened.
+        tell(kind, how, 'failed');
       }
     },
     haptic(kind: Haptic) {
@@ -73,9 +85,11 @@ export function createCallFeedback(d: Deps) {
   };
 }
 
-// One player per tone, made when first used; a tone played again restarts.
+// One player per tone, made when first used; a tone played again restarts. A moment later
+// it says whether the player really ran: a paused or never-loaded player is a silent tone.
 const players = new Map<Tone, AudioPlayer>();
-function play(kind: Tone) {
+const CHECK_MS = 150;
+function play(kind: Tone): Promise<string> {
   let p = players.get(kind);
   if (!p) {
     p = createAudioPlayer(FILES[kind], TONE_OPTIONS);
@@ -84,7 +98,23 @@ function play(kind: Tone) {
   }
   p.seekTo(0).catch(() => {});
   p.play();
+  const player = p;
+  return new Promise(resolve =>
+    setTimeout(() => {
+      try {
+        resolve(player.playing || player.currentTime > 0 ? 'ok' : 'not playing');
+      } catch {
+        resolve('failed');
+      }
+    }, CHECK_MS),
+  );
 }
+
+// Set by the call screen for the call on it; null between calls.
+let reporter: Deps['report'] | null = null;
+export const setToneReporter = (report: Deps['report'] | null) => {
+  reporter = report;
+};
 
 export const callFeedback = createCallFeedback({
   os: Platform.OS,
@@ -93,6 +123,7 @@ export const callFeedback = createCallFeedback({
   nativeHaptic: kind => nativeCalls.haptic(kind),
   play,
   vibrate: pattern => Vibration.vibrate(pattern),
+  report: (kind, how, result) => reporter?.(kind, how, result),
 });
 
 // The moments of a call, each with its sound and vibration.

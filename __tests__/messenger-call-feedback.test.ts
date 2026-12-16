@@ -18,10 +18,10 @@ function make(os: string, native: boolean) {
   const fb = createCallFeedback({
     os,
     native,
-    nativeTone: k => log.push(`native tone ${k}`),
-    nativeHaptic: k => log.push(`native haptic ${k}`),
-    play: k => log.push(`wav ${k}`),
-    vibrate: p => log.push(`vibrate ${JSON.stringify(p)}`),
+    nativeTone: k => void log.push(`native tone ${k}`),
+    nativeHaptic: k => void log.push(`native haptic ${k}`),
+    play: k => void log.push(`wav ${k}`),
+    vibrate: p => void log.push(`vibrate ${JSON.stringify(p)}`),
   });
   return {fb, log};
 }
@@ -64,6 +64,62 @@ describe('call feedback', () => {
     });
     expect(() => fb.tone('ended')).not.toThrow();
     expect(() => fb.haptic('ended')).not.toThrow();
+  });
+});
+
+// "Are the sounds really there?" A tone's fate goes into the call's trail: the moments that
+// matter always, a click only when it fails, so the panel can show each call's sounds played.
+describe('sound proof', () => {
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  function proof(native: boolean, result: (kind: string) => Promise<string | undefined>) {
+    const reports: string[] = [];
+    const fb = createCallFeedback({
+      os: 'android',
+      native,
+      nativeTone: k => result(k),
+      nativeHaptic: () => {},
+      play: k => result(k),
+      vibrate: () => {},
+      report: (kind, how, r) => void reports.push(`${kind} ${how} ${r}`),
+    });
+    return {fb, reports};
+  }
+
+  it('records the moments with their volume, and a click only when it fails', async () => {
+    const {fb, reports} = proof(true, async k => (k === 'click' ? 'ok 3/7' : k === 'mute' ? 'volume 0/7' : 'ok 5/7'));
+    fb.tone('connected');
+    fb.tone('click');
+    fb.tone('mute');
+    fb.tone('ended');
+    await flush();
+    expect(reports).toEqual(['connected native ok 5/7', 'mute native volume 0/7', 'ended native ok 5/7']);
+  });
+
+  it('a WAV that never started is recorded as silent', async () => {
+    const {fb, reports} = proof(false, async () => 'not playing');
+    fb.tone('reconnecting');
+    await flush();
+    expect(reports).toEqual(['reconnecting wav not playing']);
+  });
+
+  it('a build without results (older Android, a throwing player) reports what it can', async () => {
+    const {fb, reports} = proof(true, async () => undefined);
+    fb.tone('connected');
+    await flush();
+    expect(reports).toEqual([]);
+    const broken = createCallFeedback({
+      os: 'android',
+      native: false,
+      nativeTone: () => {},
+      nativeHaptic: () => {},
+      play: () => {
+        throw new Error('no audio');
+      },
+      vibrate: () => {},
+      report: (kind, how, r) => void reports.push(`${kind} ${how} ${r}`),
+    });
+    broken.tone('ended');
+    expect(reports).toEqual(['ended wav failed']);
   });
 });
 
