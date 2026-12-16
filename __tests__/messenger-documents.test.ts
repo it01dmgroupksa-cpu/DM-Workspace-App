@@ -7,6 +7,7 @@ jest.mock('../src/messenger/session', () => ({
 }));
 import {
   costSheetUrl,
+  erpDocUrl,
   decideDocument,
   docCostSheets,
   docActions,
@@ -387,5 +388,15 @@ describe('document approval cards', () => {
     const salary = plain({doctype: 'Salary Change', total: 5500, request: {type: 'Increase 10%', subject: 'Fay'}});
     expect(docTitle(salary)).toBe('Salary change');
     expect(docFace(salary)[2][0]).toBe('New salary');
+  });
+});
+
+describe('Open in ERP', () => {
+  it("links the document's desk page in ERP", () => {
+    expect(erpDocUrl('Sales Order', 'SO-DM-2026-19682')).toBe('https://dmgroup.frappe.cloud/app/sales-order/SO-DM-2026-19682');
+    expect(erpDocUrl('Materials Service General Request Form', 'GMR 1/2')).toBe(
+      'https://dmgroup.frappe.cloud/app/materials-service-general-request-form/GMR%201%2F2',
+    );
+    expect(erpDocUrl('DM Official Memo', 'MEMO-1')).toBe('https://dmgroup.frappe.cloud/app/dm-official-memo/MEMO-1');
   });
 });

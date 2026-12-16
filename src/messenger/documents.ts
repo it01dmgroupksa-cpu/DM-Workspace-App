@@ -143,6 +143,7 @@ const T = {
     sentBackBy: 'Rejected by', now: 'Now', waitingAgain: (name: string) => `${name}, waiting for approval again`, replaces: 'Replaces',
     blocked: (why: string) => `Not possible any more: already ${why}`,
     popups: {items: 'Items', account: 'Account', receivable: 'Receivable', pdf: 'PDF', cost: 'Cost calculator', payments: 'Collection', history: 'History', details: 'Details', receipt: 'Receipt', expenses: 'Expenses', requests: 'Request history'} as Record<DocPopup, string>,
+    openErp: 'Open in ERP',
     profitPctCol: 'Profit %', totalSelling: 'Total selling (before VAT)', totalCost: 'Total cost', totalProfit: 'Total profit',
     profitPctHint: 'Profit % = total profit ÷ total selling price × 100.',
     ytd: (y: string) => `Year to date (${y})`, lastMonth: (m: string) => `Last month (${m})`, requests: (n: number) => `${n} request${n === 1 ? '' : 's'}`,
@@ -229,6 +230,7 @@ const T = {
     sentBackBy: 'رفضه', now: 'الآن', waitingAgain: (name: string) => `${name} بانتظار الموافقة مجدداً`, replaces: 'بدلاً من',
     blocked: (why: string) => `لم يعد ممكناً: تم ${why}`,
     popups: {items: 'البنود', account: 'الحساب', receivable: 'الذمم المدينة', pdf: 'PDF', cost: 'حاسبة التكلفة', payments: 'التحصيل', history: 'السجل', details: 'التفاصيل', receipt: 'الإيصال', expenses: 'المصاريف', requests: 'سجل الطلبات'} as Record<DocPopup, string>,
+    openErp: 'فتح في ERP',
     profitPctCol: 'الربح %', totalSelling: 'إجمالي البيع (قبل الضريبة)', totalCost: 'إجمالي التكلفة', totalProfit: 'إجمالي الربح',
     profitPctHint: 'الربح % = إجمالي الربح ÷ إجمالي سعر البيع × 100.',
     ytd: (y: string) => `منذ بداية السنة (${y})`, lastMonth: (m: string) => `الشهر الماضي (${m})`, requests: (n: number) => `${n} طلب`,
@@ -428,6 +430,9 @@ export async function docCostSheets(a: Pick<DocumentApproval, 'doctype' | 'name'
     | undefined;
   return {quotations, sheets: found?.sheets || [], rows: found?.rows || []};
 }
+// A document's page in ERP: the desk route is the DocType in lower case with dashes.
+export const erpDocUrl = (doctype: string, name: string) =>
+  `${ERP_ORIGIN}/app/${doctype.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}/${encodeURIComponent(name)}`;
 export const costSheetUrl = (name: string) => `${ERP_ORIGIN}/app/quotation-cost-calculator/${encodeURIComponent(name)}`;
 
 // A sales order's or quotation's customer, looked up in ERP when the popup opens, with the Messenger ERP
