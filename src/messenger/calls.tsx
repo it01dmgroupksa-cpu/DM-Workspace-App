@@ -30,7 +30,14 @@ import {
   type AudioPlayer,
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
-import {beforeCallAudio, busyTone, ringBack, shouldRingBack, TONE_OPTIONS} from './ringback';
+import {
+  beforeCallAudio,
+  busyTone,
+  ringBack,
+  ringBackPlaying,
+  shouldRingBack,
+  TONE_OPTIONS,
+} from './ringback';
 import {
   OUTCOME_MS,
   outgoingEnd,
@@ -68,7 +75,7 @@ import {useMaybeMessenger} from './store';
 import {dismissCallNotifications} from './notify';
 import {nativeCalls, onNativeHangUp, usePictureInPicture} from './nativeCalls';
 import {createNativeCallGuard} from './nativeCallGuard';
-import {feel} from './callFeedback';
+import {feel, setToneReporter} from './callFeedback';
 import {trail} from './callTrail';
 import {callKit} from './callKit';
 import {thisDevice} from './device';
@@ -372,11 +379,13 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       // A call that was on (or being placed) ends with its beeps; a declined ring doesn't.
       if (!current.outcome && current.mode !== 'incoming' && (current.url || current.answeredAt))
         feel.ended();
-      trail(
-        sessionId(current),
-        'released',
-        [operation, note, dropped ? 'dropped' : ''].filter(Boolean).join(' · '),
-      );
+      // Once per call: closing the end screen finishes again, but released nothing new.
+      if (!current.outcome)
+        trail(
+          sessionId(current),
+          'released',
+          [operation, note, dropped ? 'dropped' : ''].filter(Boolean).join(' · '),
+        );
       release(current, operation, dropped);
       set(null);
       promoteWaiting();
@@ -773,6 +782,13 @@ export function CallProvider({children}: {children: React.ReactNode}) {
   useEffect(() => {
     void nativeGuard.reconcile(sessionId(ref.current));
   }, []);
+  // Each sound's fate goes into the trail of the call on screen (callFeedback.ts). Kept after
+  // the call ends: its "ended" beeps report a moment later.
+  const onScreen = s ? sessionId(s) : null;
+  useEffect(() => {
+    if (onScreen)
+      setToneReporter((kind, how, result) => trail(onScreen, 'tone', `${kind} ${how} ${result}`));
+  }, [onScreen]);
   const active = s?.mode === 'active' ? sessionId(s) : null;
   useEffect(() => {
     if (!active) return;
@@ -969,6 +985,7 @@ function CallView(p: ViewProps) {
     if (!s.url) return;
     let stopped = false;
     setAudioReady(false);
+    const began = Date.now();
     (async () => {
       try {
         // Android: the ring-back tone mixes with the call instead of taking audio focus
@@ -991,6 +1008,8 @@ function CallView(p: ViewProps) {
       }
       if (!stopped) {
         reportEvent(`livekit_connection_started ${s.call?.id ?? ''}`);
+        // How long the phone's audio took before LiveKit could connect (Answer to voice).
+        trail(sessionId(s), 'audio_ready', `${Date.now() - began} ms`);
         setAudioReady(true);
       }
     })();
@@ -1002,10 +1021,20 @@ function CallView(p: ViewProps) {
   // The caller hears the ring-back tone until someone answers (or the call ends), started
   // once the call's audio is ready so the call's audio session doesn't silence it.
   const ringing = shouldRingBack(s.mode, audioReady) && !s.outcome;
+  // Whether it really sounded goes into the call's trail.
   useEffect(() => {
     ringBack(ringing);
-    return () => ringBack(false);
-  }, [ringing]);
+    if (!ringing) return () => ringBack(false);
+    const id = sessionId(s);
+    const check = setTimeout(
+      () => trail(id, 'tone', `ringback wav ${ringBackPlaying() ? 'ok' : 'not playing'}`),
+      2000,
+    );
+    return () => {
+      clearTimeout(check);
+      ringBack(false);
+    };
+  }, [ringing]); // eslint-disable-line react-hooks/exhaustive-deps
   // The connection dropped and is coming back: heard and felt, and again when it is back.
   const wasLost = useRef(false);
   useEffect(() => {
@@ -1056,12 +1085,42 @@ function CallView(p: ViewProps) {
           p.onError(t('call.connection.failed'));
         }}>
         <RoomWatcher {...p} onReconnecting={setReconnecting} />
+        <WeakConnection />
         {inner}
       </LiveKitRoom>
     </Shell>
   );
 }
 // Why the connection ended decides what to tell the person and the server.
+// This phone's own connection is poor or lost: said on screen, as phone apps do, after 3 s so
+// a passing dip doesn't flash. Gone as soon as it is good again.
+function WeakConnection() {
+  const room = useRoomContext();
+  const [weak, setWeak] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const changed = (q: unknown, participant: any) => {
+      if (!participant?.isLocal) return;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (q === 'poor' || q === 'lost') timer = setTimeout(() => setWeak(true), 3000);
+      else setWeak(false);
+    };
+    room.on('connectionQualityChanged', changed);
+    return () => {
+      if (timer) clearTimeout(timer);
+      room.off('connectionQualityChanged', changed);
+    };
+  }, [room]);
+  if (!weak) return null;
+  return (
+    <View style={styles.weakPill} pointerEvents="none" accessibilityLiveRegion="polite">
+      <Ionicons name="cellular-outline" size={14} color="#fff" />
+      <Text style={styles.mutedText}>{t('call.weak')}</Text>
+    </View>
+  );
+}
+
 function RoomWatcher({
   s,
   group,
@@ -1870,6 +1929,18 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   mutedText: {color: '#fff', fontSize: 13, fontWeight: '600'},
+  weakPill: {
+    position: 'absolute',
+    bottom: 160,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(181,71,8,0.9)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
   replyLink: {
     position: 'absolute',
     bottom: 170,

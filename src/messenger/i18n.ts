@@ -886,6 +886,7 @@ const S = {
   'call.everyone.left': ['Everyone else left the call.', 'غادر الجميع المكالمة.'],
   'call.ended': ['Call ended', 'انتهت المكالمة'],
   'call.you.muted': ["You're muted", 'الميكروفون مكتوم'],
+  'call.weak': ['Weak connection', 'اتصال ضعيف'],
   'call.reply.message': ['Reply with a message', 'رد برسالة'],
   'call.reply.1': ["Can't talk now. I'll call you back.", 'لا أستطيع التحدث الآن، سأتصل بك لاحقاً.'],
   'call.reply.2': ["I'm in a meeting.", 'أنا في اجتماع.'],

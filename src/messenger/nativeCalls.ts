@@ -67,6 +67,16 @@ export type Diagnostics = {
 const native: Native | null =
   Platform.OS === 'android' ? NativeModules.DmCalls ?? null : null;
 
+// A native tone's result for the call trail; undefined when the build has none.
+async function heard(run: () => Promise<string> | void): Promise<string | undefined> {
+  try {
+    const result = await run();
+    return typeof result === 'string' ? result : undefined;
+  } catch {
+    return 'failed';
+  }
+}
+
 function safely(run: (n: Native) => void) {
   if (!native) return;
   try {
@@ -172,8 +182,8 @@ export const nativeCalls = {
   setUser: (id: string | null) => safely(n => n.setUser(id)),
   // Native call tones and vibrations: Android 1.4+ only (CallFeedback.kt); iPhone plays WAVs.
   nativeFeedback: typeof (native as any)?.ringback === 'function',
-  ringback: (on: boolean) => safely(n => (n as any).ringback?.(on)),
-  tone: (kind: string) => safely(n => (n as any).tone?.(kind)),
+  ringback: (on: boolean) => heard(() => (native as any)?.ringback?.(on)),
+  tone: (kind: string) => heard(() => (native as any)?.tone?.(kind)),
   haptic: (kind: string) => safely(n => (n as any).haptic?.(kind)),
 };
 
