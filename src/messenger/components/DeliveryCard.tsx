@@ -25,6 +25,7 @@ import {
   type Step,
 } from '../deliveries';
 import {loadErpPdfViewer} from '../downloads';
+import {erpDocUrl} from '../documents';
 import {Pdf} from './MediaViewer';
 import {logError} from '../errorLog';
 import type {Message} from '../types';
@@ -271,6 +272,9 @@ export function DeliveryCard({m}: {m: Message}) {
             <Text style={styles.chipText}>Items</Text>
           </Pressable>
         ) : null}
+        <Pressable style={styles.chip} onPress={() => Linking.openURL(erpDocUrl('Delivery Note', a.name)).catch(() => {})} accessibilityRole="link">
+          <Text style={styles.chipText}>Open in ERP</Text>
+        </Pressable>
       </View>
 
       <View style={styles.actions}>

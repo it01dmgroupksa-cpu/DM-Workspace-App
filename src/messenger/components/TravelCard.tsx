@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {
@@ -16,6 +16,7 @@ import {
   type TravelApproval,
 } from '../travel';
 import {language} from '../i18n';
+import {erpDocUrl} from '../documents';
 import type {Message} from '../types';
 
 // An air ticket sent for the CEO's approval. Everyone in the chat sees the details and the
@@ -112,6 +113,10 @@ export function TravelCard({m, isApprover}: {m: Message; isApprover: boolean}) {
         );
       })}
 
+      <Pressable style={styles.erpChip} onPress={() => Linking.openURL(erpDocUrl('Travel Request', a.name)).catch(() => {})} accessibilityRole="link">
+        <Text style={styles.erpChipText}>{t.openErp}</Text>
+      </Pressable>
+
       {busy ? (
         <ActivityIndicator color={BRAND.accent} style={styles.busy} />
       ) : rejecting ? (
@@ -202,4 +207,6 @@ const styles = StyleSheet.create({
   plainText: {color: BRAND.sub},
   input: {borderWidth: 1, borderColor: BRAND.line, borderRadius: 8, padding: 8, marginTop: 10, minHeight: 60, color: BRAND.text},
   busy: {marginTop: 10, alignSelf: 'flex-start'},
+  erpChip: {alignSelf: 'flex-start', borderWidth: 1, borderColor: BRAND.accent, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 5, marginTop: 10},
+  erpChipText: {color: BRAND.accent, fontSize: 12, fontWeight: '600'},
 });

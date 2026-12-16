@@ -33,6 +33,7 @@ import {
   docFace,
   docPdfUrl,
   docPopups,
+  erpDocUrl,
   docState,
   docTitle,
   documentText,
@@ -162,6 +163,9 @@ export function DocumentCard({m}: {m: Message}) {
             )}
           </Pressable>
         ))}
+        <Pressable style={styles.chip} onPress={() => Linking.openURL(erpDocUrl(a.doctype, a.name)).catch(() => {})} accessibilityRole="link">
+          <Text style={styles.chipText}>{t.openErp}</Text>
+        </Pressable>
       </View>
 
       {busy ? (
