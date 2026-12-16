@@ -95,6 +95,16 @@ async function uploadWith(
     return singleUpload(await ticketUrl(), file, hooks);
   return resumableUpload(ticketUrl, file, hooks);
 }
+// A collection visit photo: uploaded to the collector's chat with Durar Assistant
+// (visits.ticket), then the panel posts it to the collection groups (visits.collection).
+export async function sendCollectionVisit(
+  file: {uri: string; name: string; mime: string; size?: number; compressed?: boolean},
+  input: {clientId: string; body: string; location?: {lat: number; lng: number; accuracy?: number; address?: string}},
+): Promise<{sentTo: string[]}> {
+  const ticketUrl = async () => (await relay<{url: string}>('visits.ticket', {})).url;
+  const uploaded = await uploadWith(ticketUrl, file);
+  return relay('visits.collection', {...input, fileId: uploaded.id});
+}
 // A group's picture: a small image, uploaded like any chat file but on an "avatar"
 // ticket, so a member can set it even where only admins may post messages.
 export async function uploadGroupImage(

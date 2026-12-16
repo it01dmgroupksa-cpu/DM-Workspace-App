@@ -2318,11 +2318,12 @@ export const getEmployeeUser = async employeeID => {
   return response.data.message?.user_id || null;
 };
 
-// The visit's entry in ERP (doctype "Customer Visit Image") with the stamped photo attached.
-export const saveCustomerVisit = async (visit, photoBase64, fileName) => {
+// The visit's entry in ERP (doctype "Customer Visit Image", or "Collection Visit Image" for a
+// collector) with the stamped photo attached.
+export const saveCustomerVisit = async (visit, photoBase64, fileName, doctype = 'Customer Visit Image') => {
   const {data} = await api.post(
     '/frappe.client.insert',
-    {doc: {doctype: 'Customer Visit Image', ...visit}},
+    {doc: {doctype, ...visit}},
     {timeout: 30000},
   );
   const name = data.message.name;
@@ -2331,7 +2332,7 @@ export const saveCustomerVisit = async (visit, photoBase64, fileName) => {
     {
       filename: fileName,
       filedata: photoBase64,
-      doctype: 'Customer Visit Image',
+      doctype,
       docname: name,
       docfield: 'image',
       is_private: 1,
