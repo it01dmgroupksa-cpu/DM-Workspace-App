@@ -24,6 +24,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {EmployeeContext} from '../context/EmployeeContext';
 import {useMaybeMessenger} from '../messenger/store';
 import {addressOf} from '../messenger/location';
+import {sendCollectionVisit} from '../messenger/api';
 import {BRAND_BLUE} from './AppShell';
 import {
   getEmployeeUser,
@@ -34,6 +35,7 @@ import {
 import {mapTiles, type MapTile} from '../visits/mapTiles';
 import {STAMP_HTML} from '../visits/stampHtml';
 import {
+  collectionCaption,
   managerFrom,
   metresBetween,
   stampLines,
@@ -70,7 +72,16 @@ const erpTime = (d: Date) =>
 // "100291 - Ahmed Monther Hadid" -> "Ahmed Monther Hadid"
 const employeeLabel = (id: string) => id.replace(/^\s*\d+\s*-\s*/, '').trim() || id;
 
-export default function CustomerVisitScreen() {
+// kind="collection": Sidebar > Collection Visit Photo for the collection team. The same camera and
+// stamp; any customer (searched); an ERP "Collection Visit Image"; and the panel posts the photo,
+// as Durar Assistant, to Awad's team group and the finance manager's group (not to a manager).
+export function CollectionVisitScreen() {
+  return <CustomerVisitScreen kind="collection" />;
+}
+
+export default function CustomerVisitScreen({kind = 'customer'}: {kind?: 'customer' | 'collection'}) {
+  const collection = kind === 'collection';
+  const TITLE = collection ? 'Collection visit' : 'Customer visit';
   const focused = useIsFocused();
   const navigation = useNavigation<any>();
   const {employeeDetails} = useContext(EmployeeContext) as any;
@@ -185,16 +196,18 @@ export default function CustomerVisitScreen() {
   // His customers and his manager, once.
   useEffect(() => {
     if (!focused || !employeeDetails?.name || salesPerson !== undefined) return;
+    if (collection) return setSalesPerson(null); // a collector searches any customer
     getSalesPersonOf(employeeDetails.name)
       .then(async sp => {
         setSalesPerson(sp);
         if (sp) setCustomers(await getVisitCustomers({salesPerson: sp}));
       })
       .catch(() => setSalesPerson(null));
-  }, [focused, employeeDetails?.name, salesPerson]);
+  }, [focused, employeeDetails?.name, salesPerson, collection]);
 
   useEffect(() => {
     if (!focused || manager !== undefined) return;
+    if (collection) return setManager({user: '', name: 'the collection groups'}); // the panel picks the groups
     const reportsTo: string = employeeDetails?.reports_to || '';
     if (!reportsTo) {
       setManager(null);
@@ -209,7 +222,7 @@ export default function CustomerVisitScreen() {
       const user = await getEmployeeUser(reportsTo).catch(() => null);
       setManager(user ? {user, name: messenger?.people.get(user)?.name || employeeLabel(reportsTo)} : null);
     })();
-  }, [focused, manager, messenger, employeeDetails?.reports_to]);
+  }, [focused, manager, messenger, employeeDetails?.reports_to, collection]);
 
   const lines = useMemo(
     () => (fix ? stampLines(fix, now, heading, address) : []),
@@ -219,7 +232,7 @@ export default function CustomerVisitScreen() {
   async function takePhoto() {
     if (!camera.current || stage !== 'camera') return;
     if (!fix) {
-      Alert.alert('Customer visit', locError || 'Waiting for your location. Try again in a moment.');
+      Alert.alert(TITLE, locError || 'Waiting for your location. Try again in a moment.');
       return;
     }
     const at = new Date();
@@ -233,7 +246,7 @@ export default function CustomerVisitScreen() {
       handOver();
     } catch {
       setStage('camera');
-      Alert.alert('Customer visit', 'The photo could not be taken. Try again.');
+      Alert.alert(TITLE, 'The photo could not be taken. Try again.');
     }
   }
 
@@ -261,12 +274,12 @@ export default function CustomerVisitScreen() {
       } catch {
         pending.current = null;
         setStage('camera');
-        Alert.alert('Customer visit', 'The photo could not be saved. Try again.');
+        Alert.alert(TITLE, 'The photo could not be saved. Try again.');
       }
     } else if (m.type === 'error') {
       pending.current = null;
       setStage('camera');
-      Alert.alert('Customer visit', 'The photo could not be stamped. Try again.');
+      Alert.alert(TITLE, 'The photo could not be stamped. Try again.');
     }
   }
 
@@ -279,6 +292,27 @@ export default function CustomerVisitScreen() {
   }, [shot]);
 
   async function saveInErp(s: Shot, c: Customer, mgr: Manager) {
+    if (collection)
+      return saveCustomerVisit(
+        {
+          customer: c.name,
+          visit_time: erpTime(s.at),
+          employee: employeeDetails?.name,
+          user: employeeDetails?.user_id,
+          sent_to: 'Collection visits',
+          latitude: s.fix.lat,
+          longitude: s.fix.lng,
+          accuracy: s.fix.accuracy ?? undefined,
+          altitude: s.fix.altitude ?? undefined,
+          heading: s.heading ?? undefined,
+          address: s.address || undefined,
+          map_link: `https://maps.google.com/?q=${s.fix.lat},${s.fix.lng}`,
+          note: note.trim() || undefined,
+        },
+        s.base64,
+        visitFileName(c.customer_name || c.name, s.at).replace(/^Visit-/, 'Collection-'),
+        'Collection Visit Image',
+      );
     return saveCustomerVisit(
       {
         ...(c.isNew
@@ -306,11 +340,11 @@ export default function CustomerVisitScreen() {
   async function send(skipErp = false) {
     if (!shot || !customer) return;
     if (!manager) {
-      Alert.alert('Customer visit', 'No BDM is set for you in ERP (Employee > Reports To). Ask HR to set it.');
+      Alert.alert(TITLE, 'No BDM is set for you in ERP (Employee > Reports To). Ask HR to set it.');
       return;
     }
     if (!messenger) {
-      Alert.alert('Customer visit', 'Sign in to Durar Messenger first, then send again.', [
+      Alert.alert(TITLE, 'Sign in to Durar Messenger first, then send again.', [
         {text: 'Cancel', style: 'cancel'},
         {text: 'Open Messenger', onPress: () => navigation.navigate('Messenger')},
       ]);
@@ -329,12 +363,53 @@ export default function CustomerVisitScreen() {
           `The visit could not be saved in ERP. ${String(why).slice(0, 160)}`,
           [
             {text: 'Try again', onPress: () => send(false)},
-            {text: 'Send to BDM only', onPress: () => send(true)},
+            {text: collection ? 'Send to the groups only' : 'Send to BDM only', onPress: () => send(true)},
             {text: 'Cancel', style: 'cancel'},
           ],
         );
         return;
       }
+    }
+    if (collection) {
+      try {
+        const body = collectionCaption({
+          customer: customer.customer_name || customer.name,
+          collector: employeeDetails?.employee_name,
+          at: shot.at,
+          address: shot.address,
+          fix: shot.fix,
+          note,
+          entry,
+        });
+        const {sentTo} = await sendCollectionVisit(
+          {
+            uri: shot.uri,
+            name: visitFileName(customer.customer_name || customer.name, shot.at).replace(/^Visit-/, 'Collection-'),
+            mime: 'image/jpeg',
+            size: shot.size,
+            compressed: true,
+          },
+          {
+            clientId: `cv${shot.at.getTime()}`,
+            body,
+            location: {
+              lat: Math.round(shot.fix.lat * 1e6) / 1e6,
+              lng: Math.round(shot.fix.lng * 1e6) / 1e6,
+              ...(shot.fix.accuracy != null ? {accuracy: Math.round(shot.fix.accuracy)} : {}),
+              ...(shot.address ? {address: shot.address.slice(0, 300)} : {}),
+            },
+          },
+        );
+        Alert.alert('Sent', `Your visit to ${customer.customer_name || customer.name} was sent to ${sentTo.join(' and ')}.${entry ? `\nSaved in ERP as ${entry}.` : ''}`);
+        setShot(null);
+        setCustomer(null);
+        setNote('');
+        setStage('camera');
+      } catch (error: any) {
+        setStage('review');
+        Alert.alert('Not sent', `${error?.message || 'Durar Messenger could not be reached.'}${entry ? `\nThe visit is saved in ERP as ${entry}.` : ''}`);
+      }
+      return;
     }
     try {
       const conversationId = await messenger.openDirect(manager.user);
@@ -386,7 +461,7 @@ export default function CustomerVisitScreen() {
   if (!permission.granted)
     return (
       <View style={styles.center}>
-        <Text style={styles.info}>The camera is needed to take customer visit photos.</Text>
+        <Text style={styles.info}>The camera is needed to take {collection ? 'collection' : 'customer'} visit photos.</Text>
         <Pressable style={styles.primary} onPress={requestPermission}>
           <Text style={styles.primaryText}>Allow camera</Text>
         </Pressable>
@@ -419,7 +494,9 @@ export default function CustomerVisitScreen() {
             editable={stage !== 'sending'}
           />
           <Text style={styles.to}>
-            {manager === undefined
+            {collection
+              ? 'Will be sent to the collection group'
+              : manager === undefined
               ? 'Finding your BDM…'
               : manager
                 ? 'Will be sent to BDM'
@@ -445,6 +522,7 @@ export default function CustomerVisitScreen() {
           visible={picking}
           salesPerson={salesPerson}
           customers={customers}
+          allowNew={!collection}
           onClose={() => setPicking(false)}
           onPick={c => {
             setCustomer(c);
@@ -545,10 +623,12 @@ function CustomerPicker({
   visible,
   salesPerson,
   customers,
+  allowNew = true,
   onClose,
   onPick,
 }: {
   visible: boolean;
+  allowNew?: boolean;
   salesPerson: string | null | undefined;
   customers: Customer[];
   onClose: () => void;
@@ -672,7 +752,7 @@ function CustomerPicker({
               ) : null
             }
             ListFooterComponent={
-              salesPerson !== undefined ? (
+              salesPerson !== undefined && allowNew ? (
                 <Pressable style={styles.newRow} onPress={startAdding}>
                   <Text style={styles.newRowText}>+ New customer (not in my list)</Text>
                 </Pressable>

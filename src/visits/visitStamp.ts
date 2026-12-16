@@ -181,3 +181,41 @@ export function managerFrom(
   for (const p of people) if ((p.employee || '').trim() === want) return {user: p.user, name: p.name};
   return null;
 }
+
+// ---- Collection visit photo (the same screen, kind="collection") ----
+// Who sees "Collection Visit Photo" in the sidebar: the collection team (the SOA Manager's
+// collectors in ERP: Awad, the team leader, and his three collectors), plus testers. The panel
+// keeps the same list (lib/messenger/collection-visits.ts) and posts the photo to the groups.
+export const COLLECTION_TEAM = [
+  'awad@dmgroupksa.com',
+  'collection.wp@dmgroupksa.com',
+  'collection.02@dmgroupksa.com',
+  'emad@dmgroupksa.com',
+];
+export function canSeeCollectionVisits(user?: string | null): boolean {
+  const me = (user || '').trim().toLowerCase();
+  return !!me && (COLLECTION_TEAM.includes(me) || VISIT_TESTERS.includes(me));
+}
+// What Awad and Ashfaq read under the photo in the collection groups.
+export function collectionCaption(v: {
+  customer: string;
+  collector?: string;
+  at: Date;
+  address?: string;
+  fix: Fix;
+  note?: string;
+  entry?: string;
+}) {
+  return [
+    '💰 Collection visit',
+    `Customer: ${v.customer}`,
+    v.collector ? `Collector: ${v.collector}` : '',
+    `Time: ${stampTime(v.at)}`,
+    v.address ? `Place: ${v.address}` : '',
+    `Location: ${v.fix.lat.toFixed(6)}, ${v.fix.lng.toFixed(6)}`,
+    (v.note || '').trim() ? `Note: ${v.note!.trim()}` : '',
+    v.entry ? `ERP: ${v.entry}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
