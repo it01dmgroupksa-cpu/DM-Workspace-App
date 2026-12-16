@@ -36,8 +36,8 @@ import DeliveryTrip from './src/components/DeliveryTrip';
 import DMWebView from './src/components/DMWebViewScreen';
 import CEOCommandCentre from './src/components/CEOCommandCentreScreen';
 import { canSeeCEO } from './src/ceo/ceoCommandCentre';
-import CustomerVisit from './src/components/CustomerVisitScreen';
-import { canSeeVisits } from './src/visits/visitStamp';
+import CustomerVisit, { CollectionVisitScreen } from './src/components/CustomerVisitScreen';
+import { canSeeCollectionVisits, canSeeVisits } from './src/visits/visitStamp';
 import { getMyRoles, getSalesPersonOf } from './api';
 import { EmployeeProvider, EmployeeContext } from './src/context/EmployeeContext';
 import {
@@ -67,6 +67,7 @@ interface Flags {
   showDelivery: boolean;
   showCEO: boolean;
   showVisits: boolean;
+  showCollectionVisits: boolean;
 }
 
 type Page = MenuItem & { component: React.ComponentType<any> };
@@ -84,6 +85,7 @@ function pagesFor(flags: Flags): Page[] {
     flags.showDelivery && { name: 'Delivery', label: 'Delivery', Icon: TripIcon, component: DeliveryTrip, section: 'Work' },
     flags.showSales && { name: 'Sales RFQ', label: 'Sales RFQ', Icon: SalesRFQIcon, component: SalesPersonRFQ, section: 'Sales' },
     flags.showVisits && { name: 'CustomerVisit', label: 'Customer Visit Photo', Icon: VisitPhotoIcon, component: CustomerVisit, section: 'Sales' },
+    flags.showCollectionVisits && { name: 'CollectionVisit', label: 'Collection Visit Photo', Icon: VisitPhotoIcon, component: CollectionVisitScreen, section: 'Work' },
     flags.showSales && { name: 'Items Stock', label: 'Items Stock', Icon: ItemStockIcon, component: ItemsStock, section: 'Sales' },
     flags.showSales && { name: 'Sales Outstanding', label: 'Sales Outstanding', Icon: OutstandingSalesIcon, component: SalesOutstanding, section: 'Sales' },
     flags.showPurchaseRFQ && { name: 'Purchase RFQ', label: 'Purchase RFQ', Icon: RFQIcon, component: RFQ, section: 'Purchase' },
@@ -138,11 +140,12 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
     showDelivery: employeeDetails?.custom_delivery_trip || false,
     showCEO: canSeeCEO(employeeDetails?.user_id),
     showVisits: canSeeVisits(employeeDetails?.user_id, roles, isSalesPerson),
+    showCollectionVisits: canSeeCollectionVisits(employeeDetails?.user_id),
   };
   const pages = useMemo(
     () => pagesFor(flags),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [flags.showSales, flags.showPurchaseRFQ, flags.showDelivery, flags.showCEO, flags.showVisits],
+    [flags.showSales, flags.showPurchaseRFQ, flags.showDelivery, flags.showCEO, flags.showVisits, flags.showCollectionVisits],
   );
   const menu = useMemo(() => withMail(pages), [pages]);
 
