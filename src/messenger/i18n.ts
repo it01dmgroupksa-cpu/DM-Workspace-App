@@ -1359,7 +1359,7 @@ const S = {
   'st.step.out.sub': ['One tap. The time and your location are saved.', 'بضغطة واحدة يُحفظ الوقت وموقعك.'],
   'st.market.sub': ['Visiting customers · goes to your manager', 'زيارة العملاء · تصل إلى مديرك'],
   'st.market.sub.name': ['Visiting customers · goes to {name}', 'زيارة العملاء · تصل إلى {name}'],
-  'st.collection.sub': ['Collecting payments · goes to Awad', 'تحصيل المدفوعات · تصل إلى عوض'],
+  'st.collection.sub': ['Collecting payments · goes to the collection team leader', 'تحصيل المدفوعات · تصل إلى قائد فريق التحصيل'],
   'st.out.since': ['Out since {time}.', 'خارج منذ {time}.'],
   'st.from.market.note': ['Or step out for:', 'أو اخرج من أجل:'],
   'st.only.back': ['Only this button works until you are back.', 'يعمل هذا الزر فقط حتى تعود.'],

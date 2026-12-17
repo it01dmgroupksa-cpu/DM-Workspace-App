@@ -12,7 +12,7 @@
 
 ## Global Constraints
 - JavaScript-only change (silent EAS update, runtimeVersion 2); no new native modules.
-- Allowed accounts: `info@dmgroupksa.com`, `ceo@dmgroupksa.com`, compared lower-cased and trimmed.
+- Allowed accounts: the two CEO accounts, compared lower-cased and trimmed. (Since 2026-12-17 the panel lists them and sends the flag `app.ceo_command_centre`; this public repository names no accounts.)
 - Tabs kept: `overview, approvals, signals, insights, fin, reports`; every other `data-tab` in `.cc-tabs` hidden.
 - The ERP block, server scripts and roles are not changed.
 - URL: `https://dmgroup.frappe.cloud/app/ceo-command-centre`.

@@ -35,9 +35,9 @@ import MaterialsServiceRequestForm from './src/components/MaterialsServiceReques
 import DeliveryTrip from './src/components/DeliveryTrip';
 import DMWebView from './src/components/DMWebViewScreen';
 import CEOCommandCentre from './src/components/CEOCommandCentreScreen';
-import { canSeeCEO } from './src/ceo/ceoCommandCentre';
 import CustomerVisit, { CollectionVisitScreen } from './src/components/CustomerVisitScreen';
-import { canSeeCollectionVisits, canSeeVisits } from './src/visits/visitStamp';
+import { canSeeVisits } from './src/visits/visitStamp';
+import { FLAG, useFlag } from './src/flags/flags';
 import { getMyRoles, getSalesPersonOf } from './api';
 import { EmployeeProvider, EmployeeContext } from './src/context/EmployeeContext';
 import {
@@ -77,7 +77,7 @@ const noTabBar = () => null;
 
 // Every page of the app, in sidebar order. Delivery, Sales and Purchase RFQ only for
 // the staff ERP allows them (the Employee record's custom_* flags); the CEO Command Centre
-// only for the two CEO accounts.
+// and Collection Visit Photo only for the people the panel's flags give them (src/flags).
 function pagesFor(flags: Flags): Page[] {
   const pages: (Page | false)[] = [
     { name: 'Attendance', label: 'Attendance', Icon: AttendanceIcon, component: AttendanceManagement },
@@ -122,6 +122,11 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [isSalesPerson, setIsSalesPerson] = useState(false);
   const userId = employeeDetails?.user_id;
   const employeeId = employeeDetails?.name;
+  // The panel's flags for this person (Messenger's bootstrap, kept on the phone). This public
+  // repository lists no staff: the panel decides who sees the staff-only pages.
+  const ceoFlag = useFlag(FLAG.ceoCommandCentre, false, userId ?? null);
+  const visitsFlag = useFlag(FLAG.customerVisits, false, userId ?? null);
+  const collectionFlag = useFlag(FLAG.collectionVisits, false, userId ?? null);
   useEffect(() => {
     if (!userId) return;
     let live = true;
@@ -138,9 +143,9 @@ const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
     showPurchaseRFQ: employeeDetails?.custom_allow_purchase_rfq || false,
     showChat: employeeDetails?.custom_allow_chat_module || false,
     showDelivery: employeeDetails?.custom_delivery_trip || false,
-    showCEO: canSeeCEO(employeeDetails?.user_id),
-    showVisits: canSeeVisits(employeeDetails?.user_id, roles, isSalesPerson),
-    showCollectionVisits: canSeeCollectionVisits(employeeDetails?.user_id),
+    showCEO: ceoFlag,
+    showVisits: canSeeVisits(roles, isSalesPerson, visitsFlag),
+    showCollectionVisits: collectionFlag,
   };
   const pages = useMemo(
     () => pagesFor(flags),

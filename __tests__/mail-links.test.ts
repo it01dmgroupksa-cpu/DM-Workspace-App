@@ -55,7 +55,7 @@ describe('Durar Mail in the WebView: where a navigation may go', () => {
   it('other links open outside the app; anything that is not a web, mail or phone link is refused', () => {
     expect(top('https://example.com/report')).toBe('outside');
     expect(top('http://example.com/')).toBe('outside');
-    expect(top('mailto:omar@dmgroupksa.com')).toBe('outside');
+    expect(top('mailto:omar@dm.sa')).toBe('outside');
     expect(top('tel:+966500000000')).toBe('outside');
     expect(top('https://dmgroup.frappe.cloud.evil.com/mail')).toBe('outside');
     for (const url of ['javascript:alert(1)', 'intent://x#Intent;end', 'file:///etc/hosts', 'content://x', 'data:text/html,hi', ''])
@@ -97,9 +97,9 @@ describe("Durar Mail's messages to the app", () => {
     expect(parseMailMessage('null')).toBeNull();
   });
   it("chat: a contact card's Chat or Call names an ERP user; anything odd is dropped", () => {
-    expect(m({type: 'durar-mail-chat', user: 'omar@dmgroupksa.com', call: null})).toEqual({type: 'chat', user: 'omar@dmgroupksa.com', call: null});
-    expect(m({type: 'durar-mail-chat', user: 'omar@dmgroupksa.com', call: 'video'})).toEqual({type: 'chat', user: 'omar@dmgroupksa.com', call: 'video'});
-    expect(m({type: 'durar-mail-chat', user: 'omar@dmgroupksa.com', call: 'fax'})).toEqual({type: 'chat', user: 'omar@dmgroupksa.com', call: null});
+    expect(m({type: 'durar-mail-chat', user: 'omar@dm.sa', call: null})).toEqual({type: 'chat', user: 'omar@dm.sa', call: null});
+    expect(m({type: 'durar-mail-chat', user: 'omar@dm.sa', call: 'video'})).toEqual({type: 'chat', user: 'omar@dm.sa', call: 'video'});
+    expect(m({type: 'durar-mail-chat', user: 'omar@dm.sa', call: 'fax'})).toEqual({type: 'chat', user: 'omar@dm.sa', call: null});
     expect(m({type: 'durar-mail-chat', user: ''})).toBeNull();
     expect(m({type: 'durar-mail-chat', user: 'a b'})).toBeNull();
     expect(m({type: 'durar-mail-chat', user: '<script>'})).toBeNull();

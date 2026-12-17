@@ -1,7 +1,7 @@
 import {describe, expect, it, jest} from '@jest/globals';
 
 // This phone's side of each call goes to the panel, next to the server's trail, so a call that
-// dropped can be explained (Arshad, 2026-12-15: the phone's own log died with a reinstall).
+// dropped can be explained (2026-12-15: a staff phone's own log died with a reinstall).
 
 jest.mock('react-native', () => ({Platform: {OS: 'android'}}));
 jest.mock('@react-native-async-storage/async-storage', () => ({

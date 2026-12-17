@@ -69,12 +69,12 @@ const erpTime = (d: Date) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(
     d.getMinutes(),
   )}:${pad(d.getSeconds())}`;
-// "100291 - Ahmed Monther Hadid" -> "Ahmed Monther Hadid"
+// "100001 - Sami Ahmed Saleh" -> "Sami Ahmed Saleh"
 const employeeLabel = (id: string) => id.replace(/^\s*\d+\s*-\s*/, '').trim() || id;
 
 // kind="collection": Sidebar > Collection Visit Photo for the collection team. The same camera and
 // stamp; any customer (searched); an ERP "Collection Visit Image"; and the panel posts the photo,
-// as Durar Assistant, to Awad's team group and the finance manager's group (not to a manager).
+// as Durar Assistant, to the collection team leader's group and the finance manager's group (not to a manager).
 export function CollectionVisitScreen() {
   return <CustomerVisitScreen kind="collection" />;
 }

@@ -1,4 +1,5 @@
 import {setErrorReportUrl} from './errorLog';
+import {clearFlags, setFlags} from '../flags/flags';
 import React, {
   createContext,
   useCallback,
@@ -178,6 +179,7 @@ export function createMessenger(me: string, render: () => void) {
       relay('bootstrap')
         .then(b => {
           setCompanyStickers(b.companyStickers);
+          setFlags(me, b.flags);
           render();
         })
         .catch(() => {
@@ -1317,6 +1319,8 @@ export function createMessenger(me: string, render: () => void) {
       state.androidApp = boot.androidApp ?? null;
       setErrorReportUrl(boot.errorReport);
       setCompanyStickers(boot.companyStickers);
+      // This person's feature flags (src/flags): who sees the staff-only pages in the sidebar, among others.
+      setFlags(me, boot.flags);
       people.set(me, {...boot.me});
       const seen = new Set<string>();
       for (const c of boot.conversations) {
@@ -2591,6 +2595,7 @@ export function createMessenger(me: string, render: () => void) {
     draftTimer = null;
     await chatCache.close();
     await wipe(me);
+    await clearFlags();
   });
   function stop() {
     closed = true;
