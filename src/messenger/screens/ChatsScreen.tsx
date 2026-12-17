@@ -705,7 +705,7 @@ export function ChatsScreen({
                             {p.name}
                           </Text>
                           <Text style={styles.preview} numberOfLines={1}>
-                            {[p.designation, p.department].filter(Boolean).join(' Â· ')}
+                            {[p.designation, p.department].filter(Boolean).join(' · ')}
                           </Text>
                         </View>
                       </Pressable>
@@ -732,7 +732,7 @@ export function ChatsScreen({
                             })
                           }>
                           <Text style={styles.hitWho} numberOfLines={1}>
-                            {c ? convTitle(c, messenger.people) : ''} Â·{' '}
+                            {c ? convTitle(c, messenger.people) : ''} ·{' '}
                             {h.sender === me
                               ? t('you')
                               : personOf(messenger.people, h.sender).name}
@@ -740,7 +740,7 @@ export function ChatsScreen({
                           <Text style={styles.preview} numberOfLines={2}>
                             {byName ? (
                               <>
-                                {'ðŸ“Ž '}
+                                {'📎 '}
                                 <Highlight text={h.file || ''} match={q.trim()} />
                               </>
                             ) : (
