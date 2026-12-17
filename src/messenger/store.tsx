@@ -56,7 +56,8 @@ import type {
   Person,
 } from './types';
 import {coordsText} from './location';
-import {t} from './i18n';
+import {language, t} from './i18n';
+import {commandsFrom, isCommandText} from './assistantCommands';
 import {linkExpiring, previewImageExpiring} from './links';
 
 type Thread = {
@@ -1313,6 +1314,7 @@ export function createMessenger(me: string, render: () => void) {
         travelApprover: !!boot.travelApprover,
         canCreateGroups: !!boot.canCreateGroups,
         canBroadcast: !!boot.canBroadcast,
+        assistantCommands: commandsFrom(boot.assistantCommands),
       };
       state.androidApp = boot.androidApp ?? null;
       setErrorReportUrl(boot.errorReport);
@@ -1901,13 +1903,16 @@ export function createMessenger(me: string, render: () => void) {
       });
       return message;
     }
+    // A /command (/help, /status ...) is answered by the panel in the phone's language, not the text's.
+    const command = isCommandText(item.body);
     // A question for the CEO agent: through durar_ai_relay, same queue, same client id.
     if (!item.poll && !item.location && routeToAgent(item, state.agent?.conversationId ?? null))
-      return askAgent(item.clientId, item.body, languageOf(item.body));
+      return askAgent(item.clientId, item.body, command ? language() : languageOf(item.body));
     const {message} = await relay('messages.send', {
       conversationId: item.conversationId,
       clientId: item.clientId,
       body: item.body,
+      ...(command && convs.get(item.conversationId)?.peer === ASSISTANT ? {lang: language()} : {}),
       ...(item.mentions?.length ? {mentions: item.mentions} : {}),
       ...(item.mentionAll ? {mentionAll: true} : {}),
       // A quoted message that never reached the server can't be quoted there.

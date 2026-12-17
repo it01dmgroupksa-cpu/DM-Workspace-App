@@ -387,9 +387,11 @@ const S = {
   'chat.unavailable': ["This chat isn't available.", 'هذه الدردشة غير متاحة.'],
   'agent.status': ['CEO agent · ask anything about the business', 'الوكيل التنفيذي · اسأل عن أي شيء في العمل'],
   'assistant.status': [
-    'Reports on the work it coordinates. Write here to instruct it.',
-    'يرسل تقارير عن الأعمال التي ينسّقها. اكتب هنا لتوجيهه.',
+    'Type /help to see what it can tell you',
+    'اكتب /help لترى ما يمكنه إخبارك به',
   ],
+  // A command in the list shown while "/..." is typed in the Durar Assistant chat (CommandSuggestions).
+  'command.label': ['Use {command}: {about}', 'استخدم {command}: {about}'],
   'you.blocked': [
     'You blocked {name}. Unblock them in contact info to send messages.',
     'لقد حظرت {name}. ألغِ الحظر من معلومات جهة الاتصال لإرسال الرسائل.',
