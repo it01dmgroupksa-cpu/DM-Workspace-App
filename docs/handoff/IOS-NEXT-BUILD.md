@@ -11,15 +11,15 @@ There are two iOS lines today, and an older second app:
 
 | What | Bundle id | Native code | Silent updates (EAS) |
 |---|---|---|---|
-| Durar on the App Store (version 1.1) | `com.dmworkspaceapp` | built from commit `7adb1fa` | runtime `2`, published from `ios/*` branches (newest: `ios/market-lunch`) |
-| The build prepared on main (1.2, never released) | `com.dmworkspaceapp` | main: DurarNotify, DurarShare, SecureBox, push inbox, call audio, CallKit call back, background location | runtime `3` today, `4` after PR "Merge only when building the next APK and iOS build" (branch `release/next-binary`) |
-| The old app "DM Workspace App" | `org.reactjs.native.example.DMAppTests` | very old | none. Expo has no push credentials for this bundle, so every message push to it fails (`InvalidCredentials`). The CEO's iPhones and a few managers still use it. |
+| The App Store app today (version 1.1) | `com.dmworkspaceapp` | built from commit `7adb1fa` | runtime `2`, published from `ios/*` branches (newest: `ios/market-lunch`) |
+| The build prepared on main (1.2, not on the App Store) | `com.dmworkspaceapp` | main: DurarNotify, DurarShare, SecureBox, push inbox, call audio, CallKit call back, background location | runtime `3` today, `4` after draft PR #104 "Merge only when building the next APK and iOS build" (branch `release/next-binary`) |
+| The old app "DM Workspace App" | `org.reactjs.native.example.DMAppTests` | very old | none. Expo has no push credentials for this bundle, so every message push to it fails (`InvalidCredentials`). In early December the CEO's iPhones and a few managers were on it; ask the user who still is. |
 
 Because iPhones run the `7adb1fa` native code, every iOS change since early December was
 cherry-picked onto an `ios/*` branch and published from there. Android publishes from main.
 The goal: the next App Store build is made from main, and then iOS updates come from main too.
 
-The audit in PR `chore/ios-convergence` checked every commit on every `ios/*` branch against
+The audit in PR #103 (`chore/ios-convergence`) checked every commit on every `ios/*` branch against
 main. Nothing needs porting: each one is either already on main (same patch, or the same PR
 adapted to the old build), or a shim that only the old build needs (no SecureBox, no native
 call tones, `relay(...).catch` instead of `tell`, a skipped seal test). The iOS fixes from
@@ -52,7 +52,7 @@ platform(s) whose native code changed.
 Why `"4"` and not `"3"`: no app and no update has ever used `4` on either platform, so the new
 builds start clean. Android is on `2` today; `3` was only ever set for this iOS build.
 
-The `release/next-binary` PR is a draft on purpose: merging it moves Android to runtime `4`,
+PR #104 (`release/next-binary`) is a draft on purpose: merging it moves Android to runtime `4`,
 and then Android updates from main stop reaching the phones on today's APKs (1.0 to 1.4,
 runtime `2`). Merge it on the day both new binaries are built, from the same main commit.
 
@@ -61,8 +61,8 @@ runtime `2`). Merge it on the day both new binaries are built, from the same mai
 Do these with the user present: Apple ID two-factor prompts, the Expo login and App Store
 Connect need them.
 
-1. **Wait for the merges.** `chore/ios-convergence` merged into main. On build day the user (or
-   the PC session) updates `release/next-binary` from main and merges it. Then:
+1. **Wait for the merges.** #103 (`chore/ios-convergence`) is merged into main. On build day the user (or
+   the PC session) updates #104 (`release/next-binary`) from main and merges it. Then:
    ```sh
    git clone https://github.com/It01dmgroupksa-cpu/DM-Workspace-App.git   # or git pull on main
    cd DM-Workspace-App && git checkout main && git pull
@@ -76,10 +76,10 @@ Connect need them.
    `pod install` adds it to the lock file. Commit the updated `ios/Podfile.lock` in a small PR
    to main so the next build is reproducible; it does not change the runtime version.
 
-   If the iOS build has to happen before the Android APK, do not merge `release/next-binary`.
+   If the iOS build has to happen before the Android APK, do not merge #104.
    Make a small PR that sets only iOS: `"runtimeVersion": "2"` plus `"ios": { "runtimeVersion": "4" }`
    in app.json and `4` in both Expo.plist files (the test checks it), and build from that. Android
-   moves to `4` later, when `release/next-binary` merges.
+   moves to `4` later, when #104 merges.
 
 2. **Version and build number.** The App Store has 1.1; main says `MARKETING_VERSION = 1.2`,
    `CURRENT_PROJECT_VERSION = 2026120901` in all three targets (DMWorkspaceApp, DurarShare,
@@ -132,7 +132,8 @@ sandbox push tokens, and the panel sends to Apple's production servers.
 
 ## Verification checklist (TestFlight phone first, then one of the CEO's iPhones)
 
-- [ ] The app opens signed out, signs in with Face ID available, and shows Messenger.
+- [ ] A fresh install opens on the sign-in screen; signing in works, Face ID is offered, and
+      Messenger shows the chats.
 - [ ] The panel's App updates page lists the phone with runtime `4` (the app reports its
       runtime and update id every start).
 - [ ] Silent update: with the user's go-ahead, publish main for iOS (rules below) and see the
