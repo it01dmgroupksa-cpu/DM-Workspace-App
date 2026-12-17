@@ -12,10 +12,7 @@ import {
   View,
 } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import {
-  getRecordingPermissionsAsync,
-  requestRecordingPermissionsAsync,
-} from 'expo-audio';
+import {requestRecordingPermissionsAsync} from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
@@ -23,6 +20,7 @@ import type {StackScreenProps} from '@react-navigation/stack';
 import {BRAND} from '../config';
 import {nativeCalls, type Diagnostics} from '../nativeCalls';
 import {thisDevice} from '../device';
+import {checks, iosChecks, type Check, type Level} from '../callCheck';
 import type {MessengerStack} from '../navigation';
 import {appName} from '../../appName';
 import {dirStyle, mirror, t} from '../i18n';
@@ -33,189 +31,6 @@ import {dirStyle, mirror, t} from '../i18n';
 // a button, never by themselves. Plus a test ringtone, a test call, and this phone's own
 // trail of call steps to share with IT (DmCallsModule.diagnostics / fix). On iPhone,
 // only what iOS lets an app read: permissions and whether this phone is registered.
-
-type Level = 'ok' | 'warn' | 'bad';
-type Check = {
-  key: string;
-  title: string;
-  detail: string;
-  level: Level;
-  fixLabel?: string;
-};
-
-function checks(d: Diagnostics, registered: boolean): Check[] {
-  const loud = d.ringVolumeMax ? d.ringVolume / d.ringVolumeMax : 1;
-  return [
-    {
-      key: 'notifications',
-      title: t('diag.notifications'),
-      level: d.notifications ? 'ok' : 'bad',
-      detail: d.notifications
-        ? t('diag.allowed')
-        : t('diag.notifications.off'),
-      fixLabel: t('diag.turn.on'),
-    },
-    {
-      key: 'callAlerts',
-      title: t('diag.call.alerts'),
-      level: d.callAlerts ? 'ok' : 'bad',
-      detail: d.callAlerts
-        ? t('diag.call.alerts.on')
-        : t('diag.call.alerts.off'),
-      fixLabel: t('diag.open.settings'),
-    },
-    {
-      key: 'push',
-      title: t('diag.registered.calls'),
-      level: registered ? 'ok' : 'bad',
-      detail: registered
-        ? t('diag.registered.calls.on')
-        : t('diag.not.registered'),
-    },
-    {
-      key: 'ringer',
-      title: t('diag.ring.mode'),
-      level: d.ringer === 'normal' ? 'ok' : 'bad',
-      detail:
-        d.ringer === 'normal'
-          ? t('diag.ring.normal')
-          : d.ringer === 'vibrate'
-          ? t('diag.ring.vibrate')
-          : t('diag.ring.silent'),
-      fixLabel: t('diag.switch.ring'),
-    },
-    {
-      key: 'volume',
-      title: t('diag.volume'),
-      level:
-        d.ringer !== 'normal' || loud === 0 ? 'bad' : loud < 0.5 ? 'warn' : 'ok',
-      detail:
-        t('diag.volume.level', {v: d.ringVolume, max: d.ringVolumeMax}) +
-        (loud < 0.5 ? t('diag.volume.low') : ''),
-      fixLabel: t('diag.turn.up'),
-    },
-    {
-      key: 'dnd',
-      title: t('diag.dnd'),
-      level: d.dnd ? 'warn' : 'ok',
-      detail: d.dnd ? t('diag.dnd.on') : t('diag.off'),
-      fixLabel: t('diag.open.settings'),
-    },
-    {
-      key: 'fullScreen',
-      title: t('diag.full.screen'),
-      level: d.fullScreen ? 'ok' : 'bad',
-      detail: d.fullScreen
-        ? t('diag.full.screen.on')
-        : t('diag.full.screen.off'),
-      fixLabel: t('diag.allow'),
-    },
-    {
-      key: 'battery',
-      title: t('diag.background'),
-      level: d.battery ? 'ok' : 'bad',
-      detail: d.battery
-        ? t('diag.background.on')
-        : t('diag.background.off'),
-      fixLabel: t('diag.allow'),
-    },
-    {
-      key: 'microphone',
-      title: t('diag.microphone'),
-      level: d.microphone ? 'ok' : 'bad',
-      detail: d.microphone
-        ? t('diag.microphone.on')
-        : t('diag.microphone.off'),
-      fixLabel: t('diag.allow'),
-    },
-    {
-      key: 'camera',
-      title: t('diag.camera'),
-      level: d.camera ? 'ok' : 'warn',
-      detail: d.camera
-        ? t('diag.camera.on')
-        : t('diag.camera.off'),
-      fixLabel: t('diag.allow'),
-    },
-  ];
-}
-
-// iPhone: ring mode, volume and Focus can't be read by an app, so only permissions
-// and registration. Fixes ask first, then open the app's page in Settings.
-async function iosChecks(): Promise<Check[]> {
-  const [notif, mic, cam] = await Promise.all([
-    Notifications.getPermissionsAsync().catch(() => null),
-    getRecordingPermissionsAsync().catch(() => null),
-    ImagePicker.getCameraPermissionsAsync().catch(() => null),
-  ]);
-  const allowed = !!notif?.granted;
-  const ios = notif?.ios;
-  return [
-    {
-      key: 'notifications',
-      title: t('diag.notifications'),
-      level: allowed ? 'ok' : 'bad',
-      detail: allowed
-        ? t('diag.allowed')
-        : t('diag.notifications.off.ios'),
-      fixLabel: t('diag.turn.on'),
-    },
-    {
-      key: 'alerts',
-      title: t('diag.banners'),
-      level: !allowed || ios?.allowsAlert !== false ? 'ok' : 'warn',
-      detail:
-        allowed && ios?.allowsAlert === false
-          ? t('diag.banners.off')
-          : t('diag.banners.on'),
-      fixLabel: t('diag.open.settings'),
-    },
-    {
-      key: 'sounds',
-      title: t('diag.sounds'),
-      level: !allowed || ios?.allowsSound !== false ? 'ok' : 'warn',
-      detail:
-        allowed && ios?.allowsSound === false
-          ? t('diag.sounds.off')
-          : t('diag.on'),
-      fixLabel: t('diag.open.settings'),
-    },
-    {
-      key: 'calls',
-      title: t('diag.registered.calls'),
-      level: thisDevice.has('voip') ? 'ok' : 'bad',
-      detail: thisDevice.has('voip')
-        ? t('diag.voip.on')
-        : t('diag.not.registered.ios'),
-    },
-    {
-      key: 'messages',
-      title: t('diag.registered.messages'),
-      level: thisDevice.has('expo') ? 'ok' : 'bad',
-      detail: thisDevice.has('expo')
-        ? t('diag.registered.messages.on')
-        : t('diag.not.registered'),
-    },
-    {
-      key: 'microphone',
-      title: t('diag.microphone'),
-      level: mic?.granted ? 'ok' : 'bad',
-      detail: mic?.granted
-        ? t('diag.microphone.on')
-        : t('diag.microphone.off'),
-      fixLabel: t('diag.allow'),
-    },
-    {
-      key: 'camera',
-      title: t('diag.camera'),
-      level: cam?.granted ? 'ok' : 'warn',
-      detail: cam?.granted
-        ? t('diag.camera.on')
-        : t('diag.camera.off'),
-      fixLabel: t('diag.allow'),
-    },
-  ];
-}
 
 const IOS = Platform.OS === 'ios';
 

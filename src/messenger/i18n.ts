@@ -939,11 +939,14 @@ const S = {
   'channel.messages': ['Messages', 'الرسائل'],
   'channel.calls': ['Calls', 'المكالمات'],
   'call.back': ['Call back', 'معاودة الاتصال'],
-  'battery.title': ['Ring reliably', 'رنين موثوق'],
-  'battery.body': [
-    'So calls ring even when {app} is closed, allow it to run in the background.',
-    'لكي ترن المكالمات حتى عندما يكون {app} مغلقاً، اسمح له بالعمل في الخلفية.',
+  // The popup that sends people to the call check (callCheck.ts askCallCheck).
+  'cc.prompt.title': ['Calls may not reach you', 'قد لا تصلك المكالمات'],
+  'cc.prompt.body': [
+    'Not turned on: {items}.\n\nOpen Call check to fix it.',
+    'غير مفعّل: {items}.\n\nافتح فحص المكالمات لإصلاحه.',
   ],
+  'cc.prompt.open': ['Open call check', 'فتح فحص المكالمات'],
+  'cc.prompt.later': ['Later', 'لاحقًا'],
   'notif.reply': ['Reply', 'رد'],
   'notif.message': ['Message', 'رسالة'],
   'notif.mark.read': ['Mark as read', 'تعليم كمقروءة'],

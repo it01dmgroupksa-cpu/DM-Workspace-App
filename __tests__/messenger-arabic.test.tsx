@@ -38,6 +38,8 @@ jest.mock('../src/messenger/store', () => ({
   useMessenger: () => ({messenger: mockMessenger, version: 1}),
 }));
 jest.mock('../src/messenger/components/NowPlaying', () => ({NowPlaying: () => null}));
+// The chat list's status pill needs safe-area insets; the library's own Jest mock gives them.
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('../src/messenger/session', () => ({useChatSession: () => ({signOut: jest.fn()})}));
 jest.mock('../src/messenger/api', () => ({
   relay: jest.fn(async (operation: string) => (operation === 'calls.list' ? {calls: []} : {results: []})),
