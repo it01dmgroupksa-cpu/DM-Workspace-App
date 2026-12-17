@@ -1,4 +1,4 @@
-import React, {useEffect} from 'react';
+import React, {useEffect, useState} from 'react';
 import {watchNetwork} from './deliveries';
 import {ActivityIndicator, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
@@ -14,6 +14,8 @@ import {ChatSessionProvider, useChatSession} from './session';
 import {StandaloneContext, type MessengerStack} from './navigation';
 import {ChatsScreen} from './screens/ChatsScreen';
 import {ChatScreen} from './screens/ChatScreen';
+import {SettingsScreen} from './screens/SettingsScreen';
+import {BatteryGuideScreen} from './screens/BatteryGuideScreen';
 import {InfoScreen} from './screens/InfoScreen';
 import {MediaScreen} from './screens/MediaScreen';
 import {NewChatScreen} from './screens/NewChatScreen';
@@ -127,18 +129,17 @@ function Chats({standalone}: {standalone?: boolean}) {
 }
 function ChatsContent({standalone}: {standalone?: boolean}) {
   const {status} = useChatSession();
-  if (status === 'loading')
-    return (
-      <View style={[styles.fill, styles.center]}>
-        <ActivityIndicator color={BRAND.navy} />
-      </View>
-    );
+  // The saved sign-in is read from the phone (a few milliseconds): a spinner only if it takes
+  // longer than a moment, so a normal start shows no flash before the chats.
+  if (status === 'loading') return <SlowSpinner />;
   if (status === 'signedOut') return <SignInScreen standalone={standalone} />;
   return (
     <StandaloneContext.Provider value={!!standalone}>
       <Stack.Navigator screenOptions={isRTL() ? SCREEN_OPTIONS_RTL : SCREEN_OPTIONS}>
         <Stack.Screen name="Chats" component={ChatsScreen} />
         <Stack.Screen name="Chat" component={ChatScreen} />
+        <Stack.Screen name="Settings" component={SettingsScreen} />
+        <Stack.Screen name="BatteryGuide" component={BatteryGuideScreen} />
         <Stack.Screen name="Info" component={InfoScreen} />
         <Stack.Screen name="Media" component={MediaScreen} />
         <Stack.Screen name="NewChat" component={NewChatScreen} />
@@ -147,6 +148,18 @@ function ChatsContent({standalone}: {standalone?: boolean}) {
         <Stack.Screen name="Diagnostics" component={DiagnosticsScreen} />
       </Stack.Navigator>
     </StandaloneContext.Provider>
+  );
+}
+function SlowSpinner() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 400);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <View style={[styles.fill, styles.center]}>
+      {slow ? <ActivityIndicator color={BRAND.navy} /> : null}
+    </View>
   );
 }
 // The Chat tab, for employees signed in to the app.

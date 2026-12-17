@@ -58,6 +58,7 @@ import {EmojiPicker} from '../components/EmojiPicker';
 import {useToast} from '../components/Toast';
 import {ActionBar} from '../components/ActionBar';
 import {TapLogs} from '../components/TapLogs';
+import {BubblesSkeleton} from '../components/Skeleton';
 import {
   canDeleteForEveryone,
   canEdit,
@@ -1124,8 +1125,12 @@ export function ChatScreen({
               onError={error => Alert.alert(t('app.name'), error instanceof Error ? error.message : String(error))}
             />
           ) : null}
+          {/* Nothing of this chat on the phone yet: placeholder bubbles until the server answers.
+              A chat saved on the phone shows its messages at once instead. */}
           {!th.loaded && th.loading ? (
-            <ActivityIndicator style={{marginTop: 30}} color={BRAND.navy} />
+            <View style={StyleSheet.absoluteFill} pointerEvents="none">
+              <BubblesSkeleton />
+            </View>
           ) : null}
           <FlatList
             ref={list}
@@ -1160,7 +1165,9 @@ export function ChatScreen({
             onScrollToIndexFailed={onScrollToIndexFailed}
             ListFooterComponent={
               <>
-                {th.loading && th.loaded ? (
+                {/* Older messages on their way. Not for a refresh of what shows (a chat saved on
+                    the phone being checked with the server): that changes it in place. */}
+                {th.loadingOlder && th.loaded ? (
                   <ActivityIndicator style={{margin: 12}} color={BRAND.navy} />
                 ) : null}
                 {/* Room above the oldest message for the floating action buttons. */}

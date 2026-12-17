@@ -44,17 +44,10 @@ import {
   type ChatFilter,
 } from '../format';
 import {useMessenger} from '../store';
-import {
-  fieldAlign,
-  isRTL,
-  languageChoice,
-  mirror,
-  setLanguageChoice,
-  t,
-  type LanguageChoice,
-  type StringKey,
-} from '../i18n';
-import {reloadApp} from '../reload';
+import {fieldAlign, isRTL, mirror, t, type StringKey} from '../i18n';
+import {chooseLanguage, confirmSignOut} from '../settingsActions';
+import {BRAND_KEY, thisPhone} from '../batteryGuide';
+import {ChatRowsSkeleton} from '../components/Skeleton';
 import {StandaloneContext, type MessengerStack} from '../navigation';
 import {useChatSession} from '../session';
 import type {Conversation, Message, Person} from '../types';
@@ -109,7 +102,7 @@ export function ChatsScreen({
   const [moreMenu, setMoreMenu] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<ChatFilter>('all');
-  // A message search on its way: "Searchingâ€¦" instead of "No chats found."
+  // A message search on its way: "Searching…" instead of "No chats found."
   const [searching, setSearching] = useState(false);
   // The panel couldn't be asked (offline, an error): the messages found are this phone's.
   const [phoneOnly, setPhoneOnly] = useState(false);
@@ -345,26 +338,30 @@ export function ChatsScreen({
     let timer: ReturnType<typeof setTimeout> | null = null;
     const ask = () => {
       if (navigation.isFocused?.() === false || AppState.currentState !== 'active') return;
-      void askCallCheck(
-        titles =>
-          new Promise<void>(resolve =>
-            Alert.alert(
-              t('cc.prompt.title'),
-              t('cc.prompt.body', {items: titles.join(', ')}),
-              [
-                {text: t('cc.prompt.later'), style: 'cancel', onPress: () => resolve()},
-                {
-                  text: t('cc.prompt.open'),
-                  onPress: () => {
-                    resolve();
-                    navigation.navigate('Diagnostics');
-                  },
+      void askCallCheck((titles, keys) => {
+        // Only the phone brand's background settings are left (batteryGuide.ts): their own
+        // words, and the steps instead of the call check.
+        const brand = keys.every(k => k === BRAND_KEY) ? thisPhone() : null;
+        return new Promise<void>(resolve =>
+          Alert.alert(
+            brand ? t('bg.prompt.title') : t('cc.prompt.title'),
+            brand
+              ? t('bg.prompt.body', {brand: brand.label})
+              : t('cc.prompt.body', {items: titles.join(', ')}),
+            [
+              {text: t('cc.prompt.later'), style: 'cancel', onPress: () => resolve()},
+              {
+                text: brand ? t('bg.prompt.open') : t('cc.prompt.open'),
+                onPress: () => {
+                  resolve();
+                  navigation.navigate(brand ? 'BatteryGuide' : 'Diagnostics');
                 },
-              ],
-              {cancelable: true, onDismiss: () => resolve()},
-            ),
+              },
+            ],
+            {cancelable: true, onDismiss: () => resolve()},
           ),
-      );
+        );
+      });
     };
     const soon = () => {
       if (timer) clearTimeout(timer);
@@ -381,24 +378,39 @@ export function ChatsScreen({
   }, [messenger.state.ready, navigation]);
   const {ready, error} = messenger.state;
   if (!ready)
-    return (
+    return error ? (
       <SafeAreaView style={styles.center}>
-        {error ? (
-          <>
-            <Ionicons
-              name="cloud-offline-outline"
-              size={40}
-              color={BRAND.muted}
-            />
-            <Text style={styles.error}>{error}</Text>
-            <Text style={styles.error}>{t('chats.keeps.trying')}</Text>
-            <Pressable style={styles.retry} onPress={() => messenger.start()}>
-              <Text style={styles.retryText}>{t('try.again')}</Text>
+        <Ionicons
+          name="cloud-offline-outline"
+          size={40}
+          color={BRAND.muted}
+        />
+        <Text style={styles.error}>{error}</Text>
+        <Text style={styles.error}>{t('chats.keeps.trying')}</Text>
+        <Pressable style={styles.retry} onPress={() => messenger.start()}>
+          <Text style={styles.retryText}>{t('try.again')}</Text>
+        </Pressable>
+      </SafeAreaView>
+    ) : (
+      // Nothing to show yet. Chats saved on the phone show as soon as their list is read (a
+      // moment, no network); placeholder rows only when the phone has none saved (its first
+      // start), until the server answers.
+      <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
+        <View style={styles.header}>
+          {standalone && navigation.canGoBack() ? (
+            <Pressable
+              onPress={() => navigation.goBack()}
+              style={styles.headerBtn}
+              hitSlop={6}
+              accessibilityLabel={t('back')}>
+              <Ionicons name="arrow-back" size={23} color="#fff" style={mirror()} />
             </Pressable>
-          </>
-        ) : (
-          <ActivityIndicator size="large" color={BRAND.navy} />
-        )}
+          ) : null}
+          <Text style={[styles.heading, styles.flex]} numberOfLines={1}>
+            {t('app.name')}
+          </Text>
+        </View>
+        {messenger.state.savedChecked ? <ChatRowsSkeleton /> : <View style={styles.list} />}
       </SafeAreaView>
     );
 
@@ -522,24 +534,6 @@ export function ChatsScreen({
     />
   );
 
-  // Messenger's language, apart from the phone's if wanted; the app reloads to apply it.
-  function chooseLanguage() {
-    const pick = (next: LanguageChoice) => async () => {
-      if (next === languageChoice()) return;
-      await setLanguageChoice(next);
-      Alert.alert(t('language.title'), t('language.restart'), [
-        {text: t('ok'), onPress: () => void reloadApp()},
-      ]);
-    };
-    const mark = (c: LanguageChoice, text: string) =>
-      languageChoice() === c ? `âœ“ ${text}` : text;
-    Alert.alert(t('language.title'), undefined, [
-      {text: mark('phone', t('language.phone')), onPress: pick('phone')},
-      {text: mark('en', t('language.en')), onPress: pick('en')},
-      {text: mark('ar', t('language.ar')), onPress: pick('ar')},
-      {text: t('cancel'), style: 'cancel'},
-    ]);
-  }
   return (
     <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
@@ -705,7 +699,7 @@ export function ChatsScreen({
                             {p.name}
                           </Text>
                           <Text style={styles.preview} numberOfLines={1}>
-                            {[p.designation, p.department].filter(Boolean).join(' Â· ')}
+                            {[p.designation, p.department].filter(Boolean).join(' · ')}
                           </Text>
                         </View>
                       </Pressable>
@@ -732,7 +726,7 @@ export function ChatsScreen({
                             })
                           }>
                           <Text style={styles.hitWho} numberOfLines={1}>
-                            {c ? convTitle(c, messenger.people) : ''} Â·{' '}
+                            {c ? convTitle(c, messenger.people) : ''} ·{' '}
                             {h.sender === me
                               ? t('you')
                               : personOf(messenger.people, h.sender).name}
@@ -740,7 +734,7 @@ export function ChatsScreen({
                           <Text style={styles.preview} numberOfLines={2}>
                             {byName ? (
                               <>
-                                {'ðŸ“Ž '}
+                                {'📎 '}
                                 <Highlight text={h.file || ''} match={q.trim()} />
                               </>
                             ) : (
@@ -806,6 +800,11 @@ export function ChatsScreen({
         onClose={() => setMoreMenu(false)}
         items={[
           {
+            label: t('settings.title'),
+            icon: 'settings-outline',
+            onPress: () => navigation.navigate('Settings'),
+          },
+          {
             label: t('call.check'),
             icon: 'pulse-outline',
             onPress: () => navigation.navigate('Diagnostics'),
@@ -819,21 +818,7 @@ export function ChatsScreen({
             label: t('sign.out.messenger'),
             icon: 'log-out-outline',
             danger: true,
-            onPress: () =>
-              Alert.alert(
-                t('sign.out.messenger.q'),
-                (messenger.pendingCount()
-                  ? t('sign.out.unsent', {n: messenger.pendingCount()})
-                  : '') + t('sign.out.body'),
-                [
-                  {text: t('cancel'), style: 'cancel'},
-                  {
-                    text: t('sign.out'),
-                    style: 'destructive',
-                    onPress: () => signOut(),
-                  },
-                ],
-              ),
+            onPress: () => confirmSignOut(messenger.pendingCount(), signOut),
           },
         ]}
       />

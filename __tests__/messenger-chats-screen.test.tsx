@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, it, jest} from '@jest/globals';
 import React from 'react';
 import {act, create, type ReactTestRenderer} from 'react-test-renderer';
-import {Alert, AppState, Text, TextInput} from 'react-native';
+import {ActivityIndicator, Alert, AppState, Text, TextInput} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 // The chat list's status pill needs safe-area insets; the library's own Jest mock gives them.
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
@@ -64,6 +64,9 @@ jest.mock('../src/messenger/components/Avatar', () => ({Avatar: () => null}));
 import {ChatsScreen} from '../src/messenger/screens/ChatsScreen';
 import {relay} from '../src/messenger/api';
 
+// The first draw loads the whole chat list screen, slow on a busy machine.
+jest.setTimeout(30_000);
+
 const nav = (): any => ({
   navigate: jest.fn(),
   canGoBack: () => false,
@@ -105,6 +108,36 @@ describe('chat list screen', () => {
     // Sign out moved into the ⋮ menu.
     expect(r.root.findAll(n => n.props.accessibilityLabel === 'Sign out of Messenger')).toHaveLength(0);
     expect(r.root.findAll(n => n.props.accessibilityLabel === 'More options').length).toBeGreaterThan(0);
+  });
+
+  it('shows placeholder rows only when the phone has no chats saved, never a spinner', async () => {
+    const saved = mockMessenger.state;
+    try {
+      // Still reading the phone (a moment): nothing yet.
+      mockMessenger.state = {...saved, ready: false, savedChecked: false};
+      let r!: ReactTestRenderer;
+      await act(async () => {
+        r = draw(nav());
+      });
+      expect(r.root.findAll(n => n.props.testID === 'chats-skeleton')).toHaveLength(0);
+      expect(texts(r)).toContain('Messenger');
+      // Nothing saved on this phone: placeholder rows until the server answers.
+      mockMessenger.state = {...saved, ready: false, savedChecked: true};
+      await act(async () => {
+        r.update(<ChatsScreen navigation={nav()} route={{} as any} />);
+      });
+      expect(r.root.findAll(n => n.props.testID === 'chats-skeleton').length).toBeGreaterThan(0);
+      expect(r.root.findAllByType(ActivityIndicator)).toHaveLength(0);
+      // The server couldn't be reached: the reason and Try again instead.
+      mockMessenger.state = {...saved, ready: false, savedChecked: true, error: 'No connection.'};
+      await act(async () => {
+        r.update(<ChatsScreen navigation={nav()} route={{} as any} />);
+      });
+      expect(r.root.findAll(n => n.props.testID === 'chats-skeleton')).toHaveLength(0);
+      expect(texts(r)).toContain('No connection.');
+    } finally {
+      mockMessenger.state = saved;
+    }
   });
 
   it('draws each row on a solid background, so a swipe action never shows through the names', async () => {

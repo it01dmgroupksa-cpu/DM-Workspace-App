@@ -21,6 +21,7 @@ import {BRAND} from '../config';
 import {nativeCalls, type Diagnostics} from '../nativeCalls';
 import {thisDevice} from '../device';
 import {checks, iosChecks, type Check, type Level} from '../callCheck';
+import {BRAND_KEY, brandCheck} from '../batteryGuide';
 import type {MessengerStack} from '../navigation';
 import {appName} from '../../appName';
 import {dirStyle, mirror, t} from '../i18n';
@@ -45,6 +46,8 @@ export function DiagnosticsScreen({
 }: StackScreenProps<MessengerStack, 'Diagnostics'>) {
   const [d, setD] = useState<Diagnostics | null | undefined>(undefined);
   const [iosList, setIosList] = useState<Check[] | undefined>(undefined);
+  // Android phones whose brand stops apps in the background: the guide's line (batteryGuide.ts).
+  const [brand, setBrand] = useState<Check | null>(null);
   const [ringing, setRinging] = useState(false);
   const [events, setEvents] = useState('');
   const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -56,6 +59,7 @@ export function DiagnosticsScreen({
     }
     nativeCalls.diagnostics().then(setD);
     nativeCalls.callEvents().then(setEvents);
+    brandCheck().then(setBrand, () => {});
   }, []);
 
   // Back from a settings page: check again.
@@ -66,6 +70,14 @@ export function DiagnosticsScreen({
     });
     return () => sub.remove();
   }, [refresh]);
+  // Back from the background settings guide (in the app): its line may be done now.
+  useEffect(
+    () =>
+      navigation.addListener('focus', () => {
+        if (!IOS) brandCheck().then(setBrand, () => {});
+      }),
+    [navigation],
+  );
 
   const stopRingtone = useCallback(() => {
     if (stopTimer.current) clearTimeout(stopTimer.current);
@@ -85,6 +97,7 @@ export function DiagnosticsScreen({
   // Runtime permissions are asked in the app first; only a permission Android will no
   // longer ask for (refused twice) sends the person to the app's settings.
   const fix = async (key: string) => {
+    if (key === BRAND_KEY) return navigation.navigate('BatteryGuide');
     const ask =
       key === 'notifications'
         ? () => Notifications.requestPermissionsAsync()
@@ -113,7 +126,7 @@ export function DiagnosticsScreen({
   const list = IOS
     ? iosList ?? []
     : d
-    ? checks(d, thisDevice.tokens().length > 0)
+    ? [...checks(d, thisDevice.tokens().length > 0), ...(brand ? [brand] : [])]
     : [];
   const loading = IOS ? iosList === undefined : d === undefined;
   const problems = list.filter(c => c.level === 'bad').length;
@@ -133,7 +146,27 @@ export function DiagnosticsScreen({
         {loading ? (
           <ActivityIndicator color={BRAND.navy} style={styles.loading} />
         ) : !IOS && !d ? (
-          <Text style={styles.note}>{t('diag.needs.update')}</Text>
+          <>
+            <Text style={styles.note}>{t('diag.needs.update')}</Text>
+            {/* The brand's background settings need no native call check. */}
+            {brand ? (
+              <View style={styles.row}>
+                <View style={[styles.dot, {backgroundColor: COLORS[brand.level]}]} />
+                <View style={styles.flex}>
+                  <Text style={styles.title}>{brand.title}</Text>
+                  <Text style={styles.detail}>{brand.detail}</Text>
+                </View>
+                {brand.level !== 'ok' ? (
+                  <Pressable
+                    onPress={() => void fix(brand.key)}
+                    style={styles.fixBtn}
+                    accessibilityLabel={t('diag.fix.label', {fix: brand.fixLabel || '', title: brand.title})}>
+                    <Text style={styles.fixText}>{brand.fixLabel}</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+          </>
         ) : (
           <>
             <View

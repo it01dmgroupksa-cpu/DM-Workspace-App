@@ -3,6 +3,10 @@ import {createNavigationContainerRef} from '@react-navigation/native';
 
 export type MessengerStack = {
   Chats: undefined;
+  // Settings (the chat list's menu), and Android's background settings guide (from Settings,
+  // the call check and its popup).
+  Settings: undefined;
+  BatteryGuide: undefined;
   Chat: {id: string; focus?: string};
   Info: {id: string};
   // A chat's "Media, links and docs" (from contact or group info).
