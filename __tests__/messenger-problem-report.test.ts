@@ -94,6 +94,21 @@ describe('report a problem', () => {
     expect(await sendProblemReport({text: 'x', diagnostics: {}}, offline)).toBe('offline');
   });
 
+  it('uses the saved link once the error log has loaded it (right after the app starts)', async () => {
+    const {d, posts} = deps();
+    let url: string | null = null;
+    const starting = {
+      ...d,
+      url: () => url,
+      device: async () => {
+        url = REPORT; // the error log's load() read the saved link
+        return 'device-1';
+      },
+    };
+    expect(await sendProblemReport({text: 'x', diagnostics: {}}, starting)).toBe('sent');
+    expect(posts[0].url).toBe('https://panel.example/api/messenger/v1/problem-reports?t=abc');
+  });
+
   it('refuses a picture too big before sending it', async () => {
     const {d, posts} = deps();
     const big = {base64: 'A'.repeat(SCREENSHOT_MAX_CHARS + 1), mime: 'image/jpeg'};

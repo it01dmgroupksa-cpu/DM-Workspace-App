@@ -49,10 +49,12 @@ export async function sendProblemReport(
 ): Promise<ReportResult> {
   const text = input.text.trim().slice(0, TEXT_MAX);
   if (input.screenshot && input.screenshot.base64.length > SCREENSHOT_MAX_CHARS) return 'tooLarge';
-  const url = problemReportUrl(d.url());
-  if (!url) return 'signedOut';
   try {
+    // First: it waits for the error log to load its saved link (right after the app starts, before Messenger has
+    // started, the link is only known once that is done).
     const device = await d.device();
+    const url = problemReportUrl(d.url());
+    if (!url) return 'signedOut';
     const res = await d.post(
       url,
       JSON.stringify({

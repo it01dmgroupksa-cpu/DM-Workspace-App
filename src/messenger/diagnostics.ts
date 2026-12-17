@@ -64,12 +64,13 @@ export function createDiagnostics(d: Deps) {
   async function send() {
     await load();
     if (unsupported || (!queue.startups.length && !queue.calls.length)) return;
-    const url = diagnosticsUrl(d.url());
-    if (!url) return;
-    const startups = queue.startups.slice(0, BATCH);
-    const calls = queue.calls.slice(0, BATCH);
     try {
+      // First: it waits for the error log to load its saved link (see problemReport.ts).
       const device = await d.device();
+      const url = diagnosticsUrl(d.url());
+      if (!url) return;
+      const startups = queue.startups.slice(0, BATCH);
+      const calls = queue.calls.slice(0, BATCH);
       const res = await d.post(url, JSON.stringify({device, ...d.about(), startups, calls}));
       if (res.status === 404) {
         // An older panel: nothing to send to.
