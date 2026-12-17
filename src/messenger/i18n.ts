@@ -1469,6 +1469,14 @@ const S = {
     'الإذن ليس "طوال الوقت" بعد. اختره من الإعدادات ثم اضغط مرة أخرى.',
   ],
   'sa.c.failed': ["Automatic status couldn't be turned on.", 'تعذّر تفعيل الحالة التلقائية.'],
+  // ---- waiting for me (approval cards: screens/PendingScreen.tsx, components/PendingList.tsx) ----
+  'waiting.title': ['Waiting for me', 'بانتظاري'],
+  'waiting.button': ['Waiting for me: {n}', 'بانتظاري: {n}'],
+  'waiting.hint': ['Oldest first. Tap one to open it in its chat.', 'الأقدم أولاً. اضغط على أي منها لفتحه في محادثته.'],
+  'waiting.empty': ['Nothing is waiting for you.', 'لا شيء بانتظارك.'],
+  'waiting.error': ["Couldn't load the list. Pull down to try again.", 'تعذّر تحميل القائمة. اسحب للأسفل للمحاولة مجددًا.'],
+  'waiting.reminder': ['Still waiting for you', 'ما زال بانتظارك'],
+  'waiting.see.all': ['See everything waiting for me', 'عرض كل ما بانتظاري'],
   // ---- language ----
   'language.title': ['Language', 'اللغة'],
   'language.phone': ["Phone's language", 'لغة الهاتف'],

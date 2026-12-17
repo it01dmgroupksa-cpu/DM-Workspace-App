@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -30,17 +30,23 @@ import {
   voidedRequest,
   receivableUrl,
   docActions,
+  docDecided,
   docFace,
+  docFoldLine,
   docPdfUrl,
   docPopups,
   erpDocUrl,
   docState,
   docTitle,
+  docWaiting,
+  docWaitingSince,
   documentText,
   money,
   num,
   day,
   when,
+  waitedText,
+  waitTone,
   paymentHistoryUrl,
   receiptUrl,
   type CostSheet,
@@ -55,14 +61,60 @@ import {Pdf} from './MediaViewer';
 import {deviceLang} from '../../twoFactor';
 import type {Message} from '../types';
 import {logError} from '../errorLog';
+import {FoldButton, FoldedCard, useFold} from './FoldedCard';
+import {hasReason, reasonsFor, refreshPendingSoon, toggleReason} from '../waiting';
 
 // A Sales Order, Quotation, Purchase Order, vehicle, general request or credit note card in its approvals group.
 // Everyone in the group sees the face and can open the popups; only the people ERP names get
 // buttons (the CEO: Approve / Reject while it waits, "Reject approval" on an approved card).
 // The card updates by itself when ERP saves a decision (the panel republishes the message).
+// A card waiting for a decision shows how long it has waited; a decided one folds to a line (FoldedCard),
+// and a tap opens it again.
 export function DocumentCard({m}: {m: Message}) {
   const a = m.approval as unknown as DocumentApproval;
   const [lang] = useState(deviceLang);
+  const [open, toggle] = useFold(m.id);
+  const decided = docDecided(a);
+  if (decided && !open) {
+    const state = docState(a, lang);
+    return (
+      <FoldedCard
+        icon={a.vehicle ? 'car' : 'document-text'}
+        title={docTitle(a, lang)}
+        number={a.name}
+        state={state.label}
+        tone={state.tone}
+        line={docFoldLine(a, lang)}
+        rtl={lang === 'ar'}
+        hint={documentText(lang).tapToOpen}
+        onOpen={toggle}
+      />
+    );
+  }
+  return <OpenDocumentCard m={m} lang={lang} onFold={decided ? toggle : undefined} />;
+}
+
+// How long it has waited at this step ("Waiting 5h"): amber from 4 hours (the approver has been reminded),
+// red from a day. Counts on while the chat is open.
+function WaitingAge({a, posted, lang}: {a: DocumentApproval; posted?: string; lang: 'en' | 'ar'}) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => tick(n => n + 1), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  const since = docWaitingSince(a, posted);
+  if (!since) return null;
+  const ms = Date.now() - since.getTime();
+  const tone = waitTone(ms);
+  return (
+    <Text style={[styles.age, tone === 'late' && styles.ageLate, tone === 'old' && styles.ageOld]} numberOfLines={1}>
+      {`⏳ ${documentText(lang).waitingFor(waitedText(ms, lang))}`}
+    </Text>
+  );
+}
+
+function OpenDocumentCard({m, lang, onFold}: {m: Message; lang: 'en' | 'ar'; onFold?: () => void}) {
+  const a = m.approval as unknown as DocumentApproval;
   const t = documentText(lang);
   const ar = lang === 'ar';
   const dir = ar ? styles.rtlText : null;
@@ -73,6 +125,10 @@ export function DocumentCard({m}: {m: Message}) {
   const [pdfBusy, setPdfBusy] = useState(false);
   const actions = docActions(a, currentSession()?.user);
   const state = docState(a, lang);
+  // Ready-made reasons for this kind of document (the panel's list; Reject only, not Hold). A chip adds its
+  // reason to the box (tapped again, takes it out); "Other" opens the keyboard to write one.
+  const quick = reasonsFor(a.doctype, lang);
+  const reasonBox = useRef<TextInput>(null);
 
   async function decide(action: DocAction) {
     if (action !== 'Approve' && !reason.trim()) return Alert.alert(t.notDone, t.needReason);
@@ -81,6 +137,8 @@ export function DocumentCard({m}: {m: Message}) {
       await decideDocument(a, action, reason);
       setRejecting(null);
       setReason('');
+      // "Waiting for me" loses it (the panel updates the card a moment later).
+      refreshPendingSoon(2500);
     } catch (e: any) {
       logError('approval', e, {doctype: a.doctype, name: a.name, action, state: a.state});
       Alert.alert(t.notDone, e.message || t.tryAgain);
@@ -150,11 +208,15 @@ export function DocumentCard({m}: {m: Message}) {
         <Ionicons name={a.vehicle ? 'car' : 'document-text'} size={16} color={BRAND.accent} />
         <Text style={[styles.title, dir]}>{docTitle(a, lang)}</Text>
         <Text style={[styles.badge, state.tone === 'ok' && styles.ok, state.tone === 'no' && styles.no]}>{state.label}</Text>
+        {onFold ? <FoldButton onPress={onFold} label={t.fold} /> : null}
       </View>
-      <Text style={[styles.ref, dir]}>
-        {a.name}
-        {a.date ? ` · ${day(a.date)}` : ''}
-      </Text>
+      <View style={styles.refRow}>
+        <Text style={[styles.ref, dir]}>
+          {a.name}
+          {a.date ? ` · ${day(a.date)}` : ''}
+        </Text>
+        {docWaiting(a) ? <WaitingAge a={a} posted={m.createdAt} lang={lang} /> : null}
+      </View>
       {docFace(a, lang).map(([label, value, red]) => (
         <View key={label} style={styles.row}>
           <Text style={[styles.label, dir]}>{label}</Text>
@@ -181,14 +243,36 @@ export function DocumentCard({m}: {m: Message}) {
         <ActivityIndicator color={BRAND.accent} style={styles.busy} />
       ) : rejecting ? (
         <View>
+          {rejecting !== 'Hold' && quick.length ? (
+            <View style={styles.reasons} accessibilityLabel={t.quickReasons}>
+              {quick.map(r => {
+                const on = hasReason(reason, r.text);
+                return (
+                  <Pressable
+                    key={r.text}
+                    style={[styles.reasonChip, on && styles.reasonOn]}
+                    onPress={() => setReason(was => toggleReason(was, r.text))}
+                    accessibilityRole="button"
+                    accessibilityState={{selected: on}}>
+                    <Text style={[styles.reasonText, dir]}>{r.label}</Text>
+                  </Pressable>
+                );
+              })}
+              <Pressable style={styles.reasonChip} onPress={() => reasonBox.current?.focus()} accessibilityRole="button">
+                <Text style={[styles.reasonText, dir]}>{t.otherReason}</Text>
+              </Pressable>
+            </View>
+          ) : null}
           <TextInput
+            ref={reasonBox}
             style={[styles.input, dir]}
             placeholder={rejecting === 'Hold' ? t.holdPlaceholder : t.reasonPlaceholder}
             value={reason}
             onChangeText={setReason}
             multiline
             maxLength={1000}
-            autoFocus
+            // With ready-made reasons the keyboard waits until the box is tapped: a chip may be all it takes.
+            autoFocus={rejecting === 'Hold' || !quick.length}
           />
           {rejecting === 'CEO Reject' ? <Text style={[styles.hint, dir]}>{t.rejectApprovedHint}</Text> : null}
           <View style={styles.actions}>
@@ -725,7 +809,15 @@ const styles = StyleSheet.create({
   badge: {fontSize: 11, color: BRAND.sub, backgroundColor: BRAND.bg, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden'},
   ok: {color: '#067647', backgroundColor: '#dcfae6'},
   no: {color: BRAND.danger, backgroundColor: '#fee4e2'},
-  ref: {color: BRAND.muted, fontSize: 12, marginTop: 2, marginBottom: 4},
+  ref: {flex: 1, color: BRAND.muted, fontSize: 12},
+  refRow: {flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2, marginBottom: 4},
+  age: {fontSize: 11, color: BRAND.sub, fontWeight: '600'},
+  ageLate: {color: '#b45309'},
+  ageOld: {color: BRAND.danger},
+  reasons: {flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10},
+  reasonChip: {borderWidth: 1, borderColor: BRAND.line, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: BRAND.bg},
+  reasonOn: {borderColor: BRAND.danger, backgroundColor: '#fee4e2'},
+  reasonText: {color: BRAND.text, fontSize: 12},
   row: {flexDirection: 'row', gap: 8, marginTop: 4},
   label: {color: BRAND.muted, width: 96, fontSize: 13},
   itemLabel: {color: BRAND.muted, width: 96, fontSize: 12},

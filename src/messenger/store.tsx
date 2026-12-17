@@ -1,4 +1,5 @@
 import {setErrorReportUrl} from './errorLog';
+import {refreshPendingSoon, setPendingSource} from './waiting';
 import React, {
   createContext,
   useCallback,
@@ -400,6 +401,8 @@ export function createMessenger(me: string, render: () => void) {
 
   // ---------- incoming ----------
   function onMessage(m: Message) {
+    // An approval card came or changed (someone decided it): "Waiting for me" reads again soon.
+    if ((m.approval as {kind?: unknown} | null | undefined)?.kind === 'document') refreshPendingSoon();
     const c = convs.get(m.conversationId);
     if (!c) return refreshConv(m.conversationId);
     if (hidden.has(m.id)) return;
@@ -1316,6 +1319,8 @@ export function createMessenger(me: string, render: () => void) {
       };
       state.androidApp = boot.androidApp ?? null;
       setErrorReportUrl(boot.errorReport);
+      // "Waiting for me" and the ready-made Reject reasons (an older panel sends neither).
+      setPendingSource(boot.pendingApprovals, boot.rejectReasons);
       setCompanyStickers(boot.companyStickers);
       people.set(me, {...boot.me});
       const seen = new Set<string>();
@@ -2594,6 +2599,7 @@ export function createMessenger(me: string, render: () => void) {
   });
   function stop() {
     closed = true;
+    setPendingSource(null);
     netinfo();
     clearInterval(reconcile);
     clearInterval(linkTimer);

@@ -37,6 +37,8 @@ export type DocumentApproval = {
     | 'Salary Change';
   name: string;
   state: string;
+  // ERP's last change (Riyadh time): when a card's step started, if its history doesn't say.
+  modified?: string | null;
   company?: string | null;
   date?: string | null;
   currency?: string | null;
@@ -190,6 +192,13 @@ const T = {
     confirm: (name: string) => `Approve ${name}?`, confirmBody: 'ERP records the approval under your name.',
     notDone: 'Not done', tryAgain: 'Try again.',
     pdfFailed: "The PDF didn't open. Try again.",
+    // How long a card has waited ("Waiting 5h"), a decided card folded to one line, ready-made reasons.
+    waitingFor: (age: string) => `Waiting ${age}`,
+    units: {m: 'm', h: 'h', d: 'd'},
+    tapToOpen: 'Tap to open the card',
+    fold: 'Fold the card',
+    quickReasons: 'Quick reasons',
+    otherReason: 'Other…',
   },
   ar: {
     titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة', 'Materials Service General Request Form': 'طلب مركبة', 'Credit Note Request - Sales Return': 'طلب إشعار دائن', 'Material Request': 'طلب مواد', 'DM Letters': 'خطاب', 'DM Official Memo': 'تعميم رسمي', 'Salary Change': 'تعديل راتب'} as Record<string, string>,
@@ -277,6 +286,12 @@ const T = {
     confirm: (name: string) => `الموافقة على ${name}؟`, confirmBody: 'يسجّل ERP الموافقة باسمك.',
     notDone: 'لم يتم', tryAgain: 'حاول مرة أخرى.',
     pdfFailed: 'لم يُفتح ملف PDF. حاول مرة أخرى.',
+    waitingFor: (age: string) => `ينتظر منذ ${age}`,
+    units: {m: 'د', h: 'س', d: 'ي'},
+    tapToOpen: 'اضغط لفتح البطاقة',
+    fold: 'طي البطاقة',
+    quickReasons: 'أسباب جاهزة',
+    otherReason: 'سبب آخر…',
   },
 };
 export const documentText = (lang: Lang = 'en') => T[lang];
@@ -839,4 +854,86 @@ export async function decideDocument(a: Pick<DocumentApproval, 'doctype' | 'name
   } catch (error: any) {
     throw withStatus(error.message, error.status ?? 0);
   }
+}
+
+// ---- waiting and decided cards ----
+// The steps a card waits at (the panel's lib/approvals/cards.ts WAITING): it shows how long it has waited.
+// Once decided (approved, rejected, sent back, cancelled) it folds to one line in the chat; a tap opens it.
+// Anything else (On hold, Under review, Ready for Approval) stays open as it is.
+export const WAITING_STATES = [
+  'Pending Check', 'Pending Division Approval', 'Pending CEO Approval', 'Pending First Approval',
+  'Pending Final Approval', 'Pending Approval by CEO', 'Pending', 'Pending Approval',
+];
+export const DECIDED_STATES = ['Approved', 'Rejected', 'Sent Back by CEO', 'cancelled', 'Cancelled'];
+export const docWaiting = (a: Pick<DocumentApproval, 'state'>) => WAITING_STATES.includes(a.state);
+export const docDecided = (a: Pick<DocumentApproval, 'state'>) => DECIDED_STATES.includes(a.state);
+
+// ERP's datetimes are Riyadh wall-clock time with no zone ("2026-12-17 10:05:33.123456"; Riyadh is UTC+3 all year).
+export function erpDate(value?: string | null): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(value || '');
+  if (!m) return null;
+  const ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) - 3 * 3_600_000;
+  return Number.isFinite(ms) ? new Date(ms) : null;
+}
+// When the document reached the step it waits at (as the panel's lib/approvals/waiting.ts): the latest
+// entry of its history when that is the move to this step or the CEO's send back; a document never moved
+// since "Created" waits since then; otherwise its last change in ERP; else when the card was posted.
+export function docWaitingSince(
+  a: Pick<DocumentApproval, 'state' | 'history'> & {modified?: string | null},
+  posted?: string | null,
+  now = new Date(),
+): Date | null {
+  const history = a.history || [];
+  const last = history[history.length - 1];
+  let since: Date | null = null;
+  if (last && (last.state === a.state || last.state === 'Sent Back by CEO' || history.length === 1)) since = erpDate(last.at);
+  if (!since) since = erpDate(a.modified);
+  if (!since && posted) {
+    const t = Date.parse(posted);
+    since = Number.isFinite(t) ? new Date(t) : null;
+  }
+  if (!since) return null;
+  return since.getTime() > now.getTime() ? now : since;
+}
+// "45m", "5h", "1d 3h" (Arabic: "5 س").
+export function waitedText(ms: number, lang: Lang = 'en') {
+  const u = T[lang].units;
+  const unit = (n: number, x: string) => (lang === 'ar' ? `${n} ${x}` : `${n}${x}`);
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes < 60) return unit(minutes, u.m);
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return unit(hours, u.h);
+  const days = Math.floor(hours / 24);
+  return hours % 24 ? `${unit(days, u.d)} ${unit(hours % 24, u.h)}` : unit(days, u.d);
+}
+// How urgent the wait looks: over 4 hours (a reminder has gone), over a day.
+export const waitTone = (ms: number): 'fresh' | 'late' | 'old' => (ms >= 24 * 3_600_000 ? 'old' : ms >= 4 * 3_600_000 ? 'late' : 'fresh');
+
+// Who decided, and when, for the folded line.
+export function docDecision(a: DocumentApproval): {who: string; at: string} | null {
+  const ap = a.approvals || {};
+  const pick = (p?: {name: string} | null, at?: string | null) => (p ? {who: p.name, at: when(at)} : null);
+  const found =
+    a.state === 'Approved'
+      ? pick(ap.ceo, ap.ceoOn) || pick(ap.division, ap.divisionOn) || pick(ap.checked, ap.checkedOn)
+      : a.state === 'Rejected'
+      ? pick(ap.rejected, ap.rejectedOn)
+      : a.state === 'Sent Back by CEO'
+      ? pick(ap.sentBack, ap.sentBackOn)
+      : null;
+  if (found) return found;
+  const last = (a.history || [])[(a.history || []).length - 1];
+  return last?.by?.name ? {who: last.by.name, at: when(last.at)} : null;
+}
+// The folded card's second line: party (or plate, or request) · amount · who · when.
+export function docFoldLine(a: DocumentApproval, lang: Lang = 'en') {
+  const t = T[lang];
+  const party = a.vehicle
+    ? a.vehicle.plate
+    : a.partyName || [a.request?.type, a.request?.subject].filter(Boolean).join(' · ');
+  const quiet = !!t.requestLabels[a.doctype]?.noAmount || a.doctype === 'Material Request' || a.doctype === 'Salary Change';
+  const net = (a.netTotal ?? 0) > 0 ? a.netTotal! : a.total;
+  const amount = !quiet && net ? money(net, a.currency) : '';
+  const decision = docDecision(a);
+  return [party, amount, decision && [decision.who, decision.at].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
 }
