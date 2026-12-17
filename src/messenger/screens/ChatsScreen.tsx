@@ -66,6 +66,7 @@ import {useCallHistory} from '../callHistory';
 import {CallsList} from './CallsList';
 import {NowPlaying} from '../components/NowPlaying';
 import {useStatusPill} from '../components/StatusPill';
+import {askCallCheck} from '../callCheck';
 import {Highlight} from '../components/Highlight';
 import {
   findRanges,
@@ -334,6 +335,50 @@ export function ChatsScreen({
 
   // The staff status pill (Lunch, Break, Prayer, Market, Collection out/in) in the top bar.
   const status = useStatusPill(messenger.state.ready);
+
+  // Something in the call check is off (notifications, full-screen calls, background…): say so
+  // and offer the page. callCheck.ts keeps it to two popups a day apart, since some phones
+  // misreport a setting that is on. Asked once Messenger is ready and on coming back to the app;
+  // only while this list is on screen and the app is in front (not over a permission dialog).
+  useEffect(() => {
+    if (!messenger.state.ready) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const ask = () => {
+      if (navigation.isFocused?.() === false || AppState.currentState !== 'active') return;
+      void askCallCheck(
+        titles =>
+          new Promise<void>(resolve =>
+            Alert.alert(
+              t('cc.prompt.title'),
+              t('cc.prompt.body', {items: titles.join(', ')}),
+              [
+                {text: t('cc.prompt.later'), style: 'cancel', onPress: () => resolve()},
+                {
+                  text: t('cc.prompt.open'),
+                  onPress: () => {
+                    resolve();
+                    navigation.navigate('Diagnostics');
+                  },
+                },
+              ],
+              {cancelable: true, onDismiss: () => resolve()},
+            ),
+          ),
+      );
+    };
+    const soon = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(ask, 6000);
+    };
+    soon();
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') soon();
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      sub.remove();
+    };
+  }, [messenger.state.ready, navigation]);
   const {ready, error} = messenger.state;
   if (!ready)
     return (
