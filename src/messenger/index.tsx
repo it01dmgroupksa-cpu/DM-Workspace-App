@@ -23,6 +23,7 @@ import {SignInScreen} from './screens/SignInScreen';
 import {DiagnosticsScreen} from './screens/DiagnosticsScreen';
 import {installErrorReporting} from './telemetry';
 import {logError, startErrorLog} from './errorLog';
+import {startDeviceHealth} from './deviceHealth';
 import {warmChatStore} from './outbox';
 import {attachVoice} from './voice';
 import {dirStyle, isRTL} from './i18n';
@@ -32,6 +33,8 @@ installErrorReporting();
 startErrorLog();
 // Builds with Messenger's own store (kvStore.ts): opened now, so the first chat reads don't wait.
 warmChatStore();
+// Builds with DmDiagnostics: why the last run ended (a crash, "not responding"), a little after the start.
+setTimeout(startDeviceHealth, 5000);
 
 export {navigationRef, navigationReady} from './navigation';
 export {messengerStart, startPlace, watchPlace, type Place} from './entry';

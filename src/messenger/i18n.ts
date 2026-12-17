@@ -829,6 +829,10 @@ const S = {
     'Restricted: the phone may hold calls back while the app is closed.',
     'مقيّد: قد يؤخّر الهاتف المكالمات والتطبيق مغلق.',
   ],
+  'diag.background.restricted': [
+    'Restricted in battery settings: the phone stops the app in the background, so calls and messages wait until you open it.',
+    'مقيّد في إعدادات البطارية: يوقف الهاتف التطبيق في الخلفية، فتنتظر المكالمات والرسائل حتى تفتحه.',
+  ],
   'diag.microphone': ['Microphone', 'الميكروفون'],
   'diag.microphone.on': ['Allowed: the other side can hear you.', 'مسموح: يمكن للطرف الآخر سماعك.'],
   'diag.microphone.off': [

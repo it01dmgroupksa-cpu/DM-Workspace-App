@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import {DeviceEventEmitter, NativeModules, Platform} from 'react-native';
 import {callKit} from './callKit';
+import {batteryOk, batteryStatus, openBatterySettings} from './deviceHealth';
 
 // Android's calling features, from DmCallsModule.kt: the ongoing-call service (so a call
 // keeps its microphone and camera with the screen locked), Telecom (headset, car and
@@ -70,6 +71,8 @@ export type Diagnostics = {
   microphone: boolean;
   camera: boolean;
   battery: boolean;
+  // Builds with DmDiagnostics (deviceHealth.ts): "Restricted" in the app's battery settings.
+  batteryRestricted?: boolean;
   ringer: 'normal' | 'vibrate' | 'silent';
   ringVolume: number;
   ringVolumeMax: number;
@@ -269,23 +272,35 @@ export const nativeCalls = {
       /* kept: dropped after 7 days anyway */
     }
   },
+  // Builds with DmDiagnostics (deviceHealth.ts) also know "Restricted", and open the exact screen.
   batteryExempt: async () => {
+    const status = batteryStatus();
+    if (status) return batteryOk(status);
     try {
       return native ? await native.batteryExempt() : true;
     } catch {
       return true; // can't tell: don't nag
     }
   },
-  requestBatteryExemption: () => safely(n => n.requestBatteryExemption()),
+  requestBatteryExemption: () => {
+    if (openBatterySettings() === null) safely(n => n.requestBatteryExemption());
+  },
   // The call check. null where there is no native side (iPhone, or an old build).
   diagnostics: async (): Promise<Diagnostics | null> => {
     try {
-      return native?.diagnostics ? await native.diagnostics() : null;
+      const d = native?.diagnostics ? await native.diagnostics() : null;
+      const status = d && batteryStatus();
+      return d && status
+        ? {...d, battery: batteryOk(status), batteryRestricted: status.restricted}
+        : d;
     } catch {
       return null;
     }
   },
-  fix: (kind: string) => safely(n => n.fix(kind)),
+  fix: (kind: string) => {
+    if (kind === 'battery' && openBatterySettings() !== null) return;
+    safely(n => n.fix(kind));
+  },
   testRingtone: (on: boolean) => safely(n => n.testRingtone(on)),
   testCallScreen: () => safely(n => n.testCallScreen()),
   // Forward to WhatsApp (whatsapp.ts). Missing from an app built before it (the update
