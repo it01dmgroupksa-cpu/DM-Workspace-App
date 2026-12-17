@@ -24,6 +24,11 @@ import {
   setLiveMessenger,
   startNotificationActions,
 } from './notificationActions';
+import {
+  setupStatusNotifications,
+  startStatusNotifications,
+  statusPresentation,
+} from './statusNotifications';
 import {nativeCalls} from './nativeCalls';
 import {callKit, type CallKitAction} from './callKit';
 import {takeCallKitActions, takeCallLinks} from './callEntry';
@@ -51,6 +56,9 @@ const handled = new Set<string>();
 Notifications.setNotificationHandler({
   handleNotification: async n => {
     const data: any = n.request.content.data || {};
+    // Automatic status: the notices show without a sound, the silent pushes not at all.
+    const status = statusPresentation(data);
+    if (status) return status;
     // "Reply not sent" always shows, even in the open app.
     if (data.type === 'reply-notice')
       return {
@@ -104,6 +112,8 @@ function knownUnread(messenger: Messenger) {
 
 // Reply and Mark as read on message notifications, from the app's first moments.
 startNotificationActions();
+// The automatic status's buttons (Not right, Work errand…) and silent pushes, likewise.
+startStatusNotifications();
 
 async function setup() {
   if (Platform.OS === 'android') {
@@ -152,6 +162,8 @@ async function setup() {
       options: {opensAppToForeground: true},
     },
   ]);
+  // The quiet "status" channel and the status notices' buttons (never throws).
+  await setupStatusNotifications();
 }
 
 // Push needs a real phone and the Expo project id (see MESSENGER.md); without them the
