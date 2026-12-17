@@ -313,12 +313,38 @@ export const deliveryPdfUrl = (name: string) =>
 export const invoicePdfUrl = (name: string) =>
   withSid(`${ERP_ORIGIN}/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Invoice&name=${encodeURIComponent(name)}&no_letterhead=0`);
 
+// ---- Assign a driver (warehouse card, DM vehicle with no driver yet) ---------------------------------
+// The driver is set on the submitted delivery note in ERP as the person pressing (ERP checks they may
+// change delivery notes); ERP then posts the driver card in that driver's transport group.
+export type DriverOption = {name: string; fullName: string};
+export const needsDriver = (a: DeliveryCardData) =>
+  a.card === 'warehouse' && a.deliveryBy === 'DM Vehicle' && !a.driver?.name && a.state !== 'Cancelled' && a.docstatus === 1;
+// Only drivers linked to an employee: the others have no Messenger account, so no group to post to.
+export async function listDrivers(): Promise<DriverOption[]> {
+  const r = await erpCall(
+    'frappe.client.get_list',
+    {doctype: 'Driver', fields: ['name', 'full_name'], filters: [['status', '=', 'Active'], ['employee', 'is', 'set']], order_by: 'full_name asc', limit_page_length: 500},
+    currentSession()?.sid,
+  );
+  return ((r.message || []) as {name: string; full_name?: string}[]).map(d => ({name: d.name, fullName: d.full_name || d.name}));
+}
+export async function assignDriver(deliveryNote: string, driver: DriverOption) {
+  await erpCall(
+    'frappe.client.set_value',
+    {doctype: 'Delivery Note', name: deliveryNote, fieldname: {driver: driver.name, driver_name: driver.fullName}},
+    currentSession()?.sid,
+  );
+}
+
 // ---- What the card says ----------------------------------------------------------------------------
+// The invoice is on the card only when the customer pays at the warehouse (payment terms "Cash in
+// Warehouse"); a credit note's card shows none. Changing the terms in ERP re-posts the card.
+export const cashInWarehouse = (terms?: string | null) => /^\s*cash in warehouse\s*$/i.test(terms || '');
 export function invoiceLine(a: DeliveryCardData): {text: string; warn: boolean} | null {
+  if (!cashInWarehouse(a.payment?.terms)) return null;
   const inv = (a.invoices || []).find(i => i.submitted) || (a.invoices || [])[0];
   if (inv) return {text: `Invoice ${inv.name} · ${inv.status || (inv.submitted ? 'Submitted' : 'Draft')}`, warn: !inv.submitted};
-  if ((a.payment?.mode || '').toLowerCase() === 'cash') return {text: 'Cash: invoice not made yet. Collect the invoice before the goods leave.', warn: true};
-  return null;
+  return {text: 'Cash in warehouse: invoice not made yet. Collect the invoice before the goods leave.', warn: true};
 }
 export const proofOf = (a: DeliveryCardData, kind: ProofKind) => [...(a.proofs || [])].reverse().find(p => p.kind === kind);
 export const tel = (n?: string | null) => (n ? `tel:${n.replace(/[^\d+]/g, '')}` : '');
