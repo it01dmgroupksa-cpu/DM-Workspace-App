@@ -54,6 +54,8 @@ const STATE_KEY: Record<StaffState, StringKey> = {
   collection: 'st.collection',
   market_prayer: 'st.prayer',
   collection_prayer: 'st.prayer',
+  market_lunch: 'st.lunch',
+  collection_lunch: 'st.lunch',
 };
 const OFFICE_DOT = '#47cd89';
 
@@ -127,7 +129,8 @@ export function useStatusPill(enabled: boolean) {
   const look = lookOf(state);
   const back = BACK[state];
   const since = status.since ? time(status.since) : '';
-  const stateName = t(STATE_KEY[state]);
+  // A state this app doesn't know yet (a newer panel) shows as "In office" rather than crashing.
+  const stateName = t(STATE_KEY[state] ?? 'st.in.office');
   const pillText = look ? `${stateName} · ${since}` : stateName;
   const others = status.allowed.filter(a => a !== back);
   const work: StaffAction | null = status.allowed.includes('market_out')
@@ -174,7 +177,7 @@ export function useStatusPill(enabled: boolean) {
           </Text>
           {status.workSince ? (
             <Text style={[styles.stripSub, {color: look.fg}]} numberOfLines={1}>
-              {t('st.from.work', {state: t(state === 'market_prayer' ? 'st.market' : 'st.collection'), time: time(status.workSince)})}
+              {t('st.from.work', {state: t(state.startsWith('market_') ? 'st.market' : 'st.collection'), time: time(status.workSince)})}
             </Text>
           ) : null}
         </View>

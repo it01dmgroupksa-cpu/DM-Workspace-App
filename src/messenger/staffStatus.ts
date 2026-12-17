@@ -7,7 +7,8 @@ import type {MessageLocation} from './types';
 // The staff status pill in the chat-list top bar (panel lib/messenger/staff-status.ts, 2026-12-17).
 // Lunch, Break and Prayer out/in for everyone; Market out / Office in for salesmen; Collection out /
 // Office in for the collection team. The panel decides what is allowed (its `allowed` list) and keeps
-// the order: nobody can go out twice, and from the market only Prayer out and Office in work.
+// the order: nobody can go out twice, and from the market (or collection) only Lunch out, Prayer out
+// and Office in work.
 // Each tap carries where the phone is. The activity groups and ERP get it after the undo window.
 
 export type StaffAction =
@@ -28,7 +29,10 @@ export type StaffState =
   | 'market'
   | 'collection'
   | 'market_prayer'
-  | 'collection_prayer';
+  | 'collection_prayer'
+  // Lunch out from the market / collection (panel 2026-12-17); Lunch in goes back to the market.
+  | 'market_lunch'
+  | 'collection_lunch';
 export type StaffStatus = {
   state: StaffState;
   since: string | null;
@@ -49,6 +53,8 @@ export const BACK: Record<StaffState, StaffAction | null> = {
   collection: 'office_in',
   market_prayer: 'prayer_in',
   collection_prayer: 'prayer_in',
+  market_lunch: 'lunch_in',
+  collection_lunch: 'lunch_in',
 };
 
 export type Look = {bg: string; fg: string; dot: string};
@@ -60,10 +66,11 @@ export const LOOK: Record<'lunch' | 'break' | 'prayer' | 'market' | 'collection'
   market: {bg: '#dce6fd', fg: '#163da4', dot: '#2f6cf6'},
   collection: {bg: '#d1fadf', fg: '#05603a', dot: '#17b26a'},
 };
+// Prayer or lunch taken from the market / collection looks like prayer or lunch.
 export const lookOf = (state: StaffState): Look | null =>
   state === 'office'
     ? null
-    : LOOK[state.endsWith('_prayer') ? 'prayer' : (state as keyof typeof LOOK)];
+    : LOOK[state.endsWith('_prayer') ? 'prayer' : state.endsWith('_lunch') ? 'lunch' : (state as keyof typeof LOOK)] ?? null;
 
 // How long Undo stays on screen; the panel allows it for 60 seconds.
 export const UNDO_MS = 6000;

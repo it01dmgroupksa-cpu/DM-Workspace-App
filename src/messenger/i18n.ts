@@ -1361,7 +1361,7 @@ const S = {
   'st.market.sub.name': ['Visiting customers · goes to {name}', 'زيارة العملاء · تصل إلى {name}'],
   'st.collection.sub': ['Collecting payments · goes to Awad', 'تحصيل المدفوعات · تصل إلى عوض'],
   'st.out.since': ['Out since {time}.', 'خارج منذ {time}.'],
-  'st.from.market.note': ['Or step out for prayer:', 'أو اخرج للصلاة:'],
+  'st.from.market.note': ['Or step out for:', 'أو اخرج من أجل:'],
   'st.only.back': ['Only this button works until you are back.', 'يعمل هذا الزر فقط حتى تعود.'],
   'st.tapped': ['{action} · {time}', '{action} · {time}'],
   'st.location.saved': ['location saved', 'تم حفظ الموقع'],
