@@ -23,12 +23,15 @@ import {SignInScreen} from './screens/SignInScreen';
 import {DiagnosticsScreen} from './screens/DiagnosticsScreen';
 import {installErrorReporting} from './telemetry';
 import {logError, startErrorLog} from './errorLog';
+import {warmChatStore} from './outbox';
 import {attachVoice} from './voice';
 import {dirStyle, isRTL} from './i18n';
 
 // JavaScript errors reach Crashlytics alongside native crashes (telemetry.ts).
 installErrorReporting();
 startErrorLog();
+// Builds with Messenger's own store (kvStore.ts): opened now, so the first chat reads don't wait.
+warmChatStore();
 
 export {navigationRef, navigationReady} from './navigation';
 export {messengerStart, startPlace, watchPlace, type Place} from './entry';
