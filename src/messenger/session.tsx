@@ -65,6 +65,26 @@ export function sessionReady(timeoutMs = 10_000): Promise<Session | null> {
 // reason to sign out: the server still ends a session it no longer accepts.
 export const expired = (s: Session, now = Date.now()) =>
   now - s.signedInAt > SESSION_DAYS * 86_400_000;
+// Background code started by the OS without the app's screens (an Android background task
+// runs index.js but never mounts ChatSessionProvider) reads the saved session itself, the
+// same way the provider does. Null when no one is signed in or the month is up.
+export async function loadSavedSession(): Promise<Session | null> {
+  if (known) return current;
+  let saved: Session | null = null;
+  try {
+    const raw = await SecureStore.getItemAsync(KEY, STORE);
+    saved = raw ? JSON.parse(raw) : null;
+  } catch {
+    saved = null;
+  }
+  // The provider may have read it meanwhile: its answer wins.
+  if (known) return current;
+  if (!saved?.sid || !saved.user || !saved.signedInAt || expired(saved)) return null;
+  current = saved;
+  known = true;
+  [...whenKnown].forEach(done => done());
+  return current;
+}
 // Push unregistering and the like, while the session can still make requests.
 export function onBeforeSignOut(fn: (wipe: boolean) => Promise<void>) {
   beforeSignOut.add(fn);

@@ -1,7 +1,10 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {AppState} from 'react-native';
 import {relay} from './api';
+import {applyAutoView, flushAutoQueue, setAutoConsent} from './autoStatus';
+import type {AutoView} from './autoStatus';
 import {currentFix} from './location';
+import {onStatusChanged} from './statusNotifications';
 import type {MessageLocation} from './types';
 
 // The staff status pill in the chat-list top bar (panel lib/messenger/staff-status.ts, 2026-12-17).
@@ -10,6 +13,8 @@ import type {MessageLocation} from './types';
 // the order: nobody can go out twice, and from the market (or collection) only Lunch out, Prayer out
 // and Office in work.
 // Each tap carries where the phone is. The activity groups and ERP get it after the undo window.
+// Automatic status (2026-12-17): between check-in and check-out the phone reports office/home zone
+// crossings and the panel sets the status itself; the phone never decides one (autoStatus.ts).
 
 export type StaffAction =
   | 'lunch_out'
@@ -30,9 +35,10 @@ export type StaffState =
   | 'collection'
   | 'market_prayer'
   | 'collection_prayer'
-  // Lunch out from the market / collection (panel 2026-12-17); Lunch in goes back to the market.
+  // Lunch taken from the market or collection: looks like lunch, Lunch in returns to the work.
   | 'market_lunch'
   | 'collection_lunch';
+export type AutoReason = 'left_office' | 'reached_office' | 'home_lunch' | 'left_home' | 'corrected';
 export type StaffStatus = {
   state: StaffState;
   since: string | null;
@@ -41,6 +47,10 @@ export type StaffStatus = {
   allowed: StaffAction[];
   reportsTo: string | null;
   last: {id: string; action: StaffAction; at: string; undoUntil: string} | null;
+  // The latest change today was automatic (and not taken back): the pill offers "Not right".
+  lastAuto?: {batchId: string; action: StaffAction; at: string; reason: AutoReason | null} | null;
+  // Missing on an older panel; {available:false} where automatic status isn't offered.
+  auto?: AutoView;
 };
 
 // The one action that brings someone back (the strip's button and the sheet's big button).
@@ -70,7 +80,23 @@ export const LOOK: Record<'lunch' | 'break' | 'prayer' | 'market' | 'collection'
 export const lookOf = (state: StaffState): Look | null =>
   state === 'office'
     ? null
-    : LOOK[state.endsWith('_prayer') ? 'prayer' : state.endsWith('_lunch') ? 'lunch' : (state as keyof typeof LOOK)] ?? null;
+    : LOOK[
+        state.endsWith('_prayer') ? 'prayer' : state.endsWith('_lunch') ? 'lunch' : (state as keyof typeof LOOK)
+      ] ?? null;
+// The work someone is out on under a prayer or lunch ('market_lunch' -> 'market'), else null.
+export const workOf = (state: StaffState): 'market' | 'collection' | null =>
+  state.startsWith('market') ? 'market' : state.startsWith('collection') ? 'collection' : null;
+
+// Geofencing follows what the panel said (on, off, which zones). Fire and forget: a phone without
+// the native module, or a failing call, must never break the pill.
+function syncAuto(status: StaffStatus | null | undefined) {
+  if (!status) return;
+  try {
+    Promise.resolve(applyAutoView(status.auto)).catch(() => {});
+  } catch {
+    // Older build: nothing to start.
+  }
+}
 
 // How long Undo stays on screen; the panel allows it for 60 seconds.
 export const UNDO_MS = 6000;
@@ -107,37 +133,87 @@ export function useStaffStatus(enabled: boolean) {
     },
     [],
   );
+  // Every answer from the panel carries the whole status: show it and match geofencing to it.
+  const take = useCallback((next: StaffStatus | null | undefined) => {
+    if (!next) return next;
+    if (alive.current) setStatus(next);
+    syncAuto(next);
+    return next;
+  }, []);
   const refresh = useCallback(async () => {
     try {
       const {status: next} = await relay<{status: StaffStatus}>('status.get', {});
-      if (alive.current) setStatus(next);
+      take(next);
     } catch {
-      // Offline, or an older ERP relay: keep what we had.
+      // Offline, an older ERP relay, or Back Office staff (403): keep what we had.
     }
-  }, []);
+  }, [take]);
+  // Back in front: zone crossings saved while offline go first, so the read after shows them.
+  const resume = useCallback(async () => {
+    try {
+      take(await flushAutoQueue());
+    } catch {
+      // Still offline: they stay queued.
+    }
+    await refresh();
+  }, [refresh, take]);
   useEffect(() => {
     if (!enabled) return;
     refresh();
-    const sub = AppState.addEventListener('change', s => s === 'active' && refresh());
+    const sub = AppState.addEventListener('change', s => s === 'active' && resume());
     // The day rolls over and reminders bring people back: read again now and then.
     const every = setInterval(refresh, 5 * 60_000);
+    // A status push or a notification button changed it: read it again (or take the one sent).
+    const off = onStatusChanged(next => (next ? take(next) : refresh()));
     return () => {
       sub.remove();
       clearInterval(every);
+      off();
     };
-  }, [enabled, refresh]);
-  const tap = useCallback(async (action: StaffAction, location?: MessageLocation) => {
-    const {status: next} = await relay<{status: StaffStatus}>('status.tap', {
-      action,
-      ...(location ? {location} : {}),
-    });
-    if (alive.current) setStatus(next);
-    return next;
-  }, []);
-  const undo = useCallback(async (tapId: string) => {
-    const {status: next} = await relay<{status: StaffStatus}>('status.undo', {tapId});
-    if (alive.current) setStatus(next);
-    return next;
-  }, []);
-  return {status, refresh, tap, undo};
+  }, [enabled, refresh, resume, take]);
+  const tap = useCallback(
+    async (action: StaffAction, location?: MessageLocation) => {
+      const {status: next} = await relay<{status: StaffStatus}>('status.tap', {
+        action,
+        ...(location ? {location} : {}),
+      });
+      return take(next) as StaffStatus;
+    },
+    [take],
+  );
+  const undo = useCallback(
+    async (tapId: string) => {
+      const {status: next} = await relay<{status: StaffStatus}>('status.undo', {tapId});
+      return take(next) as StaffStatus;
+    },
+    [take],
+  );
+  // "Not right" on an automatic change: the panel takes it back or corrects it.
+  const reject = useCallback(
+    async (batchId: string) => {
+      const {status: next} = await relay<{status: StaffStatus}>('status.reject', {batchId});
+      return take(next) as StaffStatus;
+    },
+    [take],
+  );
+  // "Yes, at lunch" / "Yes, a break" keep the change; "Work errand" notes a work trip on a Break out.
+  const answer = useCallback(
+    async (batchId: string, reply: 'yes' | 'errand') => {
+      const {status: next} = await relay<{status: StaffStatus}>('status.answer', {batchId, answer: reply});
+      return take(next) as StaffStatus;
+    },
+    [take],
+  );
+  // Turns automatic status on (with the policy version the person read) or off.
+  const consent = useCallback(
+    async (accept: boolean) => {
+      const auto = status?.auto;
+      const version = auto && auto.available ? auto.consentVersion : '1';
+      const next = await setAutoConsent(accept, version);
+      if (alive.current && next) setStatus(next);
+      return next;
+    },
+    [status],
+  );
+  return {status, refresh, tap, undo, reject, answer, consent};
 }
