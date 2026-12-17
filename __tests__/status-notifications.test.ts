@@ -21,6 +21,7 @@ const mockSession: {current: any} = {current: null};
 jest.mock('../src/messenger/session', () => ({
   currentSession: () => mockSession.current,
   sessionReady: async () => mockSession.current,
+  loadSavedSession: async () => mockSession.current,
   sessionKnown: () => true,
   onBeforeSignOut: () => () => {},
 }));

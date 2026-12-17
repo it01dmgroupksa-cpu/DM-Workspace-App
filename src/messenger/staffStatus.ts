@@ -10,7 +10,8 @@ import type {MessageLocation} from './types';
 // The staff status pill in the chat-list top bar (panel lib/messenger/staff-status.ts, 2026-12-17).
 // Lunch, Break and Prayer out/in for everyone; Market out / Office in for salesmen; Collection out /
 // Office in for the collection team. The panel decides what is allowed (its `allowed` list) and keeps
-// the order: nobody can go out twice, and from the market only Prayer out and Office in work.
+// the order: nobody can go out twice, and from the market (or collection) only Lunch out, Prayer out
+// and Office in work.
 // Each tap carries where the phone is. The activity groups and ERP get it after the undo window.
 // Automatic status (2026-12-17): between check-in and check-out the phone reports office/home zone
 // crossings and the panel sets the status itself; the phone never decides one (autoStatus.ts).
@@ -75,12 +76,13 @@ export const LOOK: Record<'lunch' | 'break' | 'prayer' | 'market' | 'collection'
   market: {bg: '#dce6fd', fg: '#163da4', dot: '#2f6cf6'},
   collection: {bg: '#d1fadf', fg: '#05603a', dot: '#17b26a'},
 };
+// Prayer or lunch taken from the market / collection looks like prayer or lunch.
 export const lookOf = (state: StaffState): Look | null =>
   state === 'office'
     ? null
     : LOOK[
         state.endsWith('_prayer') ? 'prayer' : state.endsWith('_lunch') ? 'lunch' : (state as keyof typeof LOOK)
-      ];
+      ] ?? null;
 // The work someone is out on under a prayer or lunch ('market_lunch' -> 'market'), else null.
 export const workOf = (state: StaffState): 'market' | 'collection' | null =>
   state.startsWith('market') ? 'market' : state.startsWith('collection') ? 'collection' : null;

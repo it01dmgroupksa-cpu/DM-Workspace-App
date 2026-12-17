@@ -241,7 +241,8 @@ export function useStatusPill(enabled: boolean) {
   const look = lookOf(state);
   const back = BACK[state];
   const since = status.since ? time(status.since) : '';
-  const stateName = t(STATE_KEY[state]);
+  // A state this app doesn't know yet (a newer panel) shows as "In office" rather than crashing.
+  const stateName = t(STATE_KEY[state] ?? 'st.in.office');
   const pillText = look ? `${stateName} · ${since}` : stateName;
   const others = status.allowed.filter(a => a !== back);
   const auto = supported && status.auto?.available ? status.auto : null;

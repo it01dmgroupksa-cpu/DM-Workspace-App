@@ -21,7 +21,7 @@ jest.mock(
       isTaskRegisteredAsync: jest.fn().mockResolvedValue(true),
     };
   },
-  {virtual: true},
+  // The real package is installed (native prep #98), so this mocks it by its real path.
 );
 
 jest.mock('expo-location', () => ({
