@@ -53,7 +53,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Allow Durar to use Face ID to sign you in to Durar and Messenger.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Allow Durar to verify your work location for attendance, and to share your location in Messenger when you choose to.</string>
+	<string>Durar sets your status (Market, Break, Lunch, back in office) when you leave or reach an office or your home, only between your check-in and check-out. It also verifies your work location for attendance and shares your location in Messenger when you choose to.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Allow Durar to verify your work location for attendance, and to share your location in Messenger when you choose to.</string>
 	<key>NSMicrophoneUsageDescription</key>
@@ -92,6 +92,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>location</string>
 		<string>remote-notification</string>
 		<string>voip</string>
 	</array>
