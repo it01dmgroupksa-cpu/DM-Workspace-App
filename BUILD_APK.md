@@ -62,6 +62,15 @@ A bad build can be **Withdrawn** on the same page; phones are then offered the n
 Silent JavaScript updates (EAS) still work as before and need none of this; an APK is only needed
 when native code changes.
 
+## Runtime version (silent updates)
+A silent update reaches only the phones whose built-in runtime version equals app.json's.
+Android and iOS share one fixed value: `4`, from the APK and iOS build made the day it was
+set (before that Android was `2`). Raise it only when native code changes, in `app.json`,
+`android/app/src/main/res/values/strings.xml` and both iOS `Expo.plist` files;
+`__tests__/runtime-version.test.ts` checks that they agree. After a raise, phones on older APKs
+get no more silent updates from main until they install the new APK: publish it on App updates
+and press **Make required** the same day.
+
 ## Why an installer may block an APK
 - Not signed with your release key (debug-signed or unsigned): use the signed release build.
 - `versionCode` not higher than the installed version: update refused.
