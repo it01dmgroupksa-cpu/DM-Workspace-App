@@ -462,7 +462,7 @@ export default function CustomerVisitScreen({kind = 'customer'}: {kind?: 'custom
     return (
       <View style={styles.center}>
         <Text style={styles.info}>The camera is needed to take {collection ? 'collection' : 'customer'} visit photos.</Text>
-        <Pressable style={styles.primary} onPress={requestPermission}>
+        <Pressable style={styles.primary} onPress={requestPermission} testID="visit-allow-camera">
           <Text style={styles.primaryText}>Allow camera</Text>
         </Pressable>
       </View>
@@ -566,6 +566,7 @@ export default function CustomerVisitScreen({kind = 'customer'}: {kind?: 'custom
       <View style={styles.shutterBar}>
         <Pressable
           accessibilityLabel="Take photo"
+          testID="visit-shutter"
           style={[styles.shutter, (!fix || stage !== 'camera') && styles.disabled]}
           onPress={takePhoto}
           disabled={stage !== 'camera'}>

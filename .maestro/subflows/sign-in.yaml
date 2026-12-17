@@ -1,0 +1,46 @@
+# Opens the app and signs in to it (the ERP sign-in page) with the test account; ends on the
+# home screen. The account comes from -e DURAR_E2E_USER=... -e DURAR_E2E_PASSWORD=...
+# (docs/E2E.md); never write a real username or password in these files.
+appId: com.dmworkspaceapp
+---
+# Stop with a clear reason when the test account wasn't given.
+- assertTrue: "${typeof DURAR_E2E_USER == 'string' && DURAR_E2E_USER != '' && typeof DURAR_E2E_PASSWORD == 'string' && DURAR_E2E_PASSWORD != ''}"
+- launchApp:
+    appId: com.dmworkspaceapp
+    stopApp: true
+    permissions:
+      all: allow
+# The app opens on its sign-in page, or in Messenger when it was left there a short while ago.
+- extendedWaitUntil:
+    visible:
+      id: "login-.*|chats-search|messenger-signin-.*|composer-input|chat-.*|approval-.*"
+    timeout: 30000
+- runFlow: dismiss-prompts.yaml
+# Opened in Messenger: Back until the sign-in page.
+- repeat:
+    while:
+      notVisible:
+        id: login-username
+    times: 4
+    commands:
+      - back
+      - waitForAnimationToEnd
+- tapOn:
+    id: login-username
+- inputText: ${DURAR_E2E_USER}
+- tapOn:
+    id: login-password
+- inputText: ${DURAR_E2E_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: login-submit
+- extendedWaitUntil:
+    visible:
+      id: "menu-button|otp-code"
+    timeout: 45000
+# The test account must be exempt from two-factor sign-in: Maestro can't read the code.
+- assertNotVisible:
+    id: otp-code
+- runFlow: dismiss-prompts.yaml
+- assertVisible:
+    id: menu-button

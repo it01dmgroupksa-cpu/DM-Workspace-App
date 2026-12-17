@@ -66,7 +66,8 @@ export function SilentUpdateNotice({api = Updates as unknown as UpdatesApi}: {ap
             <Pressable
               accessibilityRole="button"
               onPress={() => setClosed(id)}
-              style={({pressed}) => [styles.button, pressed && styles.pressed]}>
+              style={({pressed}) => [styles.button, pressed && styles.pressed]}
+              testID="ota-ok">
               <Text style={styles.later}>{t('ota.ok')}</Text>
             </Pressable>
             <Pressable

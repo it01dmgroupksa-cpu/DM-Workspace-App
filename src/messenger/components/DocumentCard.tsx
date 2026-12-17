@@ -145,7 +145,7 @@ export function DocumentCard({m}: {m: Message}) {
     ]);
 
   return (
-    <View style={[styles.card, ar ? styles.rtl : styles.ltr]}>
+    <View style={[styles.card, ar ? styles.rtl : styles.ltr]} testID="approval-card">
       <View style={styles.head}>
         <Ionicons name={a.vehicle ? 'car' : 'document-text'} size={16} color={BRAND.accent} />
         <Text style={[styles.title, dir]}>{docTitle(a, lang)}</Text>
@@ -164,7 +164,7 @@ export function DocumentCard({m}: {m: Message}) {
 
       <View style={styles.chips}>
         {docPopups(a).map(kind => (
-          <Pressable key={kind} style={styles.chip} onPress={() => openPopup(kind)} accessibilityRole="button">
+          <Pressable key={kind} style={styles.chip} onPress={() => openPopup(kind)} accessibilityRole="button" testID={`approval-chip-${kind}`}>
             {kind === 'pdf' && pdfBusy ? (
               <ActivityIndicator size="small" color={BRAND.accent} />
             ) : (
@@ -249,10 +249,10 @@ export function DocumentCard({m}: {m: Message}) {
           </SafeAreaView>
         ) : (
           <Pressable style={styles.backdrop} onPress={() => setPopup(null)}>
-            <Pressable style={styles.sheet} onPress={() => {}}>
+            <Pressable style={styles.sheet} onPress={() => {}} testID="approval-popup">
               <View style={styles.sheetHead}>
                 <Text style={[styles.sheetTitle, dir]}>{popup ? `${t.popups[popup]} · ${a.name}` : ''}</Text>
-                <Pressable onPress={() => setPopup(null)} accessibilityLabel={t.close} hitSlop={10}>
+                <Pressable onPress={() => setPopup(null)} accessibilityLabel={t.close} hitSlop={10} testID="approval-popup-close">
                   <Ionicons name="close" size={24} color={BRAND.text} />
                 </Pressable>
               </View>

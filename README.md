@@ -34,6 +34,15 @@ npm run ios
 The iOS command must be run on macOS. Run `npm test -- --runInBand` for the Jest
 suite and `npm run lint` for lint checks.
 
+## Checks
+
+Every pull request to `main` and every push to `main` runs `.github/workflows/ci.yml`:
+`npm run typecheck`, `npx jest --ci` and `npx eslint .` (lint fails on errors; warnings are
+only listed). The secret scan (`secret-scan.yml`) runs as well.
+
+End-to-end flows for an Android phone or emulator (Maestro, run by hand, not in CI) are in
+`.maestro/`; how to run them: [docs/E2E.md](docs/E2E.md).
+
 This is one way to run your app — you can also run it directly from within Android Studio and Xcode respectively.
 
 ## Development notes

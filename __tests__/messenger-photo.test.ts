@@ -23,6 +23,7 @@ describe('photo preview before sending', () => {
     expect(EDITOR_HTML).toContain(`MAX=${MAX_SIDE}`);
     // The page's own script must parse: a broken editor would trap the photo.
     const script = EDITOR_HTML.split('<script>')[1].split('</script>')[0];
+    // eslint-disable-next-line no-new-func -- only parses the script
     expect(() => new Function(script)).not.toThrow();
   });
 });

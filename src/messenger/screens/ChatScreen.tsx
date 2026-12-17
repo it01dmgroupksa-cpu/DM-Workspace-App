@@ -1025,13 +1025,15 @@ export function ChatScreen({
               <Pressable
                 onPress={() => call(true)}
                 style={styles.hBtn}
-                accessibilityLabel={t('call.video')}>
+                accessibilityLabel={t('call.video')}
+                testID="chat-call-video">
                 <Ionicons name="videocam" size={22} color="#fff" />
               </Pressable>
               <Pressable
                 onPress={() => call(false)}
                 style={styles.hBtn}
-                accessibilityLabel={t('call.voice')}>
+                accessibilityLabel={t('call.voice')}
+                testID="chat-call-voice">
                 <Ionicons name="call" size={20} color="#fff" />
               </Pressable>
               {waveExt ? (

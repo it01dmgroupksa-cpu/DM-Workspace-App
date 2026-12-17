@@ -165,14 +165,15 @@ const HOLD = 300;
 function Ticks({state}: {state: ReturnType<typeof ticks>}) {
   if (!state) return null;
   if (state === 'pending')
-    return <Ionicons name="time-outline" size={13} color={BRAND.muted} />;
+    return <Ionicons name="time-outline" size={13} color={BRAND.muted} testID="tick-pending" />;
   if (state === 'failed')
-    return <Ionicons name="alert-circle" size={15} color={BRAND.danger} />;
+    return <Ionicons name="alert-circle" size={15} color={BRAND.danger} testID="tick-failed" />;
   return (
     <Ionicons
       name={state === 'sent' ? 'checkmark' : 'checkmark-done'}
       size={15}
       color={state === 'read' ? BRAND.read : BRAND.muted}
+      testID={`tick-${state}`}
     />
   );
 }

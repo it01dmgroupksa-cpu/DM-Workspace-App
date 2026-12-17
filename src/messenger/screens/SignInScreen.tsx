@@ -136,6 +136,7 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
             value={username}
             onChangeText={setUsername}
             placeholder={t('signin.username')}
+            testID="messenger-signin-username"
             placeholderTextColor={BRAND.muted}
             autoCapitalize="none"
             autoCorrect={false}
@@ -148,6 +149,7 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
               value={password}
               onChangeText={setPassword}
               placeholder={t('signin.password')}
+              testID="messenger-signin-password"
               placeholderTextColor={BRAND.muted}
               secureTextEntry={!show}
               textContentType="password"
@@ -169,7 +171,8 @@ export function SignInScreen({standalone}: {standalone?: boolean}) {
           <Pressable
             style={[styles.button, busy && styles.busy]}
             onPress={() => submit()}
-            disabled={busy}>
+            disabled={busy}
+            testID="messenger-signin-submit">
             {busy ? (
               <ActivityIndicator color="#fff" />
             ) : (

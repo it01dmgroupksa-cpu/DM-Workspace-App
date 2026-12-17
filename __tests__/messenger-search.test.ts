@@ -224,8 +224,7 @@ describe('searching what is saved on the phone', () => {
         }
       },
     };
-    let stale = false;
-    await searchCached(source, 'report', 50, () => (stale = read >= 2));
+    await searchCached(source, 'report', 50, () => read >= 2);
     expect(read).toBe(2);
   });
 });

@@ -1,0 +1,34 @@
+# Customer Visit Photo, up to the camera. Stops before the shutter: a photo would go to the
+# salesman's BDM and into ERP. The test account needs Customer Visit Photo in the menu (the
+# Salesman role or a Sales Person record in ERP).
+appId: com.dmworkspaceapp
+tags:
+  - sales
+---
+- runFlow: subflows/sign-in.yaml
+- tapOn:
+    id: menu-button
+# The menu shows Customer Visit Photo once ERP has said the account is a salesman.
+- scrollUntilVisible:
+    element:
+      id: menu-item-CustomerVisit
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: menu-item-CustomerVisit
+- runFlow:
+    when:
+      visible:
+        id: visit-allow-camera
+    commands:
+      - tapOn:
+          id: visit-allow-camera
+      - runFlow: subflows/allow-permission.yaml
+# The location question, if Android still asks.
+- runFlow: subflows/allow-permission.yaml
+- extendedWaitUntil:
+    visible:
+      id: visit-shutter
+    timeout: 20000
+- assertVisible:
+    id: visit-shutter

@@ -1,0 +1,35 @@
+# Open an approval card's details (Items, Details, ...) in an approval group, then close them.
+# Needs DURAR_E2E_APPROVAL_CHAT: the name of an approval group the test account is in.
+# Read only: this flow never taps Approve, Reject, Hold or Open in ERP. Give the test account
+# no approval rights in ERP, so its cards show no buttons at all.
+appId: com.dmworkspaceapp
+tags:
+  - messenger
+  - approvals
+---
+- assertTrue: "${typeof DURAR_E2E_APPROVAL_CHAT == 'string' && DURAR_E2E_APPROVAL_CHAT != ''}"
+- runFlow: subflows/open-messenger.yaml
+- runFlow:
+    file: subflows/open-chat.yaml
+    env:
+      CHAT: ${DURAR_E2E_APPROVAL_CHAT}
+# The newest card is at the bottom; older ones are further up.
+- scrollUntilVisible:
+    element:
+      id: "approval-chip-(items|details|requests|expenses|account|history|payments|receivable|cost|receipt)"
+    direction: UP
+    timeout: 60000
+    centerElement: true
+- tapOn:
+    id: "approval-chip-(items|details|requests|expenses|account|history|payments|receivable|cost|receipt)"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: approval-popup
+    timeout: 30000
+- tapOn:
+    id: approval-popup-close
+- extendedWaitUntil:
+    notVisible:
+      id: approval-popup
+    timeout: 10000
