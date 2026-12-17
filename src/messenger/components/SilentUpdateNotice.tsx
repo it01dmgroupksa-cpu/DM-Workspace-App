@@ -3,6 +3,7 @@ import {AppState, Modal, Pressable, StyleSheet, Text, View} from 'react-native';
 import * as Updates from 'expo-updates';
 import {BRAND} from '../config';
 import {dirStyle, t} from '../i18n';
+import {manifestUpdateNumber, UPDATE_NUMBER} from '../release';
 
 // When the app comes back to the screen, it checks for a new silent update at most this often.
 // expo-updates already checks on every cold start; this also catches phones that stay open for days.
@@ -40,6 +41,8 @@ export function makeUpdateChecker(api: UpdatesApi, now: () => number = Date.now)
 export function SilentUpdateNotice({api = Updates as unknown as UpdatesApi}: {api?: UpdatesApi}) {
   const {isUpdatePending, downloadedUpdate} = Updates.useUpdates();
   const id = downloadedUpdate?.updateId ?? (isUpdatePending ? 'pending' : '');
+  // Which update is waiting ("Update 43"), and which one runs now, when the updates carry their number.
+  const next = manifestUpdateNumber(downloadedUpdate);
   const [closed, setClosed] = useState('');
   const check = useRef(makeUpdateChecker(api)).current;
 
@@ -60,6 +63,13 @@ export function SilentUpdateNotice({api = Updates as unknown as UpdatesApi}: {ap
       <View style={[styles.backdrop, dirStyle()]}>
         <View style={styles.card} accessibilityViewIsModal>
           <Text style={styles.title}>{t('ota.title')}</Text>
+          {next != null ? (
+            <Text style={styles.number}>
+              {UPDATE_NUMBER != null && UPDATE_NUMBER !== next
+                ? t('ota.number.from', {n: next, current: UPDATE_NUMBER})
+                : t('ota.number', {n: next})}
+            </Text>
+          ) : null}
           <Text style={styles.body}>{t('ota.body')}</Text>
           <Text style={styles.steps}>{t('ota.steps')}</Text>
           <View style={styles.actions}>
@@ -86,6 +96,7 @@ const styles = StyleSheet.create({
   backdrop: {flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center', padding: 24},
   card: {width: '100%', maxWidth: 380, backgroundColor: BRAND.card, borderRadius: 16, padding: 20, gap: 10},
   title: {fontSize: 19, fontWeight: '700', color: BRAND.text},
+  number: {fontSize: 14, fontWeight: '600', color: BRAND.navy},
   body: {fontSize: 15, lineHeight: 21, color: BRAND.text},
   steps: {fontSize: 14, lineHeight: 21, color: '#54656f'},
   actions: {flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 6},

@@ -41,6 +41,7 @@ import { canSeeCollectionVisits, canSeeVisits } from './src/visits/visitStamp';
 import { getMyRoles, getSalesPersonOf } from './api';
 import { EmployeeProvider, EmployeeContext } from './src/context/EmployeeContext';
 import {
+  markFirstScreen,
   MessengerRoot,
   MessengerScreen,
   messengerStart,
@@ -212,6 +213,8 @@ const AppContent: React.FC = () => {
       ref={navigationRef}
       initialState={start && !employeeDetails ? messengerStart(start) : undefined}
       onReady={() => {
+        // The start-up time the panel shows: the app's first screen is up (src/messenger/diagnostics.ts).
+        markFirstScreen();
         navigationReady();
         mailNavigationReady();
       }}>
