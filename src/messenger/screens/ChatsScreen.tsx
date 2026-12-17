@@ -54,6 +54,7 @@ import {ConnectionBar} from '../components/ConnectionBar';
 import {useCallHistory} from '../callHistory';
 import {CallsList} from './CallsList';
 import {NowPlaying} from '../components/NowPlaying';
+import {useStatusPill} from '../components/StatusPill';
 import {Highlight} from '../components/Highlight';
 import {
   findRanges,
@@ -96,7 +97,7 @@ export function ChatsScreen({
   const [moreMenu, setMoreMenu] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<ChatFilter>('all');
-  // A message search on its way: "Searching…" instead of "No chats found."
+  // A message search on its way: "Searchingâ€¦" instead of "No chats found."
   const [searching, setSearching] = useState(false);
   // The panel couldn't be asked (offline, an error): the messages found are this phone's.
   const [phoneOnly, setPhoneOnly] = useState(false);
@@ -320,6 +321,8 @@ export function ChatsScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version]);
 
+  // The staff status pill (Lunch, Break, Prayer, Market, Collection out/in) in the top bar.
+  const status = useStatusPill(messenger.state.ready);
   const {ready, error} = messenger.state;
   if (!ready)
     return (
@@ -486,8 +489,9 @@ export function ChatsScreen({
           }
           accessibilityRole="header"
           accessibilityHint={t('scrolls.top')}>
-          <Text style={styles.heading}>{archived ? t('archived') : t('app.name')}</Text>
+          <Text style={styles.heading} numberOfLines={1}>{archived ? t('archived') : t('app.name')}</Text>
         </Pressable>
+        {!archived ? status.pill : null}
         {!archived ? (
           <Pressable
             onPress={() => setMoreMenu(true)}
@@ -522,6 +526,7 @@ export function ChatsScreen({
           ))}
         </View>
       ) : null}
+      {!archived ? status.strip : null}
       <ConnectionBar messenger={messenger} />
       <NowPlaying />
       {tab === 'calls' && !archived ? (
@@ -625,7 +630,7 @@ export function ChatsScreen({
                             {p.name}
                           </Text>
                           <Text style={styles.preview} numberOfLines={1}>
-                            {[p.designation, p.department].filter(Boolean).join(' · ')}
+                            {[p.designation, p.department].filter(Boolean).join(' Â· ')}
                           </Text>
                         </View>
                       </Pressable>
@@ -652,7 +657,7 @@ export function ChatsScreen({
                             })
                           }>
                           <Text style={styles.hitWho} numberOfLines={1}>
-                            {c ? convTitle(c, messenger.people) : ''} ·{' '}
+                            {c ? convTitle(c, messenger.people) : ''} Â·{' '}
                             {h.sender === me
                               ? t('you')
                               : personOf(messenger.people, h.sender).name}
@@ -660,7 +665,7 @@ export function ChatsScreen({
                           <Text style={styles.preview} numberOfLines={2}>
                             {byName ? (
                               <>
-                                {'📎 '}
+                                {'ðŸ“Ž '}
                                 <Highlight text={h.file || ''} match={q.trim()} />
                               </>
                             ) : (
@@ -781,6 +786,7 @@ export function ChatsScreen({
             : []),
         ]}
       />
+      {status.overlay}
     </SafeAreaView>
   );
 }
