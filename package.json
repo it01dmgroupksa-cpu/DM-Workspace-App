@@ -9,7 +9,9 @@
     "lint": "eslint .",
     "start": "expo start --dev-client",
     "test": "jest",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "secrets:check": "node scripts/check-secrets.js",
+    "hooks:install": "git config core.hooksPath .githooks"
   },
   "dependencies": {
     "@expo/metro-runtime": "~57.0.17",
