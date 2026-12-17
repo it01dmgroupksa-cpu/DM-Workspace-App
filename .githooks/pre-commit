@@ -1,0 +1,9 @@
+#!/bin/sh
+# Blocks commits that contain secrets (this repo is public).
+# Turn on once per clone:  npm run hooks:install
+if [ ! -f scripts/check-secrets.js ]; then exit 0; fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "secret check skipped: node is not on PATH" >&2
+  exit 0
+fi
+exec node scripts/check-secrets.js --staged

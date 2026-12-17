@@ -1,0 +1,2 @@
+# Hooks run under sh on every OS: keep LF endings.
+.githooks/* text eol=lf
