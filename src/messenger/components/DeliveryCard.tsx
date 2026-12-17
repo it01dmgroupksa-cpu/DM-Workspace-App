@@ -1,11 +1,14 @@
 import React, {useEffect, useState} from 'react';
-import {ActivityIndicator, Alert, Linking, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Alert, Linking, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {
+  assignDriver,
   deliveryPdfUrl,
   invoiceLine,
+  listDrivers,
+  needsDriver,
   invoicePdfUrl,
   kg,
   nextStep,
@@ -21,6 +24,7 @@ import {
   waitingTaps,
   watchNetwork,
   type DeliveryCardData,
+  type DriverOption,
   type ProofKind,
   type Step,
 } from '../deliveries';
@@ -42,6 +46,9 @@ export function DeliveryCard({m}: {m: Message}) {
   const [busy, setBusy] = useState<string | null>(null);
   const [items, setItems] = useState(false);
   const [pdf, setPdf] = useState<{title: string; page: {html: string; baseUrl: string; file: string}} | null>(null);
+  const [drivers, setDrivers] = useState<DriverOption[] | null>(null);
+  const [driverQuery, setDriverQuery] = useState('');
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     watchNetwork();
@@ -74,6 +81,41 @@ export function DeliveryCard({m}: {m: Message}) {
   const lines = a.lines || [];
   const maps = safeMaps(a.site?.maps);
   const badgeTone = a.state === 'Delivered' ? styles.ok : a.state === 'Submitted' ? null : styles.going;
+
+  // DM vehicle with no driver: pick one; ERP saves it and the driver card goes to their transport group.
+  async function openDrivers() {
+    setPicking(true);
+    setDriverQuery('');
+    if (drivers) return;
+    try {
+      setDrivers(await listDrivers());
+    } catch (e: any) {
+      setPicking(false);
+      logError('erp', e, {what: 'driver list', deliveryNote: a.name});
+      Alert.alert('Drivers', e?.message || 'The driver list could not load. Try again.');
+    }
+  }
+  function pickDriver(d: DriverOption) {
+    Alert.alert('Assign driver', `Give ${a.name} to ${d.fullName}? The delivery card goes to their transport group.`, [
+      {text: 'Cancel', style: 'cancel'},
+      {
+        text: 'Assign',
+        onPress: async () => {
+          setPicking(false);
+          setBusy('driver');
+          try {
+            await assignDriver(a.name, d);
+            Alert.alert('Driver assigned', `${d.fullName} has it. Their card appears in their transport group in a moment.`);
+          } catch (e: any) {
+            logError('erp', e, {what: 'assign driver', deliveryNote: a.name});
+            Alert.alert('Not assigned', e?.status === 403 ? 'Only people who may change delivery notes in ERP can assign a driver.' : e?.message || 'Try again.');
+          } finally {
+            setBusy(null);
+          }
+        },
+      },
+    ]);
+  }
 
   async function openPdf(kind: 'dn' | 'invoice', name: string) {
     if (busy) return;
@@ -171,6 +213,18 @@ export function DeliveryCard({m}: {m: Message}) {
       {!driverCard ? <Row label="Sales order" value={(a.salesOrders || []).join(', ')} /> : null}
       <Row label={driverCard ? 'Pick up from' : 'Warehouse'} value={a.warehouse} />
       <Row label="Delivery by" value={[a.deliveryBy, driverCard ? '' : a.driver?.name].filter(Boolean).join(' · ')} />
+      {needsDriver(a) ? (
+        <Pressable style={[styles.button, styles.secondary, styles.assign]} onPress={openDrivers} disabled={busy === 'driver'} accessibilityRole="button">
+          {busy === 'driver' ? (
+            <ActivityIndicator size="small" color={BRAND.accent} />
+          ) : (
+            <>
+              <Ionicons name="person-add-outline" size={15} color={BRAND.accent} />
+              <Text style={[styles.buttonText, styles.secondaryText]}>Assign driver</Text>
+            </>
+          )}
+        </Pressable>
+      ) : null}
       <Row label="Total weight" value={kg(a.totalWeight)} />
       {!driverCard ? <Row label="Salesperson" value={a.salesperson} /> : null}
       {!driverCard ? <Row label="Payment" value={[a.payment?.mode, a.payment?.terms].filter(Boolean).join(' · ')} /> : null}
@@ -278,7 +332,7 @@ export function DeliveryCard({m}: {m: Message}) {
       </View>
 
       <View style={styles.actions}>
-        {busy && busy !== 'pdf' ? (
+        {busy && busy !== 'pdf' && busy !== 'driver' ? (
           <ActivityIndicator color={BRAND.accent} />
         ) : driverCard ? (
           <>
@@ -300,6 +354,41 @@ export function DeliveryCard({m}: {m: Message}) {
         )}
       </View>
 
+      <Modal visible={picking} animationType="slide" transparent onRequestClose={() => setPicking(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setPicking(false)}>
+          <Pressable style={styles.sheet} onPress={() => {}}>
+            <View style={styles.sheetHead}>
+              <Text style={styles.sheetTitle}>Driver for {a.name}</Text>
+              <Pressable onPress={() => setPicking(false)} hitSlop={10} accessibilityLabel="Close">
+                <Ionicons name="close" size={24} color={BRAND.text} />
+              </Pressable>
+            </View>
+            <TextInput
+              value={driverQuery}
+              onChangeText={setDriverQuery}
+              placeholder="Search driver"
+              placeholderTextColor={BRAND.muted}
+              style={styles.search}
+              autoCorrect={false}
+            />
+            <ScrollView contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
+              {!drivers ? (
+                <ActivityIndicator color={BRAND.accent} />
+              ) : (
+                drivers
+                  .filter(d => d.fullName.toLowerCase().includes(driverQuery.trim().toLowerCase()))
+                  .map(d => (
+                    <Pressable key={d.name} style={styles.driverRow} onPress={() => pickDriver(d)} accessibilityRole="button">
+                      <Ionicons name="person-circle-outline" size={20} color={BRAND.accent} />
+                      <Text style={styles.driverName}>{d.fullName}</Text>
+                    </Pressable>
+                  ))
+              )}
+              {drivers && !drivers.length ? <Text style={styles.muted}>No active drivers in ERP.</Text> : null}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
       <Modal visible={items} animationType="slide" transparent onRequestClose={() => setItems(false)}>
         <Pressable style={styles.backdrop} onPress={() => setItems(false)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
@@ -394,6 +483,10 @@ const styles = StyleSheet.create({
   buttonText: {color: '#fff', fontWeight: '600'},
   secondary: {backgroundColor: 'transparent', borderWidth: 1, borderColor: BRAND.accent},
   secondaryText: {color: BRAND.accent},
+  assign: {flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 6},
+  search: {marginHorizontal: 14, marginTop: 10, borderWidth: 1, borderColor: '#d0d5dd', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, color: BRAND.text},
+  driverRow: {flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#e4e7ec'},
+  driverName: {color: BRAND.text, fontSize: 15},
   backdrop: {flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end'},
   sheet: {backgroundColor: BRAND.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '80%'},
   sheetHead: {flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: BRAND.line},
