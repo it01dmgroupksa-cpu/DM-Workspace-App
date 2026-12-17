@@ -1,5 +1,5 @@
 import {useEffect, useRef} from 'react';
-import {Alert, AppState, Linking, Platform} from 'react-native';
+import {AppState, Linking, Platform} from 'react-native';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -37,11 +37,9 @@ import {onBeforeSignOut} from './session';
 import {reportEvent, setReportUser} from './telemetry';
 import {totalUnread, useMessenger, type Messenger} from './store';
 import type {Call} from './types';
-import {appName} from '../appName';
 import {t} from './i18n';
 
 const TOKEN_KEY = 'messenger.pushToken';
-const BATTERY_KEY = 'messenger.askedBattery';
 const VOIP_KEY = 'messenger.voipToken';
 const FCM_KEY = 'messenger.fcmToken';
 let messengerRef: Messenger | null = null;
@@ -154,23 +152,6 @@ async function setup() {
       options: {opensAppToForeground: true},
     },
   ]);
-}
-
-// Phones that save battery hard (Xiaomi, Huawei, Samsung) can hold back the call push
-// until the phone is unlocked. Ask once to let the app run in the background.
-async function askBatteryOnce() {
-  if (Platform.OS !== 'android') return;
-  if (await AsyncStorage.getItem(BATTERY_KEY).catch(() => '1')) return;
-  if (await nativeCalls.batteryExempt()) return;
-  await AsyncStorage.setItem(BATTERY_KEY, '1').catch(() => {});
-  Alert.alert(
-    t('battery.title'),
-    t('battery.body', {app: appName()}),
-    [
-      {text: t('not.now'), style: 'cancel'},
-      {text: t('diag.allow'), onPress: () => nativeCalls.requestBatteryExemption()},
-    ],
-  );
 }
 
 // Push needs a real phone and the Expo project id (see MESSENGER.md); without them the
@@ -401,7 +382,6 @@ export function PushBridge() {
       .catch(() => {});
     setup()
       .then(register)
-      .then(askBatteryOnce)
       .catch(() => console.warn('Push notifications are not available.'));
     // Back in the app: clear call notifications for calls that are over, and message
     // notifications of the chat on screen and of chats read meanwhile (on another

@@ -3,6 +3,8 @@ import React from 'react';
 import {act, create, type ReactTestRenderer} from 'react-test-renderer';
 import {Alert, AppState, Text, TextInput} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+// The chat list's status pill needs safe-area insets; the library's own Jest mock gives them.
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 
 // The chat list draws: filter chips, ticks on my last message, who is typing in a
 // group, the Archived row's unread count, and the empty state's button.

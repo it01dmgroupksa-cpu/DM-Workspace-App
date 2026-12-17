@@ -1,0 +1,254 @@
+import {Platform} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
+import {getRecordingPermissionsAsync} from 'expo-audio';
+import * as ImagePicker from 'expo-image-picker';
+import {nativeCalls, type Diagnostics} from './nativeCalls';
+import {thisDevice} from './device';
+import {t} from './i18n';
+
+// The call check's list (DiagnosticsScreen) and the popup that sends people there when
+// something they can switch on is off (askCallCheck).
+
+export type Level = 'ok' | 'warn' | 'bad';
+export type Check = {
+  key: string;
+  title: string;
+  detail: string;
+  level: Level;
+  fixLabel?: string;
+};
+
+export function checks(d: Diagnostics, registered: boolean): Check[] {
+  const loud = d.ringVolumeMax ? d.ringVolume / d.ringVolumeMax : 1;
+  return [
+    {
+      key: 'notifications',
+      title: t('diag.notifications'),
+      level: d.notifications ? 'ok' : 'bad',
+      detail: d.notifications
+        ? t('diag.allowed')
+        : t('diag.notifications.off'),
+      fixLabel: t('diag.turn.on'),
+    },
+    {
+      key: 'callAlerts',
+      title: t('diag.call.alerts'),
+      level: d.callAlerts ? 'ok' : 'bad',
+      detail: d.callAlerts
+        ? t('diag.call.alerts.on')
+        : t('diag.call.alerts.off'),
+      fixLabel: t('diag.open.settings'),
+    },
+    {
+      key: 'push',
+      title: t('diag.registered.calls'),
+      level: registered ? 'ok' : 'bad',
+      detail: registered
+        ? t('diag.registered.calls.on')
+        : t('diag.not.registered'),
+    },
+    {
+      key: 'ringer',
+      title: t('diag.ring.mode'),
+      level: d.ringer === 'normal' ? 'ok' : 'bad',
+      detail:
+        d.ringer === 'normal'
+          ? t('diag.ring.normal')
+          : d.ringer === 'vibrate'
+          ? t('diag.ring.vibrate')
+          : t('diag.ring.silent'),
+      fixLabel: t('diag.switch.ring'),
+    },
+    {
+      key: 'volume',
+      title: t('diag.volume'),
+      level:
+        d.ringer !== 'normal' || loud === 0 ? 'bad' : loud < 0.5 ? 'warn' : 'ok',
+      detail:
+        t('diag.volume.level', {v: d.ringVolume, max: d.ringVolumeMax}) +
+        (loud < 0.5 ? t('diag.volume.low') : ''),
+      fixLabel: t('diag.turn.up'),
+    },
+    {
+      key: 'dnd',
+      title: t('diag.dnd'),
+      level: d.dnd ? 'warn' : 'ok',
+      detail: d.dnd ? t('diag.dnd.on') : t('diag.off'),
+      fixLabel: t('diag.open.settings'),
+    },
+    {
+      key: 'fullScreen',
+      title: t('diag.full.screen'),
+      level: d.fullScreen ? 'ok' : 'bad',
+      detail: d.fullScreen
+        ? t('diag.full.screen.on')
+        : t('diag.full.screen.off'),
+      fixLabel: t('diag.allow'),
+    },
+    {
+      key: 'battery',
+      title: t('diag.background'),
+      level: d.battery ? 'ok' : 'bad',
+      detail: d.battery
+        ? t('diag.background.on')
+        : t('diag.background.off'),
+      fixLabel: t('diag.allow'),
+    },
+    {
+      key: 'microphone',
+      title: t('diag.microphone'),
+      level: d.microphone ? 'ok' : 'bad',
+      detail: d.microphone
+        ? t('diag.microphone.on')
+        : t('diag.microphone.off'),
+      fixLabel: t('diag.allow'),
+    },
+    {
+      key: 'camera',
+      title: t('diag.camera'),
+      level: d.camera ? 'ok' : 'warn',
+      detail: d.camera
+        ? t('diag.camera.on')
+        : t('diag.camera.off'),
+      fixLabel: t('diag.allow'),
+    },
+  ];
+}
+
+// iPhone: ring mode, volume and Focus can't be read by an app, so only permissions
+// and registration. Fixes ask first, then open the app's page in Settings.
+export async function iosChecks(): Promise<Check[]> {
+  const [notif, mic, cam] = await Promise.all([
+    Notifications.getPermissionsAsync().catch(() => null),
+    getRecordingPermissionsAsync().catch(() => null),
+    ImagePicker.getCameraPermissionsAsync().catch(() => null),
+  ]);
+  const allowed = !!notif?.granted;
+  const ios = notif?.ios;
+  return [
+    {
+      key: 'notifications',
+      title: t('diag.notifications'),
+      level: allowed ? 'ok' : 'bad',
+      detail: allowed
+        ? t('diag.allowed')
+        : t('diag.notifications.off.ios'),
+      fixLabel: t('diag.turn.on'),
+    },
+    {
+      key: 'alerts',
+      title: t('diag.banners'),
+      level: !allowed || ios?.allowsAlert !== false ? 'ok' : 'warn',
+      detail:
+        allowed && ios?.allowsAlert === false
+          ? t('diag.banners.off')
+          : t('diag.banners.on'),
+      fixLabel: t('diag.open.settings'),
+    },
+    {
+      key: 'sounds',
+      title: t('diag.sounds'),
+      level: !allowed || ios?.allowsSound !== false ? 'ok' : 'warn',
+      detail:
+        allowed && ios?.allowsSound === false
+          ? t('diag.sounds.off')
+          : t('diag.on'),
+      fixLabel: t('diag.open.settings'),
+    },
+    {
+      key: 'calls',
+      title: t('diag.registered.calls'),
+      level: thisDevice.has('voip') ? 'ok' : 'bad',
+      detail: thisDevice.has('voip')
+        ? t('diag.voip.on')
+        : t('diag.not.registered.ios'),
+    },
+    {
+      key: 'messages',
+      title: t('diag.registered.messages'),
+      level: thisDevice.has('expo') ? 'ok' : 'bad',
+      detail: thisDevice.has('expo')
+        ? t('diag.registered.messages.on')
+        : t('diag.not.registered'),
+    },
+    {
+      key: 'microphone',
+      title: t('diag.microphone'),
+      level: mic?.granted ? 'ok' : 'bad',
+      detail: mic?.granted
+        ? t('diag.microphone.on')
+        : t('diag.microphone.off'),
+      fixLabel: t('diag.allow'),
+    },
+    {
+      key: 'camera',
+      title: t('diag.camera'),
+      level: cam?.granted ? 'ok' : 'warn',
+      detail: cam?.granted
+        ? t('diag.camera.on')
+        : t('diag.camera.off'),
+      fixLabel: t('diag.allow'),
+    },
+  ];
+}
+
+// The checks on this phone now; null where Android can't tell (a build without the call check).
+export async function currentChecks(): Promise<Check[] | null> {
+  if (Platform.OS === 'ios') return iosChecks();
+  const d = await nativeCalls.diagnostics();
+  return d ? checks(d, thisDevice.tokens().length > 0) : null;
+}
+
+// ---- the popup ----
+// Only what the person can switch on. Ring mode, volume and Do Not Disturb are their choice
+// (a meeting); registration and the camera aren't theirs to fix.
+export const PROMPT_KEYS = new Set(['notifications', 'callAlerts', 'fullScreen', 'battery', 'microphone']);
+// A phone can say something is off when it's on (some Android skins misreport): so at most
+// MAX_PROMPTS popups, GAP_MS apart. Only something newly off starts the count again.
+export const MAX_PROMPTS = 2;
+export const GAP_MS = 24 * 60 * 60 * 1000;
+const PROMPT_KEY = 'messenger.callCheckPrompt';
+type Asked = {count: number; at: number; keys: string[]};
+
+// What to ask about now, and the record to keep if the popup is shown; null when not to ask.
+export function nextPrompt(off: string[], asked: Asked | null, now: number): {keys: string[]; asked: Asked} | null {
+  if (!off.length) return null;
+  const known = new Set(asked?.keys ?? []);
+  const fresh = off.some(k => !known.has(k));
+  const count = fresh ? 0 : asked?.count ?? 0;
+  if (count >= MAX_PROMPTS) return null;
+  if (!fresh && asked && now - asked.at < GAP_MS) return null;
+  return {keys: off, asked: {count: count + 1, at: now, keys: [...new Set([...known, ...off])]}};
+}
+
+let busy = false;
+// Shows "Calls may not reach you" when something in the call check is off, within the limits
+// above. `show` puts up the popup and resolves once it's answered or dismissed.
+export async function askCallCheck(
+  show: (titles: string[]) => Promise<void>,
+  now = Date.now(),
+): Promise<boolean> {
+  if (busy) return false;
+  busy = true;
+  try {
+    const list = await currentChecks().catch(() => null);
+    if (!list) return false;
+    const off = list.filter(c => c.level === 'bad' && PROMPT_KEYS.has(c.key));
+    const raw = await AsyncStorage.getItem(PROMPT_KEY).catch(() => null);
+    let asked: Asked | null = null;
+    try {
+      asked = raw ? (JSON.parse(raw) as Asked) : null;
+    } catch {
+      asked = null;
+    }
+    const next = nextPrompt(off.map(c => c.key), asked, now);
+    if (!next) return false;
+    await AsyncStorage.setItem(PROMPT_KEY, JSON.stringify(next.asked)).catch(() => {});
+    await show(off.map(c => c.title));
+    return true;
+  } finally {
+    busy = false;
+  }
+}
+
