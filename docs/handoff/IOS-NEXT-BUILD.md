@@ -39,6 +39,9 @@ app. The next builds (Android and iOS) both use the fixed string `"4"`:
 
 `__tests__/runtime-version.test.ts` fails if these disagree, if a policy object is used, or if
 main's iOS runtime is ever `"2"` (the old App Store build: main's JavaScript would break it).
+Nothing runs this test automatically (GitHub runs only the secret scan, and the commit hook
+only the secret check), so run it yourself before every build and every publish. The commands
+in this file do.
 
 Why not `{"policy": "fingerprint"}`: the fingerprint hashes the native files byte for byte.
 The Windows PC that publishes updates checks files out with CRLF line endings
@@ -67,7 +70,7 @@ Connect need them.
    git clone https://github.com/It01dmgroupksa-cpu/DM-Workspace-App.git   # or git pull on main
    cd DM-Workspace-App && git checkout main && git pull
    npm ci
-   npx jest __tests__/runtime-version.test.ts     # must pass; app.json must say "4"
+   npx jest __tests__/runtime-version.test.ts     # must pass; app.json's iOS runtime must be "4"
    npx tsc -p tsconfig.json --noEmit
    cd ios && pod install && cd ..
    ```
@@ -121,11 +124,17 @@ Connect need them.
      App Group present.
 
 7. **TestFlight, then the App Store.** Upload (`npx eas-cli submit --platform ios` or Xcode),
-   test on TestFlight with the checklist below, then submit for review. In the review notes,
-   explain: sign-in is for company staff (the user gives Apple a review account in App Store
-   Connect, never in this repo); background location sets the employee's work status (Market,
-   Break, Lunch) only between check-in and check-out, after their consent; VoIP pushes always
-   show a CallKit call. Export compliance: `ITSAppUsesNonExemptEncryption` is already `false`.
+   test on TestFlight with the checklist below, then submit for review. On the version page in
+   App Store Connect, under "Phased Release for Automatic Updates", choose **Release this
+   version over a 7-day period using phased release**. Without it there is no way to hold the
+   rollout back if a problem shows up (see Rollback at the end). Phased release only slows the
+   automatic updates of phones on 1.1: new installs and anyone who updates by hand get the new
+   build at once, and **Release to All Users** ends it early once the first phones look fine.
+   In the review notes, explain: sign-in is for company staff (the user gives Apple a review
+   account in App Store Connect, never in this repo); background location sets the employee's
+   work status (Market, Break, Lunch) only between check-in and check-out, after their consent;
+   VoIP pushes always show a CallKit call. Export compliance: `ITSAppUsesNonExemptEncryption`
+   is already `false`.
 
 Test calls and pushes on a TestFlight build, not a debug build from Xcode: a debug build gets
 sandbox push tokens, and the panel sends to Apple's production servers.
@@ -134,10 +143,15 @@ sandbox push tokens, and the panel sends to Apple's production servers.
 
 - [ ] A fresh install opens on the sign-in screen; signing in works, Face ID is offered, and
       Messenger shows the chats.
-- [ ] The panel's App updates page lists the phone with runtime `4` (the app reports its
-      runtime and update id every start).
-- [ ] Silent update: with the user's go-ahead, publish main for iOS (rules below) and see the
-      phone show the new update id after a restart.
+- [ ] The phone runs runtime `4`. The app reports its runtime, update id and update time on
+      every start, but the panel's App updates page does not show the runtime (its columns are
+      Employee, Phone, Status, Update, Last opened). Ask the PC session to read
+      `messenger_devices.runtime` for this phone, or rely on the next item: only a phone on
+      runtime `4` can take an update published from main.
+- [ ] Silent update: with the user's go-ahead, publish main for iOS (command and rules below);
+      `eas update` prints the iOS update ID. Open the app; when it says the new update has
+      downloaded, let it restart (or close it fully and open it again). The phone's row on the
+      App updates page then shows the first 8 characters of that ID under Update.
 - [ ] Message push with the app closed; tap opens the right chat. Then: swipe a notification
       away, turn on flight mode, open the app: the message is there (DurarNotify kept it).
 - [ ] Incoming voice call with the phone locked rings as a phone call (CallKit); answer, both
@@ -157,8 +171,18 @@ sandbox push tokens, and the panel sends to Apple's production servers.
 The old app is a different App Store listing, so the App Store never replaces it. Message
 pushes to it fail, which matters most for the CEO's iPhones (approval cards).
 
+This does not have to wait for the new build. Today's App Store app (1.1) is already
+`com.dmworkspaceapp`, and Expo has push credentials for it, so moving someone now stops their
+lost pushes at once; the phone then gets the new build later as a normal App Store update.
+One catch until then: today's 1.1 also says "DM Workspace App" under its icon, the same as the
+old app (from 1.2 the new one says Durar). Before installing, put the old app's icon on its own
+home screen page or in a folder, so the two cannot be mixed up.
+
 For each person still on it, starting with the CEO's iPhones:
-1. Install Durar (`com.dmworkspaceapp`) from the App Store, or from TestFlight while waiting for review.
+1. Install `com.dmworkspaceapp` from its App Store link, not by searching for the name:
+   `https://apps.apple.com/app/id<Apple ID>`, where the Apple ID is the number shown in App
+   Store Connect under the app's App Information. (Or from TestFlight, once the new build is
+   there and the person is added as a tester.)
 2. Open it, sign in, allow notifications, microphone, camera and location when asked.
 3. Send them a test message with the app closed and place a test call; both must arrive.
 4. Ask the user (or the PC session) to run the panel's silent push check for that person: a
@@ -168,19 +192,35 @@ For each person still on it, starting with the CEO's iPhones:
 
 ## After the new build is live
 
-- iOS silent updates come from main, like Android (runtime `4`):
-  `npx eas-cli update --channel production --environment production --platform ios --message "..." --non-interactive`.
-  No new `ios/*` branches; never publish iOS from main while app.json says `2` for iOS (the
-  test prevents it).
+- iOS silent updates come from main, like Android (runtime `4`). No new `ios/*` branches.
 - Right before every publish (not minutes earlier), run
   `npx eas-cli update:list --branch production --limit 4 --json --non-interactive` and make sure
   the commit of the live update is in your HEAD: several sessions publish, and publishing from
   an older base has removed others' work from phones before.
+- Publish with the runtime test in the same command, so a wrong app.json stops the publish:
+  ```sh
+  npx jest __tests__/runtime-version.test.ts && npx eas-cli update --channel production --environment production --platform ios --message "..." --non-interactive
+  ```
+  The test fails if app.json says `2` for iOS (that would send main's JavaScript to the old 1.1
+  build, which it breaks) or if the four runtime places disagree. It protects only when it is
+  run: nothing runs it on its own. Windows PowerShell 5.1 has no `&&`; there, run the test
+  first and publish only if it passed.
 - Phones still on the old 1.1 build (runtime `2`) keep their last `ios/*` update. The App
-  Store updates most of them by itself; the App updates page shows who is still on runtime `2`.
-  Only for an emergency while some remain: publish once more from the newest `ios/*` tip.
-- Rollback: if the new build has a blocker, pause the release in App Store Connect. The old
-  build keeps working and can still get updates from the newest `ios/*` tip.
+  Store updates most of them by itself. To see who is left, ask the PC session for the iPhones
+  whose `messenger_devices.runtime` is still `2`; the App updates page does not show runtimes.
+  There they appear as "Older update" with "Needs the store app updated" underneath, once a
+  phone has reported an update from main as the newest iOS update (an emergency publish from
+  an `ios/*` tip turns that around until main publishes again). Only for an emergency while
+  some remain: publish once more from the newest `ios/*` tip.
+- Rollback: the App Store cannot go back to an older build. If the new build has a blocker:
+  - With phased release (step 7), press **Pause Phased Release** in App Store Connect:
+    automatic updates stop reaching more 1.1 phones (pauses add up to 30 days at most). New
+    installs and manual updates still get the new build. After a full release there is
+    nothing to pause.
+  - Phones already on the new build: fix them with a silent update from main (runtime `4`) if
+    JavaScript can fix it; otherwise with a new build (App Store Connect lets you ask Apple for
+    an expedited review).
+  - Phones still on 1.1 keep working and can still get updates from the newest `ios/*` tip.
 
 Tell the user when each of these is done: TestFlight build ready, submitted for review, live,
 and each person moved off the old app.
