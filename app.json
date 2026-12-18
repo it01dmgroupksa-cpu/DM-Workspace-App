@@ -1,7 +1,6 @@
 {
   "name": "DM Workspace App",
-  "runtimeVersion": "2",
-  "ios": { "runtimeVersion": "3" },
+  "runtimeVersion": "4",
   "updates": {
     "url": "https://u.expo.dev/bef26b8d-0729-4c34-8d35-77629adcce48",
     "checkAutomatically": "ON_LOAD",
