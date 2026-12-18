@@ -110,8 +110,8 @@ const withMail = (pages: MenuItem[]): MenuItem[] => {
 
 // The signed-in app: the sidebar (☰) instead of a bottom bar, and Chat as a round
 // button bottom right. The pages are still a tab navigator with its bar hidden, so each
-// keeps its state while you move between them.
-const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
+// keeps its state while you move between them. Exported for its test (who sees which page).
+export const Home: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { employeeDetails } = useContext(EmployeeContext);
   const unread = useUnread();
   const chatSession = useChatSession();

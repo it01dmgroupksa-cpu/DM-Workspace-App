@@ -12,8 +12,12 @@
 # The tests' made-up people.
 @dm.sa
 a@b.co
+# A made-up person in a Messenger storage key ("messenger.<user>.stickers"), in the outbox tests.
+@dm.sa.stickers
 
-# The IT support mailbox the sign-in and profile pages tell staff to write to (a role address the app shows).
+# The "contact support" address of the sign-in and profile pages (src/support.ts). It is one staff member's own
+# mailbox, NOT a shared or role address. It stays until there is a shared support mailbox to use instead; then
+# change src/support.ts and replace this entry.
 itadmin@dmgroupksa.com
 
 # An npm package author, in package-lock.json.
@@ -25,3 +29,8 @@ i@izs.me
 0500000000
 +971 50 123 4567
 +44 20 7946 0958   # the UK's range reserved for fiction
+# The landline, unified (920) and toll-free (800) numbers the phone-link tests (src/messenger/richtext) and
+# this check's own comments use.
+011 234 5678
+920000890
+800 124 4444

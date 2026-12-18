@@ -10,10 +10,13 @@
  *
  * It fails on what identifies staff or the company's own network:
  *   - email addresses (only reserved example domains and those in the allowlist may appear);
- *   - phone numbers (Saudi mobiles in any spelling, and international numbers written with + or 00);
- *   - internal IP addresses (10.x, 172.16-31.x, 192.168.x, 100.64-127.x, 169.254.x);
+ *   - phone numbers: Saudi mobiles and landlines in any spelling, (05X) and (01X) included, the 920 and 800
+ *     service numbers, and international numbers written with + or 00;
+ *   - internal IP addresses (10.x, 172.16-31.x, 192.168.x, 100.64-127.x, 169.254.x, and the IPv6 unique local
+ *     and link-local ranges, fc00 to fdff and fe80 to febf);
  *   - any other IPv4 address, such as the server's public one (name a server by its host name);
- *   - internal host names (.internal, .lan, .local in a URL, AWS ec2-/ip- names).
+ *   - internal host names (.internal, .intranet, .corp, .lan, .local, .home.arpa; AWS ec2-/ip- names), in a
+ *     URL or written as a value (after "host:", in quotes, before a port), but not a property in code.
  * Who may see a staff-only page is a flag the panel sends in Messenger's bootstrap (src/flags), not a list here.
  *
  * Values that are public on purpose go in scripts/identity-allowlist.txt. A single line can carry the
@@ -37,18 +40,47 @@ const RESERVED_DOMAIN = /(^|\.)(example\.(com|net|org)|example|test|invalid|loca
 const FILE_SUFFIX = /\.(png|jpe?g|gif|webp|svg|pdf|json|js|jsx|ts|tsx|mjs|cjs|ttf|otf|wav|mp3|mp4|css|map|lottie|xml|html?)$/i;
 
 const EMAIL = /(?<![\w.%+-])[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g;
+// Where a phone number may start: not inside a word, a longer number or a code (INV-0551234567, SO/0551234567,
+// #0551234567), but after a space, a quote, "=" or "tel:", so PHONE=0551234567, ?phone=0551234567 and
+// tel:0551234567 count, and after "wa.me/" (WhatsApp links).
+const PHONE_START = String.raw`(?<![\w+.#])(?:(?<=wa\.me/)|(?<![\w/][/-]))`;
+// No digit right after it, also not after a dash (0551234567-12 is a code).
+const PHONE_END = String.raw`(?![\w-]?\d)`;
+const phoneRule = body => new RegExp(`${PHONE_START}${body}${PHONE_END}`, 'g');
 // +966 55 123 4567, +44 20 7946 0958, 00971501234567: 8 to 15 digits after the + or 00.
-const INTERNATIONAL = /(?<![\w+/=.-])(?:\+|00(?=[1-9]))\d(?:[ ().-]{0,2}\d){7,14}(?![\w-]?\d)/g;
-// 0551234567, 055 123 4567, 966551234567: Saudi mobiles. Not inside a code such as INV-0551234567.
-const SAUDI_MOBILE = /(?<![\w+/=.#-])(?:966|0)[ -]?5\d(?:[ -]?\d){7}(?![\w-]?\d)/g;
+const INTERNATIONAL = phoneRule(String.raw`(?:\+|00(?=[1-9]))\d(?:[ ().-]{0,2}\d){7,14}`);
+// 0551234567, 055 123 4567, (055) 123 4567, 966551234567: Saudi mobiles.
+const SAUDI_MOBILE = phoneRule(String.raw`(?:(?:966|0)[ -]?5\d|\(0?5\d\))(?:[ -]?\d){7}`);
+// 011 234 5678, (011) 234 5678, 966 11 234 5678: Saudi landlines (area codes 011 to 014, 016 and 017).
+const SAUDI_LANDLINE = phoneRule(String.raw`(?:(?:966|0)[ -]?1[1-467]|\(0?1[1-467]\))(?:[ -]?\d){7}`);
+// 920000890, 9200 00890: unified numbers; 800 124 4444: toll-free numbers.
+const SAUDI_SERVICE = phoneRule(String.raw`(?:920(?:[ -]?\d){6}|800(?:[ -]?\d){7})`);
+// Not a phone number: the digits written out in order (a character set, a test string).
+const DIGIT_RUN = /^0?123456789$/;
 const IPV4 = /(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\.?\d)(?![\w])/g;
+// What makes four numbers a version, not an address, when it comes right before them: a version range
+// (">= 6.1.7.5", "<= 2.0.0.1", "~> 1.2.3.4", "^1.2.3.4", "~1.2.3.4", or "< 7.1.0.0" with a space), the word
+// version ("version: '1.2.3.4'", "appVersion = 1.2.3.4", "APP_VERSION=1.2.3.4") or a "v" right before them
+// ("v1.2.3.4"). A bare "=" or "==" is not: SERVER_IP=…, const UCM_IP = '…' and ip == '…' are addresses.
+const VERSION_BEFORE =
+  /(?:(?:[<>]=|~>|[~^])\s*['"]?|(?:^|['"\s])[<>]\s+['"]?|version['"]?\s*[:=]?\s*['"]?|(?:^|[^a-z])v)$/i;
+// IPv6 unique local (fc00 to fdff) and link-local (fe80 to febf) addresses, written in full (8 groups) or with
+// "::", with or without a zone (%wlan0).
+const IPV6_INTERNAL =
+  /(?<![\w:.])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f])(?:(?::[0-9a-f]{1,4}){7}|(?::[0-9a-f]{1,4}){0,5}::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,5})?)(?:%[\w.-]+)?(?![\w:])/gi;
+// The top-level names of private networks.
+const INTERNAL_TLD = '(?:local|internal|intranet|corp|lan|home\\.arpa)';
 const HOST_RULES = [
   { rule: 'server host name', re: /\bec2-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}\b/gi },
   { rule: 'internal host name', re: /\bip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}\b/gi },
   { rule: 'internal host name', re: /\b[\w-]+(?:\.[\w-]+)*\.compute(?:-\d)?\.internal\b/gi },
+  // In a URL or after a user name.
+  { rule: 'internal host name', re: new RegExp(`(?<=//|@)(?:[a-z0-9-]+\\.)+${INTERNAL_TLD}(?![\\w.-])`, 'gi') },
+  // Written as a value (after "host:" or "HOST=", in quotes, with a port): only at the end of the line or before
+  // a quote, a port or a path, so a property in code (iface.internal, storage.local) is left alone.
   {
     rule: 'internal host name',
-    re: /(?<=\/\/|@)(?:[a-z0-9-]+\.)+(?:local|internal|intranet|corp|lan|home\.arpa)(?![\w.-])/gi,
+    re: new RegExp(`(?<![\\w.$-])(?:[a-z0-9-]+\\.)+${INTERNAL_TLD}(?=\\s*$|['"\`]|:\\d|/)`, 'gi'),
   },
 ];
 
@@ -124,7 +156,7 @@ function mask(rule, value) {
     const d = asciiDigits(v).replace(/[^\d+]/g, '');
     return `${d.slice(0, 4)}…${d.slice(-2)}`;
   }
-  if (rule.endsWith('IP address')) return `${v.split('.')[0]}.x.x.x`;
+  if (rule.endsWith('IP address')) return v.includes(':') ? `${v.split(':')[0]}::x` : `${v.split('.')[0]}.x.x.x`;
   return v.replace(/(?<=[-.])\d+/g, 'x');
 }
 
@@ -150,21 +182,23 @@ function scanLine(filePath, line, list = loadAllowlist()) {
   // Integrity hashes (base64) can hold + and long digit runs: no phone numbers there.
   if (!/\b(sha\d+-|integrity)/.test(text)) {
     const phones = [];
-    for (const re of [INTERNATIONAL, SAUDI_MOBILE])
+    for (const re of [INTERNATIONAL, SAUDI_MOBILE, SAUDI_LANDLINE, SAUDI_SERVICE])
       for (const m of text.matchAll(re)) {
         const end = m.index + m[0].length;
         if (phones.some(p => m.index < p.end && end > p.start)) continue; // the same number, matched twice
+        if (DIGIT_RUN.test(m[0].replace(/\D/g, ''))) continue;
         phones.push({ start: m.index, end });
         if (!list.phones.has(phoneKey(m[0]))) add('phone number', m[0].trim(), m.index);
       }
   }
 
   for (const m of text.matchAll(IPV4)) {
-    // ">= 6.1.7.5" and "version 1.2.3.4" are versions, not addresses.
-    if (/(?:[<>=~^]=?|\bv(?:ersion)?\s*[:=]?)\s*['"]?$/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
+    if (VERSION_BEFORE.test(text.slice(Math.max(0, m.index - 24), m.index))) continue;
     const rule = ipRule(m.slice(1, 5).map(Number));
     if (rule && !list.values.has(m[0])) add(rule, m[0], m.index);
   }
+  for (const m of text.matchAll(IPV6_INTERNAL))
+    if (!list.values.has(m[0].toLowerCase())) add('internal IP address', m[0], m.index);
 
   for (const h of HOST_RULES)
     for (const m of text.matchAll(h.re)) if (!list.values.has(m[0].toLowerCase())) add(h.rule, m[0], m.index);
