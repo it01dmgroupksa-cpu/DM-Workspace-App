@@ -219,7 +219,7 @@ withSqlite('moving in on the first start with SQLite', () => {
     const d = deps(db, storage);
     const kv = createKv(d);
     expect(await kv.backend()).toBe('async-storage');
-    expect(d.report).toHaveBeenCalledWith('move saved chats in', expect.any(Error));
+    expect(d.report).toHaveBeenCalledWith('move the outgoing queue and drafts in', expect.any(Error));
     expect(Object.fromEntries(storage.data)).toEqual(before); // untouched
     expect(db.rows('kv')).toEqual({}); // the copy was undone
     expect(db.rows('moved')).toEqual({});
@@ -282,7 +282,132 @@ withSqlite('moving in on the first start with SQLite', () => {
   });
 });
 
-withSqlite('records an older app version wrote later (an update without this code)', () => {
+withSqlite('the first start does not wait long for the saved chats', () => {
+  // A large set of saved chats: the chat list, a manifest, 160 chunks and the number.
+  const big = (version: string) => {
+    const out: Record<string, string> = {
+      [U + 'chats']: sealedJson({threads: ['c1'], version}),
+      [U + 'thread.c1']: `manifest ${version}`,
+      [U + 'seq']: `S${version}`,
+    };
+    for (let i = 0; i < 160; i++) out[`${U}thread.c1.${i}`] = `chunk ${i} ${version}`;
+    return out;
+  };
+  const small = {
+    [U + 'outbox']: sealedJson([{clientId: 'a', conversationId: 'c1'}]),
+    [U + 'drafts']: sealedJson({c1: 'hi'}),
+    [U + 'directory']: 'directory',
+    'messenger.session': 'session',
+  };
+  // Every read from AsyncStorage takes a second (a slow phone, a big copy).
+  function slow(storage: ReturnType<typeof memoryStorage>) {
+    let t = 0;
+    const multiGet = storage.multiGet;
+    storage.multiGet = jest.fn(async (keys: readonly string[]) => {
+      t += 1000;
+      return multiGet(keys);
+    });
+    return () => t;
+  }
+  const messengerKeys = (storage: ReturnType<typeof memoryStorage>) =>
+    [...storage.data.keys()].filter(k => recordOf(k));
+
+  it('moves the queue and drafts, and leaves saved chats that take too long to reload from the server', async () => {
+    const db = realDb();
+    const storage = memoryStorage({...small, ...big('1')});
+    const now = slow(storage);
+    const d = deps(db, storage, {now, cacheMoveMs: 2500});
+    const kv = createKv(d);
+    expect(await kv.backend()).toBe('sqlite');
+    // Step 1 is in SQLite; step 2 was undone after its third read (of four), not finished.
+    expect(db.rows('kv')).toEqual({
+      [U + 'outbox']: small[U + 'outbox'],
+      [U + 'drafts']: small[U + 'drafts'],
+      [U + 'directory']: 'directory',
+    });
+    expect(now()).toBe(4000);
+    expect(d.report).toHaveBeenCalledTimes(1);
+    expect(d.report).toHaveBeenCalledWith('move the saved chats in', expect.any(Error));
+    expect(String(d.report.mock.calls[0][1])).toMatch(/took over 2\.5 s to move \(163 records\)/);
+    // AsyncStorage's saved chats are gone too: no later start pays for them again.
+    expect(messengerKeys(storage)).toEqual([]);
+    expect(storage.data.get('messenger.session')).toBe('session');
+    expect(db.rows('moved')).toEqual({});
+    // This start reads and writes SQLite: the queue and drafts are there, the chats load from the server.
+    expect(await kv.getItem(U + 'outbox')).toBe(small[U + 'outbox']);
+    expect(await kv.getItem(U + 'chats')).toBeNull();
+    await kv.setItem(U + 'seq', 'S9');
+    expect(db.rows('kv')[U + 'seq']).toBe('S9');
+    // The next start has nothing left to move.
+    const again = deps(db, storage);
+    expect(await createKv(again).backend()).toBe('sqlite');
+    expect(again.report).not.toHaveBeenCalled();
+  });
+
+  it('moves saved chats that fit in the time', async () => {
+    const db = realDb();
+    const storage = memoryStorage({...small, ...big('1')});
+    const d = deps(db, storage, {now: slow(storage), cacheMoveMs: 10_000});
+    expect(await createKv(d).backend()).toBe('sqlite');
+    expect(d.report).not.toHaveBeenCalled();
+    expect(Object.keys(db.rows('kv')).length).toBe(3 + 163);
+    expect(messengerKeys(storage)).toEqual([]);
+  });
+
+  it("keeps SQLite's own older saved chats when AsyncStorage's newer ones are left out", async () => {
+    const db = realDb();
+    const storage = memoryStorage({...small, ...big('1')});
+    await createKv(deps(db, storage)).backend();
+    const first = db.rows('kv');
+    // A start that couldn't open SQLite saved newer chats in AsyncStorage.
+    for (const [k, v] of Object.entries(big('2'))) storage.data.set(k, v);
+    const d = deps(db, storage, {now: slow(storage), cacheMoveMs: 2500});
+    expect(await createKv(d).backend()).toBe('sqlite');
+    // Its own set, whole up to its own number (the app catches up from there).
+    expect(db.rows('kv')).toEqual(first);
+    expect(messengerKeys(storage)).toEqual([]);
+  });
+
+  it('a failed move of the saved chats does not send the start back to AsyncStorage', async () => {
+    const db = realDb();
+    const storage = memoryStorage({...small, ...big('1')});
+    db.failWhen((sql, params) => sql.startsWith('INSERT OR REPLACE INTO kv') && params.includes(U + 'seq'));
+    const d = deps(db, storage, {
+      report: jest.fn(() => {
+        throw new Error('reporting broke too');
+      }),
+    });
+    const kv = createKv(d);
+    expect(await kv.backend()).toBe('sqlite');
+    expect(d.report).toHaveBeenCalledWith('move the saved chats in', expect.any(Error));
+    expect(Object.keys(db.rows('kv')).sort()).toEqual([U + 'directory', U + 'drafts', U + 'outbox']);
+    expect(messengerKeys(storage)).toEqual([]);
+    expect(await kv.getItem(U + 'drafts')).toBe(small[U + 'drafts']);
+  });
+
+  it('when removing the left-out chats fails, the next start tries again', async () => {
+    const db = realDb();
+    const storage = memoryStorage({...small, ...big('1')});
+    const now = slow(storage);
+    const multiRemove = storage.multiRemove as jest.Mock<any>;
+    // Step 1's removal works; the left-out chats' removal fails.
+    multiRemove.mockImplementationOnce(async (keys: readonly string[]) => keys.forEach(k => storage.data.delete(k)));
+    multiRemove.mockRejectedValueOnce(new Error('busy'));
+    const d = deps(db, storage, {now, cacheMoveMs: 2500});
+    expect(await createKv(d).backend()).toBe('sqlite');
+    expect(d.report).toHaveBeenCalledWith('remove the saved chats left out', expect.any(Error));
+    expect(messengerKeys(storage).length).toBe(163);
+    // Next start, fast this time: they move in.
+    const next = deps(db, storage);
+    expect(await createKv(next).backend()).toBe('sqlite');
+    expect(next.report).not.toHaveBeenCalled();
+    expect(Object.keys(db.rows('kv')).length).toBe(3 + 163);
+    expect(messengerKeys(storage)).toEqual([]);
+    expect(db.rows('moved')).toEqual({});
+  });
+});
+
+withSqlite('records written to AsyncStorage later (a start that could not open SQLite, an older app version)', () => {
   it('joins queues and drafts, and takes that user’s saved chats whole', async () => {
     const db = realDb();
     const storage = memoryStorage({
@@ -340,7 +465,10 @@ withSqlite('records an older app version wrote later (an update without this cod
       [U + 'seq']: 'S1',
       [U + 'drafts']: sealedJson({c1: 'a'}),
     });
-    (storage.multiRemove as jest.Mock<any>).mockRejectedValueOnce(new Error('busy'));
+    // Both steps' removals (the drafts, then the saved chats).
+    (storage.multiRemove as jest.Mock<any>)
+      .mockRejectedValueOnce(new Error('busy'))
+      .mockRejectedValueOnce(new Error('busy'));
     const d = deps(db, storage);
     const kv = createKv(d);
     expect(await kv.backend()).toBe('sqlite');

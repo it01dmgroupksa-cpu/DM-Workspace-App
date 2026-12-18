@@ -22,19 +22,30 @@ import {seal, unseal} from './box';
 // didn't change: its byte budgets, chunk order and crash safety work the same on either store.
 //
 // Moving in (absorb), on every start that opens SQLite: any Messenger record still in AsyncStorage
-// (all of them the first time; later only what an older app version wrote, say an update without
-// this code reaching the new build) is copied in in one transaction, read back and compared, and
-// only then removed from AsyncStorage. Until that works the start keeps using AsyncStorage, so
-// nothing is lost and the next start tries again. Running it again is harmless:
+// (all of them the first time; later normally none: builds with this store have their own update
+// runtime, app.config.js, so an update without this code can't reach them; a start that couldn't
+// open SQLite writes to AsyncStorage though) is copied in, read back and compared inside the
+// transaction, and only then removed from AsyncStorage. Two steps, so the first start doesn't keep
+// Messenger (and its connection to the server) waiting long:
+// 1. the sign-out notes and the small records that must never be lost (the outgoing queue,
+//    drafts, the directory, …): when this fails the start keeps using AsyncStorage, untouched,
+//    and the next start tries again;
+// 2. the saved chats (chats, thread.*, seq), a copy of what the server has that can be large (on
+//    iPhone it has no byte budget): given CACHE_MOVE_MS. When they take longer, or their move
+//    fails, they are left out (removed from AsyncStorage) and reload from the server, as after a
+//    sign-in; the start uses SQLite all the same, and no later start pays for them again.
+// Running it again is harmless:
 // - a user's saved chats (chats, thread.*, seq) only make sense together: when AsyncStorage has any
 //   of them, that user's set is taken whole from it;
 // - outgoing queues are joined by clientId (a repeat is answered with the original message);
 // - drafts are joined (AsyncStorage's text wins for the same chat);
 // - anything else: AsyncStorage's copy wins;
 // - what was taken in already (the same text) is not taken in again when its removal failed;
-// - a second JavaScript runtime of the app (a background task) moving in at the same moment: its
-//   write is waited for (busy_timeout), and a record it moved away while this one looked makes this
-//   look start over once, so saved chats are never cleared for a copy that is gone.
+// - a second JavaScript runtime of the app moving in at the same moment (unlikely: a background
+//   task starts the app's own React host, so there is one runtime at a time): its write is waited
+//   for (busy_timeout, longer than step 2 may hold it), and a saved chat it moved away while this
+//   one looked makes step 2 look again once, so saved chats are never cleared for a copy that is
+//   gone.
 
 type Pair = readonly [string, string | null];
 type Bind = string | number | null;
@@ -76,6 +87,8 @@ export type KvDeps = {
   unseal(raw: string | null): Promise<string | null>;
   // A step that failed (the start then keeps AsyncStorage): for the app's error log.
   report(what: string, error: unknown): void;
+  now?: () => number; // the clock (tests)
+  cacheMoveMs?: number; // CACHE_MOVE_MS (tests)
 };
 
 export const DB_NAME = 'durar-messenger.db';
@@ -85,6 +98,10 @@ const WIPE = 'durar.kv.wipe:';
 const MAX_PARAMS = 500; // keys in one IN (...) list
 const ROWS = 100; // rows in one INSERT
 const READ_CHUNK = 50; // records read from AsyncStorage at a time while moving in (about 30 KB each)
+// How long moving the saved chats in may take on a start (ms; checked between READ_CHUNKs, so a
+// little more in practice). Below busy_timeout (SCHEMA), so a second runtime waiting for it
+// doesn't give up on SQLite.
+export const CACHE_MOVE_MS = 3000;
 
 // outbox.ts's records: messenger.<user>.<record>, or messenger.<user>.thread.<chat>[.<chunk>].
 // Other keys under messenger. stay in AsyncStorage (the session, push tokens, stickers…).
@@ -309,8 +326,8 @@ async function joined(
   return deps.seal(JSON.stringify({...a, ...b}));
 }
 
-// absorb found a record gone that it had listed a moment before (see there). Told by its name, not
-// instanceof (Error subclasses don't survive every class transform).
+// absorb found a saved chat gone that it had listed a moment before (see there). Told by its name,
+// not instanceof (Error subclasses don't survive every class transform).
 const MOVED_MEANWHILE = 'MovedMeanwhile';
 function movedMeanwhile() {
   const error = new Error('Saved chats were moved to the new store by another part of the app meanwhile');
@@ -318,17 +335,29 @@ function movedMeanwhile() {
   return error;
 }
 const isMovedMeanwhile = (error: unknown) => (error as Error | null)?.name === MOVED_MEANWHILE;
+function tooSlow(records: number, ms: number) {
+  return new Error(
+    `the saved chats took over ${Math.round(ms / 100) / 10} s to move (${records} records): they reload from the server`,
+  );
+}
 
-// Moves what AsyncStorage still holds into SQLite (see the top). Throws when anything before the
-// removal from AsyncStorage fails: then this start keeps AsyncStorage, whose records are untouched.
-export async function absorb(db: SqlDb, deps: Pick<KvDeps, 'storage' | 'seal' | 'unseal' | 'report'>) {
+export type AbsorbDeps = Pick<KvDeps, 'storage' | 'seal' | 'unseal' | 'report' | 'now' | 'cacheMoveMs'>;
+
+// Copies keys (and applies the sign-out notes wipes) in one transaction, read back and compared
+// inside it, then removes AsyncStorage's copies. Throws when anything before the removal fails: then
+// AsyncStorage's records are untouched. tick: throws to give up (undoing the copy). Returns whether
+// AsyncStorage's copies went (if not, they stay, and table moved remembers they were taken in).
+async function moveIn(
+  db: SqlDb,
+  deps: AbsorbDeps,
+  keys: readonly string[],
+  wipes: readonly string[],
+  tick: () => void = () => {},
+): Promise<boolean> {
   const s = deps.storage;
-  const all = await s.getAllKeys();
-  const keys = all.filter(k => recordOf(k) !== null);
-  const wipes = all.filter(k => k.startsWith(WIPE));
-  if (!keys.length && !wipes.length) return;
   const wipeValues = new Map<string, string>();
-  for (const [key, value] of await s.multiGet(wipes)) if (value !== null) wipeValues.set(key, value);
+  if (wipes.length)
+    for (const [key, value] of await s.multiGet(wipes)) if (value !== null) wipeValues.set(key, value);
   // What earlier starts took in already (their removal from AsyncStorage failed): the same text
   // is not taken in again.
   const before = new Map<string, string>();
@@ -340,9 +369,11 @@ export async function absorb(db: SqlDb, deps: Pick<KvDeps, 'storage' | 'seal' | 
       before.set(row.key, row.print);
   const prints = new Map<string, string>(); // AsyncStorage's text, per key
   if (before.size)
-    for (const part of chunked(keys, READ_CHUNK))
+    for (const part of chunked(keys, READ_CHUNK)) {
+      tick();
       for (const [key, value] of await s.multiGet(part))
         if (value !== null) prints.set(key, fingerprint(value));
+    }
   const fresh = (key: string) => !before.size || before.get(key) !== prints.get(key);
   // Users whose saved chats come whole from AsyncStorage: any of those records is new to SQLite.
   const cacheUsers = new Set<string>();
@@ -375,12 +406,13 @@ export async function absorb(db: SqlDb, deps: Pick<KvDeps, 'storage' | 'seal' | 
         );
       }
       for (const part of chunked(taken, READ_CHUNK)) {
+        tick();
         const rows: [string, string][] = [];
         for (const [key, value] of await s.multiGet(part)) {
           if (value === null) {
-            // Gone since the keys were listed: another JavaScript runtime of this app (a background
-            // task started at the same moment) moved it in meanwhile. A user's saved chats were
-            // just cleared above to be taken whole: undo, and look again (createKv).
+            // Gone since the keys were listed: another JavaScript runtime of this app moved it in
+            // meanwhile. A user's saved chats were just cleared above to be taken whole: undo, and
+            // look again (moveCache).
             if (isCache(recordOf(key)!.record)) throw movedMeanwhile();
             continue;
           }
@@ -405,6 +437,7 @@ export async function absorb(db: SqlDb, deps: Pick<KvDeps, 'storage' | 'seal' | 
       }
       // Read back and compared inside the transaction: a difference undoes all of it.
       for (const part of chunked([...expected.keys()], READ_CHUNK)) {
+        tick();
         const found = await db.getAllAsync<{key: string; value: string}>(
           `SELECT key, value FROM kv WHERE key IN (${marks(part.length)})`,
           ...part,
@@ -412,7 +445,7 @@ export async function absorb(db: SqlDb, deps: Pick<KvDeps, 'storage' | 'seal' | 
         const got = new Map(found.map(row => [row.key, fingerprint(row.value)]));
         for (const key of part)
           if (got.get(key) !== expected.get(key))
-            throw new Error(`Saved chats moved to the new store read back differently (${recordOf(key)?.record})`);
+            throw new Error(`Records moved to the new store read back differently (${recordOf(key)?.record})`);
       }
       for (const part of chunked([...moved], ROWS))
         await db.runAsync(
@@ -424,10 +457,84 @@ export async function absorb(db: SqlDb, deps: Pick<KvDeps, 'storage' | 'seal' | 
   // taken in already (moved).
   try {
     for (const part of chunked([...keys, ...wipes], MAX_PARAMS)) await s.multiRemove(part);
-    await db.runAsync('DELETE FROM moved');
+    return true;
   } catch (error) {
     deps.report('remove the moved copies', error);
+    return false;
   }
+}
+
+const cacheKeys = (keys: readonly string[]) => keys.filter(k => isCache(recordOf(k)!.record));
+
+// Step 2 (see the top): the saved chats, within CACHE_MOVE_MS. Never throws (step 1 is done: this
+// start uses SQLite whatever happens here). Returns whether AsyncStorage's copies went.
+async function moveCache(db: SqlDb, deps: AbsorbDeps, listed: readonly string[]): Promise<boolean> {
+  const now = deps.now ?? Date.now;
+  const limit = deps.cacheMoveMs ?? CACHE_MOVE_MS;
+  const started = now();
+  let keys = listed;
+  const tick = () => {
+    if (now() - started > limit) throw tooSlow(keys.length, limit);
+  };
+  try {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await moveIn(db, deps, keys, [], tick);
+      } catch (error) {
+        if (!isMovedMeanwhile(error)) throw error;
+        // Another runtime of the app moved saved chats in meanwhile: look again at what is left.
+        // A second time, it is still at it: what it leaves is moved at the next start.
+        if (attempt > 1) return false;
+        keys = cacheKeys((await deps.storage.getAllKeys()).filter(k => recordOf(k) !== null));
+        if (!keys.length) return true;
+      }
+    }
+  } catch (error) {
+    // Too slow, or the move failed (undone): AsyncStorage's saved chats are left out and reload
+    // from the server. SQLite's own copy, if it has one (older), stays: it is whole up to its own
+    // change number, from which the app catches up.
+    deps.report('move the saved chats in', error);
+    try {
+      for (const part of chunked(keys, MAX_PARAMS)) await deps.storage.multiRemove(part);
+      return true;
+    } catch (e) {
+      deps.report('remove the saved chats left out', e);
+      return false;
+    }
+  }
+}
+
+// Moves what AsyncStorage still holds into SQLite, in two steps (see the top). Throws when step 1
+// fails before AsyncStorage's copies are removed: then this start keeps AsyncStorage, whose records
+// are untouched.
+export async function absorb(db: SqlDb, given: AbsorbDeps) {
+  // A report that throws must not turn a finished step 1 into a fallback to AsyncStorage.
+  const deps: AbsorbDeps = {
+    ...given,
+    report: (what, error) => {
+      try {
+        given.report(what, error);
+      } catch {
+        /* dropped */
+      }
+    },
+  };
+  const all = await deps.storage.getAllKeys();
+  const keys = all.filter(k => recordOf(k) !== null);
+  const wipes = all.filter(k => k.startsWith(WIPE));
+  if (!keys.length && !wipes.length) return;
+  const cache = cacheKeys(keys);
+  const small = keys.filter(k => !isCache(recordOf(k)!.record));
+  let removed = true;
+  if (small.length || wipes.length) removed = await moveIn(db, deps, small, wipes);
+  if (cache.length) removed = (await moveCache(db, deps, cache)) && removed;
+  // Every copy in AsyncStorage went: nothing taken in needs remembering.
+  if (removed)
+    try {
+      await db.runAsync('DELETE FROM moved');
+    } catch (error) {
+      deps.report('remove the moved copies', error);
+    }
 }
 
 export function createKv(deps: KvDeps) {
@@ -460,16 +567,11 @@ export function createKv(deps: KvDeps) {
         report('open', error);
         return (current = fallback);
       }
-      // Once more when another runtime moved records in meanwhile: the second look finds them moved.
-      for (let attempt = 1; ; attempt++) {
-        try {
-          await absorb(db, {...deps, report});
-          break;
-        } catch (error) {
-          if (isMovedMeanwhile(error) && attempt < 2) continue;
-          report('move saved chats in', error);
-          return (current = fallback);
-        }
+      try {
+        await absorb(db, {...deps, report});
+      } catch (error) {
+        report('move the outgoing queue and drafts in', error);
+        return (current = fallback);
       }
       return (current = sqliteStore(db));
     })());
@@ -519,8 +621,9 @@ export type Kv = ReturnType<typeof createKv>;
 // kv: the records. moved: what was taken in from AsyncStorage while its copy there remains
 // (key -> fingerprint of AsyncStorage's text; emptied once AsyncStorage's copies are gone).
 // WAL with synchronous FULL: a commit is on disk before it is reported done, and a crash or a
-// power cut mid-write leaves the last commit whole. busy_timeout: a second JavaScript runtime
-// (a background task started while the app is closed) waits for the other's write instead of
+// power cut mid-write leaves the last commit whole. busy_timeout: should a second JavaScript
+// runtime of the app ever open the file at the same moment (a background task normally starts the
+// app's own React host, the one the screen then uses), it waits for the other's write instead of
 // failing at once, which would send that start back to AsyncStorage.
 export const SCHEMA = [
   'PRAGMA busy_timeout = 5000',
