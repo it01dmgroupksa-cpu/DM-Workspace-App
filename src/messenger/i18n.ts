@@ -388,7 +388,8 @@ const S = {
   'agent.status': ['CEO agent · ask anything about the business', 'الوكيل التنفيذي · اسأل عن أي شيء في العمل'],
   'assistant.status': [
     'Type /help to see what it can tell you',
-    'اكتب /help لترى ما يمكنه إخبارك به',
+    // The mark before the slash keeps "/help" reading left to right inside the Arabic.
+    'اكتب \u200E/help لترى ما يمكنه إخبارك به',
   ],
   // A command in the list shown while "/..." is typed in the Durar Assistant chat (CommandSuggestions).
   'command.label': ['Use {command}: {about}', 'استخدم {command}: {about}'],

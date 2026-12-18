@@ -28,7 +28,9 @@ import {
 } from '../src/messenger/assistantCommands';
 import {CommandSuggestions} from '../src/messenger/components/CommandSuggestions';
 import {createMessenger} from '../src/messenger/store';
-import {setLanguageForTests} from '../src/messenger/i18n';
+import {setLanguageForTests, t} from '../src/messenger/i18n';
+import {preview} from '../src/messenger/format';
+import type {Conversation} from '../src/messenger/types';
 
 const LIST: AssistantCommand[] = [
   {command: '/help', en: 'The commands you can use here', ar: 'الأوامر التي يمكنك استخدامها هنا', who: 'everyone'},
@@ -116,6 +118,42 @@ describe('the suggestion list', () => {
     });
     expect(view.toJSON()).toBeNull();
     setLanguageForTests('en');
+  });
+
+  it("the chat's subtitle keeps /help's slash on the left in Arabic", () => {
+    setLanguageForTests('ar');
+    // A left-to-right mark right before the slash, as in the panel's Arabic answers.
+    expect(t('assistant.status')).toContain('\u200E/help');
+    setLanguageForTests('en');
+    expect(t('assistant.status')).toBe('Type /help to see what it can tell you');
+  });
+
+  it('an empty Durar Assistant chat in the chat list says to type /help', () => {
+    // The panel opens this chat for everyone, with nothing in it yet.
+    const empty = (over: Partial<Conversation>): Conversation => ({
+      id: 'c1',
+      kind: 'direct',
+      title: '',
+      peer: 'durar-assistant',
+      role: 'member',
+      pinned: false,
+      archived: false,
+      unread: 0,
+      memberCount: 2,
+      createdAt: '2026-12-18T00:00:00.000Z',
+      ...over,
+    });
+    const people = new Map();
+    expect(preview(empty({}), 'sara@dm.sa', people)).toBe('Type /help to see what it can tell you');
+    // Another empty direct chat stays blank; once the assistant wrote, its message shows.
+    expect(preview(empty({peer: 'ali@dm.sa'}), 'sara@dm.sa', people)).toBe('');
+    expect(
+      preview(
+        empty({last: {id: 'm', sender: 'durar-assistant', kind: 'text', body: 'Reminder', at: '2026-12-18T01:00:00.000Z'}}),
+        'sara@dm.sa',
+        people,
+      ),
+    ).toBe('Reminder');
   });
 });
 
