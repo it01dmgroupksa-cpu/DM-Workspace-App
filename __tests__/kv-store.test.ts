@@ -12,7 +12,17 @@ import {
 } from '../src/messenger/kvStore';
 
 // Messenger's own SQLite store (kvStore.ts), against a real SQLite (Node's node:sqlite) standing in
-// for expo-sqlite, and an in-memory AsyncStorage.
+// for expo-sqlite, and an in-memory AsyncStorage. Node versions without node:sqlite (before 22.5)
+// skip the parts that need it.
+const hasSqlite = (() => {
+  try {
+    require('node:sqlite');
+    return true;
+  } catch {
+    return false;
+  }
+})();
+const withSqlite = hasSqlite ? describe : describe.skip;
 
 type Row = Record<string, string>;
 function realDb() {
@@ -141,7 +151,7 @@ describe('builds without SQLite', () => {
   });
 });
 
-describe('moving in on the first start with SQLite', () => {
+withSqlite('moving in on the first start with SQLite', () => {
   const before = {
     [U + 'outbox']: sealedJson([{clientId: 'a', conversationId: 'c1'}]),
     [U + 'drafts']: sealedJson({c1: 'hi'}),
@@ -177,6 +187,29 @@ describe('moving in on the first start with SQLite', () => {
     const again = createKv(deps(db, storage));
     expect(await again.backend()).toBe('sqlite');
     expect(db.rows('kv')).toEqual(copy);
+  });
+
+  it('loses nothing when another part of the app moves the records in at the same moment', async () => {
+    const db = realDb();
+    const storage = memoryStorage(before);
+    // The other runtime (a background task): moved everything in and removed AsyncStorage's copies…
+    await createKv(deps(db, storage)).backend();
+    const copy = db.rows('kv');
+    // …just after this one listed AsyncStorage's keys.
+    const listAll = storage.getAllKeys;
+    let listed = false;
+    storage.getAllKeys = async () => {
+      if (listed) return listAll();
+      listed = true;
+      return Object.keys(before);
+    };
+    const d = deps(db, storage);
+    const kv = createKv(d);
+    expect(await kv.backend()).toBe('sqlite');
+    expect(db.rows('kv')).toEqual(copy); // the saved chats were not cleared
+    expect(db.rows('moved')).toEqual({});
+    expect(d.report).not.toHaveBeenCalled();
+    expect(await kv.getItem(U + 'thread.c1.0')).toBe(before[U + 'thread.c1.0']);
   });
 
   it('keeps AsyncStorage when SQLite reads back something else, and tries again next start', async () => {
@@ -249,7 +282,7 @@ describe('moving in on the first start with SQLite', () => {
   });
 });
 
-describe('records an older app version wrote later (an update without this code)', () => {
+withSqlite('records an older app version wrote later (an update without this code)', () => {
   it('joins queues and drafts, and takes that user’s saved chats whole', async () => {
     const db = realDb();
     const storage = memoryStorage({
@@ -354,7 +387,7 @@ describe('records an older app version wrote later (an update without this code)
   });
 });
 
-describe('the SQLite store', () => {
+withSqlite('the SQLite store', () => {
   async function opened(initial: Record<string, string> = {}) {
     const db = realDb();
     const storage = memoryStorage(initial);
@@ -424,7 +457,7 @@ describe('the SQLite store', () => {
   });
 });
 
-describe('absorb by itself', () => {
+withSqlite('absorb by itself', () => {
   let db: ReturnType<typeof realDb>;
   beforeEach(() => {
     db = realDb();

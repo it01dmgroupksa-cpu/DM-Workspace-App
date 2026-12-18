@@ -7,7 +7,12 @@ import {beforeEach, describe, expect, it, jest} from '@jest/globals';
 
 jest.mock('../src/messenger/kvStore', () => {
   const actual = jest.requireActual('../src/messenger/kvStore') as typeof import('../src/messenger/kvStore');
-  const {DatabaseSync} = require('node:sqlite');
+  let DatabaseSync: any;
+  try {
+    DatabaseSync = require('node:sqlite').DatabaseSync;
+  } catch {
+    return actual; // Node before 22.5: the tests below are skipped
+  }
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(actual.SCHEMA.replace(/PRAGMA[^;]*;/g, ''));
   const db = {
@@ -59,6 +64,8 @@ import {
 } from '../src/messenger/outbox';
 import type {Conversation, Message} from '../src/messenger/types';
 const {mockRows} = require('../src/messenger/kvStore') as {mockRows: () => Record<string, string>};
+// node:sqlite came with Node 22.5: without it these tests are skipped.
+const withSqlite = typeof mockRows === 'function' ? describe : describe.skip;
 
 const ME = 'sara@dm.sa';
 const P = `messenger.${ME}.`;
@@ -90,7 +97,7 @@ const conv = (id: string, n: number) =>
   }) as unknown as Conversation;
 const ids = (list: Message[]) => list.map(m => m.id);
 
-describe('the first start on a build with SQLite', () => {
+withSqlite('the first start on a build with SQLite', () => {
   beforeEach(async () => {
     // What the older build left in AsyncStorage.
     await AsyncStorage.multiSet([

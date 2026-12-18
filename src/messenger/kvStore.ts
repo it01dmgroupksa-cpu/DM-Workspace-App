@@ -31,7 +31,10 @@ import {seal, unseal} from './box';
 // - outgoing queues are joined by clientId (a repeat is answered with the original message);
 // - drafts are joined (AsyncStorage's text wins for the same chat);
 // - anything else: AsyncStorage's copy wins;
-// - what was taken in already (the same text) is not taken in again when its removal failed.
+// - what was taken in already (the same text) is not taken in again when its removal failed;
+// - a second JavaScript runtime of the app (a background task) moving in at the same moment: its
+//   write is waited for (busy_timeout), and a record it moved away while this one looked makes this
+//   look start over once, so saved chats are never cleared for a copy that is gone.
 
 type Pair = readonly [string, string | null];
 type Bind = string | number | null;
@@ -306,6 +309,16 @@ async function joined(
   return deps.seal(JSON.stringify({...a, ...b}));
 }
 
+// absorb found a record gone that it had listed a moment before (see there). Told by its name, not
+// instanceof (Error subclasses don't survive every class transform).
+const MOVED_MEANWHILE = 'MovedMeanwhile';
+function movedMeanwhile() {
+  const error = new Error('Saved chats were moved to the new store by another part of the app meanwhile');
+  error.name = MOVED_MEANWHILE;
+  return error;
+}
+const isMovedMeanwhile = (error: unknown) => (error as Error | null)?.name === MOVED_MEANWHILE;
+
 // Moves what AsyncStorage still holds into SQLite (see the top). Throws when anything before the
 // removal from AsyncStorage fails: then this start keeps AsyncStorage, whose records are untouched.
 export async function absorb(db: SqlDb, deps: Pick<KvDeps, 'storage' | 'seal' | 'unseal' | 'report'>) {
@@ -364,7 +377,13 @@ export async function absorb(db: SqlDb, deps: Pick<KvDeps, 'storage' | 'seal' | 
       for (const part of chunked(taken, READ_CHUNK)) {
         const rows: [string, string][] = [];
         for (const [key, value] of await s.multiGet(part)) {
-          if (value === null) continue;
+          if (value === null) {
+            // Gone since the keys were listed: another JavaScript runtime of this app (a background
+            // task started at the same moment) moved it in meanwhile. A user's saved chats were
+            // just cleared above to be taken whole: undo, and look again (createKv).
+            if (isCache(recordOf(key)!.record)) throw movedMeanwhile();
+            continue;
+          }
           const {record} = recordOf(key)!;
           let text = value;
           if (record === 'outbox' || record === 'drafts') {
@@ -441,11 +460,16 @@ export function createKv(deps: KvDeps) {
         report('open', error);
         return (current = fallback);
       }
-      try {
-        await absorb(db, {...deps, report});
-      } catch (error) {
-        report('move saved chats in', error);
-        return (current = fallback);
+      // Once more when another runtime moved records in meanwhile: the second look finds them moved.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await absorb(db, {...deps, report});
+          break;
+        } catch (error) {
+          if (isMovedMeanwhile(error) && attempt < 2) continue;
+          report('move saved chats in', error);
+          return (current = fallback);
+        }
       }
       return (current = sqliteStore(db));
     })());
@@ -495,8 +519,11 @@ export type Kv = ReturnType<typeof createKv>;
 // kv: the records. moved: what was taken in from AsyncStorage while its copy there remains
 // (key -> fingerprint of AsyncStorage's text; emptied once AsyncStorage's copies are gone).
 // WAL with synchronous FULL: a commit is on disk before it is reported done, and a crash or a
-// power cut mid-write leaves the last commit whole.
+// power cut mid-write leaves the last commit whole. busy_timeout: a second JavaScript runtime
+// (a background task started while the app is closed) waits for the other's write instead of
+// failing at once, which would send that start back to AsyncStorage.
 export const SCHEMA = [
+  'PRAGMA busy_timeout = 5000',
   'PRAGMA journal_mode = WAL',
   'PRAGMA synchronous = FULL',
   'CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)',
