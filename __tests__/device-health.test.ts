@@ -155,6 +155,8 @@ describe('iPhone: MetricKit reports', () => {
       {id: 'hang-1', type: 'hang', at: NOW - 4000, hangMs: 450},
       {id: 'hang-2', type: 'hang', at: NOW - 3000, hangMs: 6400, stack: 'UIKitCore + 1'},
       {id: 'crash-2', type: 'crash', at: NOW - 2000, objcException: 'NSInvalidArgumentException: *** -[__NSArrayM insertObject:atIndex:]: object cannot be nil'},
+      // A JavaScript error that ended the app: errorLog.ts reported it already.
+      {id: 'crash-3', type: 'crash', at: NOW - 1000, signal: 6, objcException: 'RCTFatalException: Unhandled JS Exception: TypeError: x is undefined: TypeError'},
     ]);
     const {health, logged} = load('ios', {takeDiagnostics, dropDiagnostics});
     expect(await health.reportIosDiagnostics()).toBe(3);
@@ -166,7 +168,7 @@ describe('iPhone: MetricKit reports', () => {
     expect(logged[0].stack).toBe('DMWorkspaceApp + 1234');
     expect(logged[0].context).toMatchObject({report: 'crash', signal: 11, lastRun: 'update deadbeef app 1.0.1'});
     // Every report handled goes, the short hang too.
-    expect(dropDiagnostics).toHaveBeenCalledWith(['crash-1', 'hang-1', 'hang-2', 'crash-2']);
+    expect(dropDiagnostics).toHaveBeenCalledWith(['crash-1', 'hang-1', 'hang-2', 'crash-2', 'crash-3']);
   });
 
   it('starts once, sets this run’s summary and listens for reports that arrive later', async () => {
@@ -181,6 +183,8 @@ describe('iPhone: MetricKit reports', () => {
       }),
     };
     const {health, logged} = load('ios', module);
+    // index.tsx sets the summary at once and starts the rest a little later.
+    health.setRunSummary();
     health.startDeviceHealth();
     health.startDeviceHealth();
     expect(module.setStateSummary).toHaveBeenCalledTimes(1);

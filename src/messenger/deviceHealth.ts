@@ -78,6 +78,7 @@ function native(): Native | null {
 export function resetDeviceHealthForTests() {
   cached = undefined;
   started = false;
+  summarized = false;
 }
 
 // ---------- why the last run ended ----------
@@ -171,6 +172,9 @@ export function iosReport(d: IosDiagnostic): Report | null {
     terminationReason: d.terminationReason ? d.terminationReason.slice(0, 300) : null,
   };
   if (d.type === 'crash') {
+    // A JavaScript error that ended the app (React Native's RCTFatal, named from iOS 17) was
+    // reported by itself (errorLog.ts).
+    if (/^RCTFatalException\b/.test(d.objcException || '')) return null;
     const cause = d.objcException
       ? shortCause(d.objcException.replace(/:\s*/, ' '))
       : d.terminationReason
@@ -249,11 +253,13 @@ export async function reportIosDiagnostics() {
   return reported;
 }
 
+let summarized = false;
 // What this run is, handed back with its exit (Android) or with MetricKit's reports (iPhone): the
-// app update it runs.
+// app update it runs. Once a run (that doesn't change until the next start).
 export function setRunSummary() {
   const m = native();
-  if (typeof m?.setStateSummary !== 'function') return;
+  if (summarized || typeof m?.setStateSummary !== 'function') return;
+  summarized = true;
   let update = 'embedded';
   let version = '';
   try {
@@ -268,7 +274,9 @@ export function setRunSummary() {
 }
 
 let started = false;
-// Once per app start (messenger/index.tsx), a little after it, off the start's busy moment.
+// Once per app start (messenger/index.tsx), a little after it, off the start's busy moment. The
+// run's summary is usually set already (index.tsx sets it at once, so a crash in the first seconds
+// has it too).
 export function startDeviceHealth() {
   if (started || !native()) return;
   started = true;
