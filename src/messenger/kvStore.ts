@@ -1,6 +1,5 @@
 import {Platform} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {requireOptionalNativeModule} from 'expo';
 import {seal, unseal} from './box';
 
 // Where Messenger's saved records live (outbox.ts: the outgoing queue, drafts, the chat list and
@@ -651,9 +650,13 @@ async function openDefault(): Promise<SqlDb> {
 let reported = false;
 export const kv = createKv({
   // The database class, not just the module: present only where expo-sqlite's native side is.
-  available: () =>
-    Platform.OS !== 'web' &&
-    typeof requireOptionalNativeModule<{NativeDatabase?: unknown}>('ExpoSQLite')?.NativeDatabase === 'function',
+  // expo is required here, not at the top: should it fail to load (a test that stubs React Native),
+  // that means no SQLite (createKv), not a Messenger that fails to load.
+  available: () => {
+    if (Platform.OS === 'web') return false;
+    const {requireOptionalNativeModule} = require('expo') as typeof import('expo');
+    return typeof requireOptionalNativeModule<{NativeDatabase?: unknown}>('ExpoSQLite')?.NativeDatabase === 'function';
+  },
   open: openDefault,
   storage: AsyncStorage as unknown as AsyncStorageLike,
   seal,
