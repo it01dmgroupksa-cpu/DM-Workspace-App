@@ -36,6 +36,8 @@ else if (args[0] === 'update') {
   if (state.publishFails) { process.stderr.write('upload failed\\n'); process.exit(1); }
   fs.mkdirSync('dist', {recursive: true});
   fs.writeFileSync('dist/bundle.js', 'x');
+  // Another session changing the checkout while eas-cli bundles.
+  if (state.intrudeDuringPublish) fs.writeFileSync('intruder.txt', 'x');
   const platform = args[args.indexOf('--platform') + 1];
   const message = args[args.indexOf('--message') + 1];
   const head = execFileSync('git', ['rev-parse', 'HEAD']).toString().trim();
@@ -138,6 +140,7 @@ describe('scripts/release.mjs', () => {
     expect(r.out).toMatch(/updateNumber to 5 \(new file\)/);
     expect(r.out).toMatch(/"#5 Status pill fix"/);
     expect(r.out).toMatch(/Durar app update #5 \(Android\): Status pill fix/);
+    expect(r.out).toMatch(/note {7}this is the repository's main checkout/);
     expect(r.status).toBe(0);
     expect(git(ctx.work, 'rev-parse', 'HEAD')).toBe(ctx.base);
     expect(git(ctx.work, 'status', '--porcelain')).toBe('');
@@ -226,22 +229,51 @@ describe('scripts/release.mjs', () => {
     expect(git(ctx.work, 'status', '--porcelain')).toBe('');
   });
 
-  test('publishes iOS from a new ios/* branch with the low-memory bundler config, then puts it back', () => {
+  test('publishes iOS from a new ios/* branch in a worktree with the low-memory bundler config, then puts it back', () => {
     const ctx = setup();
-    git(ctx.work, 'checkout', '--quiet', '-b', 'ios/next');
-    write(path.join(ctx.work, 'feature.txt'), 'x');
-    git(ctx.work, 'add', '-A');
-    git(ctx.work, 'commit', '--quiet', '-m', 'feature');
-    const r = release(ctx, ['--platform', 'ios', '--message', 'Calls', '--skip-tests']);
+    // The recommended way: a dedicated worktree, which other sessions do not switch.
+    const wt = path.join(tmp, 'ios-worktree');
+    git(ctx.work, 'worktree', 'add', '--quiet', '-b', 'ios/next', wt);
+    write(path.join(wt, 'feature.txt'), 'x');
+    git(wt, 'add', '-A');
+    git(wt, 'commit', '--quiet', '-m', 'feature');
+    const r = release(ctx, ['--platform', 'ios', '--message', 'Calls', '--skip-tests'], wt);
     expect(r.out).toMatch(/published update #5 for ios/);
     expect(r.status).toBe(0);
-    expect(git(ctx.origin, 'rev-parse', 'ios/next')).toBe(git(ctx.work, 'rev-parse', 'HEAD'));
-    expect(git(ctx.work, 'log', '-1', '--format=%s')).toBe('Release #5 (iPhone): Calls');
+    expect(r.out).not.toMatch(/main checkout/);
+    expect(git(ctx.origin, 'rev-parse', 'ios/next')).toBe(git(wt, 'rev-parse', 'HEAD'));
+    expect(git(wt, 'log', '-1', '--format=%s')).toBe('Release #5 (iPhone): Calls');
     const [call] = published(ctx);
     expect(call.args).toContain('ios');
     expect(call.metro).toMatch(/config\.maxWorkers = 1;/);
-    expect(fs.readFileSync(path.join(ctx.work, 'metro.config.js'), 'utf8')).toBe(DEFAULT_METRO);
-    expect(git(ctx.work, 'status', '--porcelain')).toBe('');
+    expect(fs.readFileSync(path.join(wt, 'metro.config.js'), 'utf8')).toBe(DEFAULT_METRO);
+    expect(git(wt, 'status', '--porcelain')).toBe('');
+    // The main checkout was not touched.
+    expect(git(ctx.work, 'rev-parse', 'HEAD')).toBe(ctx.base);
+  });
+
+  test('publishes only from the release commit: a change before eas-cli stops it, a change during bundling is reported', () => {
+    const ctx = setup();
+    // Another session changes the checkout while the release commit is being pushed.
+    const hook = path.join(ctx.work, '.git', 'hooks', 'pre-push');
+    write(hook, '#!/bin/sh\necho x > intruder.txt\nexit 0\n');
+    fs.chmodSync(hook, 0o755);
+    let r = release(ctx, ['--platform', 'android', '--message', 'x', '--skip-tests']);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/STOP: The checkout changed after the release commit was made[\s\S]*intruder\.txt[\s\S]*#5\) is on origin\/main, but nothing was published[\s\S]*publishes #6/);
+    expect(published(ctx)).toEqual([]);
+    const releaseCommit = git(ctx.work, 'rev-parse', 'HEAD');
+    expect(git(ctx.origin, 'rev-parse', 'main')).toBe(releaseCommit);
+
+    fs.rmSync(hook);
+    fs.rmSync(path.join(ctx.work, 'intruder.txt'));
+    ctx.state.intrudeDuringPublish = true;
+    saveState(ctx);
+    r = release(ctx, ['--platform', 'android', '--message', 'y', '--skip-tests']);
+    expect(r.out).toMatch(/published update #6 for android/);
+    expect(r.out).toMatch(/WARNING: the checkout changed while eas-cli was bundling[\s\S]*intruder\.txt[\s\S]*publish again from a dedicated worktree/);
+    expect(r.status).toBe(0);
+    expect(published(ctx)).toHaveLength(1);
   });
 
   test('a rejected push undoes the release commit and publishes nothing', () => {

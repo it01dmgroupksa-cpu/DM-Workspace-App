@@ -96,6 +96,27 @@ function easJson(root, args) {
   }
 }
 
+// What changed in the checkout since the release commit was made: a moved HEAD or any file change (untracked
+// files count). Empty when the checkout is exactly the release commit.
+function checkoutDrift(git, releaseCommit) {
+  const problems = [];
+  const head = git('rev-parse', 'HEAD');
+  if (head !== releaseCommit) problems.push(`HEAD is now ${short(head)}, not the release commit ${short(releaseCommit)}`);
+  const dirty = git('status', '--porcelain', '--untracked-files=all');
+  if (dirty) problems.push(`files changed:\n${dirty.split('\n').slice(0, 10).join('\n')}`);
+  return problems.join('; ');
+}
+
+// A linked worktree has a .git file; the repository's main checkout has a .git folder. Other sessions switch
+// branches in the main (shared) checkout, which can happen while eas-cli bundles.
+const isLinkedWorktree = (root) => {
+  try {
+    return fs.statSync(path.join(root, '.git')).isFile();
+  } catch {
+    return false;
+  }
+};
+
 function syncState(git, branch) {
   const remote = `refs/remotes/origin/${branch}`;
   if (git.status('rev-parse', '--verify', '--quiet', remote) !== 0) return {remoteExists: false, ahead: 0, behind: 0};
@@ -261,6 +282,12 @@ function main(argv) {
   say(`  live       ${platform} update ${short(live.group)} (runtime ${live.runtimeVersion ?? '?'}) from ${short(live.commit)}: "${live.message}"`);
   if (runtime && !live.sameRuntime) say(`  note       no live update for runtime ${runtime} yet; compared with the newest ${platform} update instead`);
   say(`  required   ${required.map((r) => r.sha).join(', ')} present`);
+  if (!isLinkedWorktree(root))
+    say(
+      '  note       this is the repository\'s main checkout, where other sessions may switch branches. The release stops if the\n' +
+        '             checkout changes before publishing, but cannot stop a switch while eas-cli bundles. A dedicated worktree\n' +
+        '             (git worktree add) is safer.',
+    );
 
   if (skipTests) step('skipping the type check and jest (--skip-tests).');
   else runTests(root);
@@ -287,7 +314,8 @@ function main(argv) {
   step('checking again right before publishing...');
   fetchAndCheckSync(ctx);
   live = liveGuard(ctx);
-  if (git('rev-parse', 'HEAD') !== head) throw new Stop('HEAD moved while the release ran. Start again.');
+  const before = checkoutDrift(git, head);
+  if (before) throw new Stop(`The checkout changed while the release ran (${before}). Nothing was committed or published. Start again.`);
   const n = numberAfter(live);
   const updateMessage = lib.updateMessage(n, message);
   const commitMessage = lib.commitMessage(n, platform, message);
@@ -304,18 +332,41 @@ function main(argv) {
   }
   const releaseCommit = git('rev-parse', 'HEAD');
   step(`pushing ${short(releaseCommit)} to origin/${branch}...`);
-  // The live update's commit must be on GitHub, or the next release's guard cannot find it.
-  const pushed = run('git', ['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`], {cwd: root, capture: false});
+  // The live update's commit must be on GitHub, or the next release's guard cannot find it. The recorded sha is
+  // pushed, not whatever HEAD is by then.
+  const pushed = run('git', ['push', '--quiet', 'origin', `${releaseCommit}:refs/heads/${branch}`], {cwd: root, capture: false});
   if (pushed.status !== 0) {
-    git('reset', '--quiet', '--keep', 'HEAD~1');
-    throw new Stop(`git push failed (did someone push to ${branch} meanwhile?). The release commit was undone; nothing was published. Pull and run again.`);
+    if (git('rev-parse', 'HEAD') === releaseCommit) {
+      git('reset', '--quiet', '--keep', `${releaseCommit}~1`);
+      throw new Stop(`git push failed (did someone push to ${branch} meanwhile?). The release commit was undone; nothing was published. Pull and run again.`);
+    }
+    throw new Stop(
+      `git push failed, and HEAD moved away from the release commit ${short(releaseCommit)} meanwhile, so it was left alone. Nothing was published.`,
+    );
   }
 
+  // eas-cli bundles whatever is in the folder, for minutes. Publish only if the folder is still exactly the
+  // release commit (another session may have switched the branch here during the push).
+  const numberUsed = `The release commit ${short(releaseCommit)} (#${n}) is on origin/${branch}`;
+  const drift = checkoutDrift(git, releaseCommit);
+  if (drift)
+    throw new Stop(
+      `The checkout changed after the release commit was made (${drift}). ${numberUsed}, but nothing was published. ` +
+        `Run the release again from a clean checkout (a dedicated worktree is safest); it publishes #${n + 1}.`,
+    );
+
   const result = publish(ctx, updateMessage);
+  // A change during bundling cannot be stopped from here; say so loudly, since the update may mix two versions.
+  const driftDuring = checkoutDrift(git, releaseCommit);
+  const driftWarning = driftDuring
+    ? `WARNING: the checkout changed while eas-cli was bundling (${driftDuring}). If an update was published it may mix ` +
+      `files from two versions: check it and publish again from a dedicated worktree.`
+    : '';
   if (!result.ok) {
     if (result.stdout) say(tail(result.stdout, 25));
+    if (driftWarning) say(driftWarning);
     throw new Stop(
-      `eas update did not finish. The release commit ${short(releaseCommit)} (#${n}) is on origin/${branch}, but no update was published. ` +
+      `eas update did not finish. ${numberUsed}, but no update was published. ` +
         `Check with: npx.cmd eas-cli update:list --branch production --limit 4 --non-interactive. Running the release again publishes #${n + 1}.`,
     );
   }
@@ -331,6 +382,7 @@ function main(argv) {
     say(tail(result.stdout, 25));
   }
   say(`  commit        ${releaseCommit} (on origin/${branch})`);
+  if (driftWarning) say(`\n${driftWarning}`);
   say('\nAnnouncement (copy, edit if needed):\n');
   say(lib.announcement(n, platform, message));
   return 0;

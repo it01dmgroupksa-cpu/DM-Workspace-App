@@ -83,7 +83,9 @@ The script refuses to publish unless:
 
 1. The working tree is clean (untracked files count).
 2. Android is on `main`; iOS is on an `ios/*` branch. iPhones run an older native build, so their updates
-   come from an `ios/*` branch based on the live iOS update, never from `main`.
+   come from an `ios/*` branch based on the live iOS update, never from `main`. Once the newer iOS build
+   (runtime 3, from `main`) is in the App Store, its updates must publish from `main` too; the release
+   refuses that today, so change `branchProblem` in `scripts/release-lib.js` first.
 3. After `git fetch`, the branch is not behind GitHub. `main` must also not be ahead, because work reaches
    `main` through pull requests.
 4. The live update for that platform and runtime version (from `eas-cli update:list` and `update:view`)
@@ -94,14 +96,21 @@ The script refuses to publish unless:
 6. The type check and Jest pass. The release leaves out `__tests__/release-script.test.js`, which tests this
    tool and takes minutes.
 
-Then it fetches and checks again, raises `updateNumber` in `src/release.json` (creating
-`{"updateNumber": 1}` if the file is missing), and commits that as `Release #<n> (<platform>): <message>`.
-It pushes the commit straight to the branch, so the next release can find the live update's commit. Then it
-publishes with `EAS_SKIP_AUTO_FINGERPRINT=1 eas-cli update --channel production --environment production
---platform <p> --message "#<n> <message>" --non-interactive`. The number is one more than both the file and
-the live update's own `#<n>`, so a number is never used twice. Bundling uses one Metro worker (this PC has
-little free memory), and `dist/` is removed afterwards. At the end it prints the update group id and an
-announcement text to copy.
+Then it fetches and checks again, and sets `updateNumber` in `src/release.json` to the next number: one
+more than both the file's number and the live update's own `#<n>`, so a number is never used twice. If the
+file is missing, it is created with one more than the live update's number (1 if the live update has no
+number). It commits that as `Release #<n> (<platform>): <message>` and pushes that exact commit straight to
+the branch, so the next release can find the live update's commit. Then it publishes with
+`EAS_SKIP_AUTO_FINGERPRINT=1 eas-cli update --channel production --environment production --platform <p>
+--message "#<n> <message>" --non-interactive`. Bundling uses one Metro worker (this PC has little free
+memory), and `dist/` is removed afterwards. At the end it prints the update group id and an announcement
+text to copy.
+
+`eas update` bundles whatever is in the folder. Right before it starts, the release checks that HEAD is still
+the release commit and the tree is still clean, and stops without publishing if not. It cannot stop another
+session switching the branch while the bundle is being built; it checks again afterwards and prints a
+WARNING if that happened. So publish from a dedicated worktree (`git worktree add`), not from a checkout
+that other sessions use; the release prints a note when run from the repository's main checkout.
 
 An `ios/*` branch has no copy of the script. From the iOS worktree, run `main`'s copy by its path; it
 works on the repository of the current folder:

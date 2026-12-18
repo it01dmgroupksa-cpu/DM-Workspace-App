@@ -67,7 +67,8 @@ function parseArgs(argv) {
 }
 
 // Android phones get updates from main. iPhones still run an older native build, so their updates come from an
-// ios/* branch based on the live iOS update, never from main (until the new App Store build is out).
+// ios/* branch based on the live iOS update, never from main (until the new App Store build is out). Once the
+// runtime 3 iOS build from main is in the App Store, its updates publish from main too: allow that here then.
 function branchProblem(platform, branch) {
   if (!branch) return 'HEAD is detached. Check out main (android) or an ios/* branch (ios) first.';
   if (platform === 'android' && branch !== 'main')
