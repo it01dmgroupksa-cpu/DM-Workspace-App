@@ -1,20 +1,35 @@
 import {useSyncExternalStore} from 'react';
 import {AppState, type NativeEventSubscription} from 'react-native';
 import {logError} from './errorLog';
-import type {DocumentApproval} from './documents';
+import {money, type DocumentApproval} from './documents';
 
 // "Waiting for me" (the ⏳ button on the chat list and its screen) and the ready-made Reject reasons, both
 // from the panel (lib/approvals/pending.ts and waiting.ts there). Messenger's bootstrap gives a link signed
 // for this person (pendingApprovals) and the reasons (rejectReasons). An older panel gives neither: the
 // button stays hidden, and the Reject box offers the default reasons below.
 // The list is read when Messenger starts, when the app comes back to the front, a moment after a card
-// changes (someone decided it), after this person decides one, and when the screen opens or is pulled.
+// changes (someone decided it; only for someone who decides cards), after this person decides one, and
+// when the screen opens or is pulled. Air tickets waiting for the travel approver are in it too.
 
-export type CardSummary = Pick<DocumentApproval, 'kind' | 'doctype' | 'name' | 'state'> &
+export type DocSummary = Pick<DocumentApproval, 'kind' | 'doctype' | 'name' | 'state'> &
   Partial<Pick<DocumentApproval, 'date' | 'currency' | 'total' | 'netTotal' | 'partyName' | 'salesPerson' | 'division' | 'lineCount'>> & {
     vehicle?: {plate: string; category?: string | null} | null;
     request?: {type?: string | null; subject?: string | null} | null;
   };
+// An air ticket waiting for the travel approver (the CEO), in his chat with the coordinator who sent it.
+export type TicketSummary = {
+  kind: 'travel';
+  doctype: 'Travel Request';
+  name: string;
+  state: string;
+  date?: string | null; // the first flight's day
+  currency?: string | null;
+  total?: number | null; // none with a shortlist of options
+  partyName?: string | null; // who flies
+  route?: string | null; // "RUH → COK"
+  options?: number | null;
+};
+export type CardSummary = DocSummary | TicketSummary;
 // One card waiting for me: where it is (its chat and message) and since when (ISO).
 export type PendingItem = {messageId: string; conversationId: string; group: string; since: string; card: CardSummary};
 export type Pending = {
@@ -40,13 +55,35 @@ export function pendingView(json: unknown): {items: PendingItem[]; approver: boo
     const since = str(x.since, 40);
     const card = x.card as CardSummary;
     if (!messageId || !conversationId || !Number.isFinite(Date.parse(since)) || !str(card.doctype) || !str(card.name)) continue;
-    items.push({messageId, conversationId, group: str(x.group, 200), since, card: {...card, kind: 'document'}});
+    // An air ticket (a newer panel), else a document card.
+    const kind = card.kind === 'travel' && card.doctype === 'Travel Request' ? 'travel' : 'document';
+    items.push({messageId, conversationId, group: str(x.group, 200), since, card: {...card, kind} as CardSummary});
   }
   return {items, approver: !!json.approver || items.length > 0};
 }
 
+// An air ticket's line: who flies · route · the fare, or how many options there are to pick from.
+export function ticketLine(card: TicketSummary, optionsLabel: (n: number) => string) {
+  const fare = card.options ? optionsLabel(card.options) : card.total ? money(card.total, card.currency) : '';
+  return [card.partyName, card.route, fare].filter(Boolean).join(' · ');
+}
+
+// A card came or changed in a chat (someone decided it, or a new one arrived): whether "Waiting for me" should
+// read again. Only for someone who decides cards, or whom this card names: nobody else's list changes with it
+// (they read again on coming back to the front).
+export function touchesPending(approval: unknown, me?: string | null): boolean {
+  if (!isObject(approval) || !(approval.kind === 'document' || approval.doctype === 'Travel Request')) return false;
+  if (current.approver) return true;
+  const user = (me || '').toLowerCase();
+  if (!user || !isObject(approval.actors)) return false;
+  return Object.values(approval.actors).some(
+    list => Array.isArray(list) && list.some(u => typeof u === 'string' && u.toLowerCase() === user),
+  );
+}
+
 const EMPTY: Pending = {supported: false, items: [], approver: false, loading: false, error: false, loadedAt: 0};
 let link: string | null = null;
+let owner = ''; // whose link it is (Messenger's user, in lower case)
 let current: Pending = EMPTY;
 let generation = 0; // a new source (sign-in, sign-out) makes answers for the old one land nowhere
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -60,22 +97,26 @@ function set(next: Partial<Pending>) {
 }
 
 // Someone with no buttons on cards (and nothing waiting) is read again on coming back to the front at most
-// this often: a card arriving in one of their groups still reads it at once (store.tsx onMessage).
+// this often: a card that names them still reads it at once (touchesPending, store.tsx onMessage).
 export const IDLE_REFRESH_MS = 30 * 60_000;
 
-// From Messenger's bootstrap: the signed link and the reasons (null when signing out).
-export function setPendingSource(next: unknown, reasonList?: unknown) {
+// From Messenger's bootstrap: the signed link, the reasons and whose they are (null when signing out).
+export function setPendingSource(next: unknown, reasonList?: unknown, user?: string | null) {
   setRejectReasons(reasonList);
   const value = typeof next === 'string' && /^https:\/\//.test(next) ? next : null;
-  if (value && link) {
-    // Messenger started again for the same person (signing out clears the source first): the panel signs a
-    // new link each time. What shows stays until the new link's answer comes.
+  const who = value ? (user || '').toLowerCase() : '';
+  if (value && link && who === owner) {
+    // Messenger started again for the same person: the panel signs a new link each time. What shows stays
+    // until the new link's answer comes.
     link = value;
     refreshPendingSoon(0);
     return;
   }
-  if (value === link) return;
+  if (value === link && who === owner) return;
+  // Someone else (or nobody): nothing of the last person's list stays, and an answer still on its way for
+  // their link lands nowhere.
   link = value;
+  owner = who;
   generation += 1;
   if (timer) clearTimeout(timer);
   timer = null;

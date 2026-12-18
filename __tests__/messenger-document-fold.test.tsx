@@ -20,6 +20,7 @@ jest.mock('../src/messenger/whatsapp', () => ({shareErpPdf: jest.fn()}));
 jest.mock('../src/twoFactor', () => ({deviceLang: () => 'en'}));
 
 import {DocumentCard} from '../src/messenger/components/DocumentCard';
+import {PendingRow} from '../src/messenger/components/PendingList';
 import type {Message} from '../src/messenger/types';
 
 const card = (approval: Record<string, unknown>, id = 'm1'): Message =>
@@ -131,5 +132,27 @@ describe('approval cards in a chat', () => {
     press(r, p => p.children && [p.children].flat().some((c: any) => c?.props?.children === 'Margin too low'));
     expect(r.root.findByType(TextInput).props.value).toBe('Please call me');
     expect(texts(r)).toContain('Other…');
+  });
+});
+
+describe('a row of Waiting for me', () => {
+  it('an air ticket shows who flies, the route, the fare, the coordinator and how long it has waited', () => {
+    const onPress = jest.fn();
+    const item = {
+      messageId: 'm-ticket',
+      conversationId: 'c-direct',
+      group: 'Coordinator A',
+      since: '2026-12-17T06:00:00.000Z',
+      card: {kind: 'travel', doctype: 'Travel Request', name: 'HR-TRQ-1', state: 'Pending Approval by CEO', partyName: 'Traveller A', route: 'RUH → COK', total: 1840, currency: 'SAR', options: 0},
+    } as const;
+    let r!: ReactTestRenderer;
+    act(() => {
+      r = create(<PendingRow item={item} now={Date.parse('2026-12-17T11:30:00.000Z')} onPress={onPress} />);
+    });
+    const all = texts(r);
+    expect(all).toEqual(expect.arrayContaining(['HR-TRQ-1', 'Traveller A · RUH → COK · 1,840.00 SAR', 'Coordinator A', '5h']));
+    expect(all.some(x => x.startsWith('Air ticket '))).toBe(true);
+    press(r, p => p.accessibilityRole === 'button');
+    expect(onPress).toHaveBeenCalledWith(item);
   });
 });

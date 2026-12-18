@@ -1,5 +1,5 @@
 import {setErrorReportUrl} from './errorLog';
-import {refreshPendingSoon, setPendingSource} from './waiting';
+import {refreshPendingSoon, setPendingSource, touchesPending} from './waiting';
 import React, {
   createContext,
   useCallback,
@@ -401,8 +401,9 @@ export function createMessenger(me: string, render: () => void) {
 
   // ---------- incoming ----------
   function onMessage(m: Message) {
-    // An approval card came or changed (someone decided it): "Waiting for me" reads again soon.
-    if ((m.approval as {kind?: unknown} | null | undefined)?.kind === 'document') refreshPendingSoon();
+    // An approval card came or changed (someone decided it): "Waiting for me" reads again soon, for
+    // someone who decides cards (or whom this card names).
+    if (touchesPending(m.approval, me)) refreshPendingSoon();
     const c = convs.get(m.conversationId);
     if (!c) return refreshConv(m.conversationId);
     if (hidden.has(m.id)) return;
@@ -1304,6 +1305,8 @@ export function createMessenger(me: string, render: () => void) {
     let bootSeq: number | undefined;
     try {
       const boot = await relay('bootstrap');
+      // Signed out while it was on its way: nothing of it may land (another person may sign in next).
+      if (closed) return;
       state.me = boot.me;
       state.limits = {
         ...DEFAULT_LIMITS,
@@ -1320,7 +1323,7 @@ export function createMessenger(me: string, render: () => void) {
       state.androidApp = boot.androidApp ?? null;
       setErrorReportUrl(boot.errorReport);
       // "Waiting for me" and the ready-made Reject reasons (an older panel sends neither).
-      setPendingSource(boot.pendingApprovals, boot.rejectReasons);
+      setPendingSource(boot.pendingApprovals, boot.rejectReasons, me);
       setCompanyStickers(boot.companyStickers);
       people.set(me, {...boot.me});
       const seen = new Set<string>();

@@ -28,8 +28,11 @@ import {
   refreshPending,
   setPendingSource,
   setRejectReasons,
+  ticketLine,
   toggleReason,
+  touchesPending,
   withReason,
+  type TicketSummary,
 } from '../src/messenger/waiting';
 
 const riyadh = (s: string) => new Date(`${s}+03:00`);
@@ -107,8 +110,8 @@ describe('a decided card folded to a line', () => {
   it('a vehicle shows its plate; a request its type; no amount for a letter, a memo, an MR or a salary change', () => {
     const van = order({doctype: 'Materials Service General Request Form', state: 'Approved', vehicle: {plate: 'ABC 123'}, total: 700, netTotal: null, partyName: null});
     expect(docFoldLine(van)).toBe('ABC 123 · 700.00 SAR');
-    const salary = order({doctype: 'Salary Change', state: 'Approved', partyName: null, total: 9000, netTotal: null, request: {type: 'Increase', subject: 'Omar'}});
-    expect(docFoldLine(salary)).toBe('Increase · Omar');
+    const salary = order({doctype: 'Salary Change', state: 'Approved', partyName: null, total: 9000, netTotal: null, request: {type: 'Increase', subject: 'Employee A'}});
+    expect(docFoldLine(salary)).toBe('Increase · Employee A');
     const mr = order({doctype: 'Material Request', state: 'Rejected', partyName: null, total: 0, request: {subject: 'Pipes'}});
     expect(docFoldLine(mr, 'ar')).toBe('Pipes');
   });
@@ -255,6 +258,55 @@ describe('Waiting for me', () => {
     await jest.runOnlyPendingTimersAsync();
     expect(fetched).toHaveLength(3);
     listen.mockRestore();
+  });
+
+  it('another person signing in never sees the last one’s list, nor an answer still on its way for them', async () => {
+    replies.push(async () => ({ok: true, status: 200, json: async () => ({items: [item()], approver: true})}));
+    setPendingSource('https://panel.example/p?t=a1', [], 'First@dm.sa');
+    await refreshPending();
+    expect(pendingNow().items).toHaveLength(1);
+    // A newer link for the same person (any case) keeps what shows until it is read.
+    setPendingSource('https://panel.example/p?t=a2', [], 'first@dm.sa');
+    expect(pendingNow().items).toHaveLength(1);
+    // The first person's read is slow; meanwhile someone else's Messenger starts.
+    let answer: (v: any) => void = () => {};
+    replies.push(() => new Promise(resolve => (answer = resolve)));
+    const slow = refreshPending();
+    setPendingSource('https://panel.example/p?t=b1', [], 'second@dm.sa');
+    expect(pendingNow()).toMatchObject({supported: true, items: [], approver: false, loadedAt: 0});
+    answer({ok: true, status: 200, json: async () => ({items: [item(), item({messageId: 'm2'})], approver: true})});
+    await slow;
+    expect(pendingNow().items).toEqual([]);
+    replies.push(async () => ({ok: true, status: 200, json: async () => ({items: [], approver: false})}));
+    await jest.runOnlyPendingTimersAsync();
+    expect(fetched.at(-1)).toBe('https://panel.example/p?t=b1');
+    expect(pendingNow()).toMatchObject({items: [], approver: false});
+  });
+
+  it('air tickets keep their kind and show who flies, the route and the fare', () => {
+    const ticket = {kind: 'travel', doctype: 'Travel Request', name: 'HR-TRQ-1', state: 'Pending Approval by CEO', partyName: 'Traveller A + 1', route: 'RUH → COK', total: 1840, currency: 'SAR', options: 0};
+    const view = pendingView({items: [item({card: ticket, group: 'Coordinator A'}), item({messageId: 'm2', card: {...ticket, doctype: 'Sales Order'}})]});
+    expect(view?.items.map(x => x.card.kind)).toEqual(['travel', 'document']);
+    const card = view!.items[0].card as TicketSummary;
+    expect(ticketLine(card, n => `${n} options`)).toBe('Traveller A + 1 · RUH → COK · 1,840.00 SAR');
+    expect(ticketLine({...card, total: null, options: 3}, n => `${n} options`)).toBe('Traveller A + 1 · RUH → COK · 3 options');
+  });
+
+  it('a card changing reads the list again only for someone who decides cards, or whom it names', async () => {
+    const doc = {kind: 'document', doctype: 'Sales Order', actors: {Approve: ['Boss@dm.sa']}};
+    replies.push(async () => ({ok: true, status: 200, json: async () => ({items: [], approver: false})}));
+    setPendingSource('https://panel.example/p?t=x', [], 'clerk@dm.sa');
+    await refreshPending();
+    expect(touchesPending(doc, 'clerk@dm.sa')).toBe(false);
+    expect(touchesPending(doc, 'boss@dm.sa')).toBe(true);
+    expect(touchesPending({doctype: 'Travel Request', state: 'Approved'}, 'clerk@dm.sa')).toBe(false);
+    expect(touchesPending({kind: 'pending-reminder', items: []}, 'boss@dm.sa')).toBe(false);
+    expect(touchesPending(null, 'boss@dm.sa')).toBe(false);
+    replies.push(async () => ({ok: true, status: 200, json: async () => ({items: [], approver: true})}));
+    await refreshPending();
+    expect(touchesPending(doc, 'clerk@dm.sa')).toBe(true);
+    expect(touchesPending({doctype: 'Travel Request', state: 'Approved'}, 'clerk@dm.sa')).toBe(true);
+    expect(touchesPending({kind: 'delivery'}, 'clerk@dm.sa')).toBe(false);
   });
 
   it('only https links are used', () => {

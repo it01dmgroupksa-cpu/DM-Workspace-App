@@ -1477,6 +1477,8 @@ const S = {
   'waiting.error': ["Couldn't load the list. Pull down to try again.", 'تعذّر تحميل القائمة. اسحب للأسفل للمحاولة مجددًا.'],
   'waiting.reminder': ['Still waiting for you', 'ما زال بانتظارك'],
   'waiting.see.all': ['See everything waiting for me', 'عرض كل ما بانتظاري'],
+  'waiting.ticket': ['Air ticket', 'تذكرة طيران'],
+  'waiting.options': ['{n} options', '{n} خيارات'],
   // ---- language ----
   'language.title': ['Language', 'اللغة'],
   'language.phone': ["Phone's language", 'لغة الهاتف'],

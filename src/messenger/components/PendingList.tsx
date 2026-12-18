@@ -8,27 +8,31 @@ import {dirStyle, flipIcon, language, t} from '../i18n';
 import type {MessengerStack} from '../navigation';
 import type {Message} from '../types';
 import {docFoldLine, docTitle, waitedText, waitTone, type DocumentApproval} from '../documents';
-import {pendingView, usePending, type PendingItem} from '../waiting';
+import {pendingView, ticketLine, usePending, type PendingItem} from '../waiting';
 
 // One card waiting for me: what it is, party and amount, its group, and how long it has waited. Used by
 // "Waiting for me" (screens/PendingScreen.tsx) and by Durar Assistant's reminders (ReminderCard below).
+// An air ticket shows who flies, the route and the fare; its "group" is the coordinator whose chat it is in.
 // done: no longer waiting for me (a reminder's card decided since): dimmed, with a tick instead of its age.
 export function PendingRow({item, now, onPress, done}: {item: PendingItem; now: number; onPress: (item: PendingItem) => void; done?: boolean}) {
   const lang = language();
-  const a = item.card as unknown as DocumentApproval;
   const waited = now - Date.parse(item.since);
   const tone = waitTone(waited);
-  const line = docFoldLine(a, lang);
+  const card = item.card;
+  const a = card as unknown as DocumentApproval;
+  const ticket = card.kind === 'travel';
+  const heading = card.kind === 'travel' ? t('waiting.ticket') : docTitle(a, lang);
+  const line = card.kind === 'travel' ? ticketLine(card, n => t('waiting.options', {n})) : docFoldLine(a, lang);
   return (
     <Pressable
       style={({pressed}) => [styles.row, pressed && styles.pressed, done && styles.done]}
       onPress={() => onPress(item)}
       accessibilityRole="button"
-      accessibilityLabel={`${docTitle(a, lang)} ${a.name}, ${waitedText(waited, lang)}`}>
-      <Ionicons name={a.vehicle ? 'car' : 'document-text'} size={18} color={BRAND.accent} />
+      accessibilityLabel={`${heading} ${card.name}, ${waitedText(waited, lang)}`}>
+      <Ionicons name={ticket ? 'airplane' : a.vehicle ? 'car' : 'document-text'} size={18} color={BRAND.accent} />
       <View style={styles.middle}>
         <Text style={styles.title} numberOfLines={1}>
-          {docTitle(a, lang)} <Text style={styles.number}>{a.name}</Text>
+          {heading} <Text style={styles.number}>{card.name}</Text>
         </Text>
         {line ? (
           <Text style={styles.line} numberOfLines={1}>
