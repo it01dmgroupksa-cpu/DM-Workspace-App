@@ -85,7 +85,7 @@ import {nativeCalls, onNativeHangUp, usePictureInPicture} from './nativeCalls';
 import {createNativeCallGuard} from './nativeCallGuard';
 import {feel, setToneReporter} from './callFeedback';
 import {trail} from './callTrail';
-import {createStatsSampler, summarize} from './callStats';
+import {callStart, createStatsSampler, summarize} from './callStats';
 import {diagnostics} from './diagnostics';
 import {callKit, type AudioRoute} from './callKit';
 import {thisDevice} from './device';
@@ -1408,10 +1408,11 @@ function RoomWatcher({
       );
       try {
         const samples = sampler.stop();
+        // Connected time counts from the answer: a caller's room is open while the call still rings.
         if (id && connectedAt && sampler.heard())
           diagnostics.addCall(
             summarize(id, samples, {
-              startedAt: connectedAt,
+              startedAt: callStart(connectedAt, latest.current.s.answeredAt),
               endedAt: Date.now(),
               endReason: disconnect ?? endNotes.get(id) ?? 'ended',
               reconnects: seen.reconnects,

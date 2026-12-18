@@ -137,21 +137,36 @@ export function accumulate(values: number[]) {
 const round = (v: number, digits = 1) => Math.round(v * 10 ** digits) / 10 ** digits;
 const mean = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
 
+// When a call's connected time starts on this phone: once it was answered and this phone was in its room. A caller's
+// room connects while the call still rings (answeredAt comes later), and a call joined or moved here was answered
+// before this phone connected (connectedAt comes later). answeredAt missing: from connecting.
+export function callStart(connectedAt: number, answeredAt?: number | null) {
+  return typeof answeredAt === 'number' && Number.isFinite(answeredAt) ? Math.max(connectedAt, answeredAt) : connectedAt;
+}
+
+// startedAt: callStart. The figures are measured from then: the samples taken before (a caller's ringing, its
+// microphone already sending) count only as the counters' starting point, and the bitrates are over the time the
+// counted bytes took. The path (relay or direct) is the connection's, ringing included.
 export function summarize(
   callId: string,
   samples: StatsSample[],
   info: {startedAt: number; endedAt: number; endReason?: string | null; reconnects?: number; iceRestarts?: number; network?: string | null},
 ): CallSummary {
-  const last = samples[samples.length - 1];
-  const span = last ? Math.max(1, last.at - info.startedAt) : 0;
-  const sent = accumulate(samples.map(s => s.sentBytes));
-  const received = accumulate(samples.map(s => s.recvBytes));
-  const recvPackets = accumulate(samples.map(s => s.recvPackets));
-  const recvLost = accumulate(samples.map(s => s.recvLost));
-  const sentPackets = accumulate(samples.map(s => s.sentPackets));
-  const sentLost = accumulate(samples.map(s => s.sentLost));
-  const jitter = samples.map(s => s.jitterMs).filter((v): v is number => typeof v === 'number');
-  const rtt = samples.map(s => s.rttMs).filter((v): v is number => typeof v === 'number');
+  const from = samples.findIndex(s => s.at >= info.startedAt);
+  const inCall = from < 0 ? [] : samples.slice(from);
+  const before = from > 0 ? samples[from - 1] : null;
+  const last = inCall[inCall.length - 1];
+  const span = last ? Math.max(1, last.at - (before ? before.at : info.startedAt)) : 0;
+  const total = (pick: (s: StatsSample) => number) =>
+    before ? accumulate([before, ...inCall].map(pick)) - pick(before) : accumulate(inCall.map(pick));
+  const sent = total(s => s.sentBytes);
+  const received = total(s => s.recvBytes);
+  const recvPackets = total(s => s.recvPackets);
+  const recvLost = total(s => s.recvLost);
+  const sentPackets = total(s => s.sentPackets);
+  const sentLost = total(s => s.sentLost);
+  const jitter = inCall.map(s => s.jitterMs).filter((v): v is number => typeof v === 'number');
+  const rtt = inCall.map(s => s.rttMs).filter((v): v is number => typeof v === 'number');
   const withPath = samples.filter(s => s.localType || s.relay != null);
   const pairs = new Set(samples.map(s => s.pair).filter(Boolean));
   const lossOf = (lost: number, packets: number) => (lost + packets > 0 ? round((lost / (lost + packets)) * 100, 2) : null);
@@ -173,7 +188,7 @@ export function summarize(
     reconnects: info.reconnects ?? null,
     network: info.network ?? null,
     extra: {
-      samples: samples.length,
+      samples: inCall.length,
       maxJitterMs: jitter.length ? round(Math.max(...jitter)) : null,
       maxRttMs: rtt.length ? round(Math.max(...rtt), 0) : null,
       sentLossPct: sentLoss,

@@ -1,6 +1,7 @@
 import {describe, expect, it, jest} from '@jest/globals';
 import {
   accumulate,
+  callStart,
   createStatsSampler,
   parseStats,
   statEntries,
@@ -103,6 +104,39 @@ describe('call statistics', () => {
       protocol: 'udp',
       pathChanges: 0,
       codec: 'audio/opus',
+    });
+  });
+
+  it('counts a call from its answer: a caller is in the room while it rings', () => {
+    // The caller's room connected at 0 and rang until 12 s; its microphone was sending all along.
+    expect(callStart(0, 12_000)).toBe(12_000);
+    // A call joined or moved here was answered before this phone connected.
+    expect(callStart(5_000, 1_000)).toBe(5_000);
+    expect(callStart(5_000, undefined)).toBe(5_000);
+    expect(callStart(5_000, null)).toBe(5_000);
+    const samples: StatsSample[] = [
+      parseStats([publisher(5_000, 50, 0)], 2_000), // ringing
+      parseStats([publisher(20_000, 200, 0), subscriber(0, 0, 0, 0.2)], 10_000), // ringing: no one else yet
+      parseStats([publisher(40_000, 400, 0), subscriber(30_000, 300, 3, 0.01)], 18_000),
+      parseStats([publisher(60_000, 600, 0), subscriber(70_000, 700, 7, 0.03)], 26_000),
+    ];
+    const summary = summarize('call-3', samples, {startedAt: callStart(0, 12_000), endedAt: 30_000});
+    // 18 s connected, not 30: the ringing is left out.
+    expect(summary.seconds).toBe(18);
+    // Bytes from the last ringing sample (10 s) to the last sample (26 s): 40,000 sent and 70,000 received in 16 s.
+    expect(summary.sendKbps).toBe(20);
+    expect(summary.recvKbps).toBe(35);
+    // Only the answered part's jitter (the ringing sample's 200 ms is not the call's).
+    expect(summary.jitterMs).toBe(20);
+    expect(summary.lossPct).toBe(0.99); // 7 lost of 707
+    expect(summary.extra).toMatchObject({samples: 2, localCandidate: 'relay'});
+    // Nothing sampled after the answer: no figures rather than the ringing's.
+    expect(summarize('call-4', samples.slice(0, 2), {startedAt: 12_000, endedAt: 14_000})).toMatchObject({
+      seconds: 2,
+      sendKbps: null,
+      recvKbps: null,
+      jitterMs: null,
+      lossPct: null,
     });
   });
 
