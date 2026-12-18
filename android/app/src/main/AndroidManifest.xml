@@ -48,7 +48,8 @@
       android:theme="@style/AppTheme">
       <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_notification" />
       <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/notification_color" />
-      <!-- Silent app updates (expo-updates / EAS Update). Raise expo_runtime_version when native code changes. -->
+      <!-- Silent app updates (expo-updates / EAS Update). Raise expo_runtime_version (and app.json's runtimeVersion) when native code changes.
+           Runtime 4: the first build with Messenger's SQLite chat store; see app.config.js for publishing to older APKs (runtime 2). -->
       <meta-data android:name="expo.modules.updates.EXPO_UPDATE_URL" android:value="https://u.expo.dev/bef26b8d-0729-4c34-8d35-77629adcce48" />
       <meta-data android:name="expo.modules.updates.EXPO_RUNTIME_VERSION" android:value="@string/expo_runtime_version" />
       <meta-data android:name="expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY" android:value="{&quot;expo-channel-name&quot;:&quot;production&quot;}" />

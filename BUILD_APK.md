@@ -62,6 +62,16 @@ A bad build can be **Withdrawn** on the same page; phones are then offered the n
 Silent JavaScript updates (EAS) still work as before and need none of this; an APK is only needed
 when native code changes.
 
+## Silent updates and the runtime
+A silent update reaches only the builds of its runtime: `expo_runtime_version` in
+`android/app/src/main/res/values/strings.xml`, the same as `runtimeVersion` in `app.json`. APKs up
+to 1.4 are runtime 2. From the build with Messenger's own chat store (SQLite) they are runtime 4,
+so an update published from an older commit, or rolled back to one, can't reach them (it would
+hide their unsent messages and drafts). While phones still run 1.4, publish each Android update
+twice from the same commit: as usual (runtime 4), then again with `DURAR_ANDROID_RUNTIME=2` set
+(see `app.config.js`). Once every phone has the new APK (App updates > Make required), runtime 2
+needs no more updates.
+
 ## Why an installer may block an APK
 - Not signed with your release key (debug-signed or unsigned): use the signed release build.
 - `versionCode` not higher than the installed version: update refused.
