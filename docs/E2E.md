@@ -9,7 +9,7 @@ after a change to sign-in, Messenger, approval cards, calls or visit photos.
 | --- | --- | --- |
 | `sign-in.yaml` (tag `smoke`) | Signs in on the app's sign-in page, opens the menu | Nothing |
 | `send-message.yaml` | Opens the test chat in Messenger, sends a message, waits for its tick | One message, `Maestro test <random>`, in the test chat |
-| `open-approval-card.yaml` | Opens an approval group, opens a card's Items/Details popup, closes it | Nothing (never taps Approve, Reject, Hold or Open in ERP) |
+| `open-approval-card.yaml` | Opens an approval group, opens a card's Items or Details popup, closes it | Nothing: it never taps Approve, Reject, Hold or Open in ERP, and opens only Items or Details, which only read (Cost calculator can make a Quotation Cost Calculator in ERP, so the flow never opens it) |
 | `call.yaml` | Voice-calls the second test account, waits for the call screen, ends the call | A short missed call for the second test account |
 | `customer-visit-camera.yaml` | Opens Customer Visit Photo up to the camera | Nothing: it stops before the shutter, so no photo, message or ERP record |
 
@@ -113,6 +113,11 @@ With more than one phone connected, pick one with `maestro --device <id from adb
 
 The flows use these `testID`s. Keep them when you change these screens; the Jest test
 `__tests__/maestro-test-ids.test.ts` fails when a flow uses an id that is no longer in the code.
+Built ids are checked with their real values: `menu-item-<page name>` against the page names in
+`App.tsx`, `approval-chip-<popup>` against the card's chips (`DocPopup` in `documents.ts`) and
+`tick-<state>` against the tick states (`ticks` in `format.ts`), so renaming a page breaks the test
+too. A new built `testID` (one with `${...}` in it) must be added to `builtValues` in that test.
+The same test fails if a flow taps an approval chip other than Items or Details.
 
 | Screen | testIDs |
 | --- | --- |
@@ -121,7 +126,7 @@ The flows use these `testID`s. Keep them when you change these screens; the Jest
 | Messenger sign-in (`SignInScreen.tsx`) | `messenger-signin-username`, `messenger-signin-password`, `messenger-signin-submit` |
 | Chat list (`ChatsScreen.tsx`) | `chats-search`, `chat-row` |
 | Chat (`ChatScreen.tsx`, `Composer.tsx`, `Bubble.tsx`) | `chat-call-voice`, `chat-call-video`, `composer-input`, `composer-send`, `tick-pending`, `tick-failed`, `tick-sent`, `tick-delivered`, `tick-read` |
-| Approval card (`DocumentCard.tsx`) | `approval-card`, `approval-chip-<popup>` (`items`, `details`, `history`, ...), `approval-popup`, `approval-popup-close` |
+| Approval card (`DocumentCard.tsx`) | `approval-card`, `approval-chip-<popup>` (`items`, `details`, `history`, ...; flows may tap only `items` and `details`), `approval-popup`, `approval-popup-close` |
 | Call screen (`calls.tsx`) | `call-end` |
 | Visit photo (`CustomerVisitScreen.tsx`) | `visit-allow-camera`, `visit-shutter` |
 | Pop-ups (`AppUpdatePrompt.tsx`, `SilentUpdateNotice.tsx`) | `update-later`, `ota-ok` |

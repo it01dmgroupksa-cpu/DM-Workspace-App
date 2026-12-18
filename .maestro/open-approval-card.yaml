@@ -1,4 +1,4 @@
-# Open an approval card's details (Items, Details, ...) in an approval group, then close them.
+# Open an approval card's Items or Details popup in an approval group, then close it.
 # Needs DURAR_E2E_APPROVAL_CHAT: the name of an approval group the test account is in.
 # Read only: this flow never taps Approve, Reject, Hold or Open in ERP. Give the test account
 # no approval rights in ERP, so its cards show no buttons at all.
@@ -14,14 +14,18 @@ tags:
     env:
       CHAT: ${DURAR_E2E_APPROVAL_CHAT}
 # The newest card is at the bottom; older ones are further up.
+# Only Items (order and quotation cards) or Details (request cards: vehicle, general, material,
+# credit note): every card has one of them, and both only read. Never widen this to the other
+# chips: Cost calculator, for one, makes a Quotation Cost Calculator in ERP (durar_cost_calculator)
+# when the quotation has none. __tests__/maestro-test-ids.test.ts checks this.
 - scrollUntilVisible:
     element:
-      id: "approval-chip-(items|details|requests|expenses|account|history|payments|receivable|cost|receipt)"
+      id: "approval-chip-(items|details)"
     direction: UP
     timeout: 60000
     centerElement: true
 - tapOn:
-    id: "approval-chip-(items|details|requests|expenses|account|history|payments|receivable|cost|receipt)"
+    id: "approval-chip-(items|details)"
     index: 0
 - extendedWaitUntil:
     visible:
