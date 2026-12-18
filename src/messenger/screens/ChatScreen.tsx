@@ -1126,8 +1126,10 @@ export function ChatScreen({
             />
           ) : null}
           {/* Nothing of this chat on the phone yet: placeholder bubbles until the server answers.
-              A chat saved on the phone shows its messages at once instead. */}
-          {!th.loaded && th.loading ? (
+              A chat saved on the phone shows its messages at once instead. So does one holding
+              only a message from a notification or one being sent (the list sees through to
+              this): those show, with the small spinner above them while the rest comes. */}
+          {!th.loaded && th.loading && !th.list.length ? (
             <View style={StyleSheet.absoluteFill} pointerEvents="none">
               <BubblesSkeleton />
             </View>
@@ -1165,9 +1167,11 @@ export function ChatScreen({
             onScrollToIndexFailed={onScrollToIndexFailed}
             ListFooterComponent={
               <>
-                {/* Older messages on their way. Not for a refresh of what shows (a chat saved on
-                    the phone being checked with the server): that changes it in place. */}
-                {th.loadingOlder && th.loaded ? (
+                {/* Older messages on their way: above the oldest shown, or above the only ones
+                    there yet (from a notification, being sent) while the chat first loads. Not for
+                    a refresh of what shows (a chat saved on the phone being checked with the
+                    server): that changes it in place. */}
+                {th.loading && (th.loaded ? !!th.loadingOlder : th.list.length > 0) ? (
                   <ActivityIndicator style={{margin: 12}} color={BRAND.navy} />
                 ) : null}
                 {/* Room above the oldest message for the floating action buttons. */}

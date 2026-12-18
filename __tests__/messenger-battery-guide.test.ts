@@ -150,6 +150,41 @@ describe('the popup', () => {
     expect(shown).toHaveLength(2);
   });
 
+  it("doesn't bring back a setting the phone keeps misreporting, already asked about twice", async () => {
+    const {nativeCalls} = require('../src/messenger/nativeCalls');
+    const all = {
+      notifications: true,
+      callAlerts: true,
+      fullScreen: true,
+      microphone: true,
+      camera: true,
+      battery: true,
+      ringer: 'normal',
+      ringVolume: 5,
+      ringVolumeMax: 7,
+      dnd: false,
+      device: 'Redmi Note',
+      android: '14',
+      is64bit: true,
+      lastRing: '',
+      appVersion: '1.4',
+    };
+    // A build with the native call check that says full-screen calls are off (they are on).
+    nativeCalls.diagnostics.mockResolvedValue({...all, fullScreen: false});
+    try {
+      await AsyncStorage.setItem('messenger.callCheckPrompt', JSON.stringify({count: 2, at: T0, keys: ['fullScreen']}));
+      const shown: string[][] = [];
+      const show = async (_titles: string[], keys: string[]) => void shown.push(keys);
+      expect(await askCallCheck(show, T0 + 5 * DAY)).toBe(true);
+      expect(await askCallCheck(show, T0 + 6 * DAY)).toBe(true);
+      expect(await askCallCheck(show, T0 + 30 * DAY)).toBe(false);
+      // Only the brand line, so the popup is the guide's own (ChatsScreen), not the call check's.
+      expect(shown).toEqual([[BRAND_KEY], [BRAND_KEY]]);
+    } finally {
+      nativeCalls.diagnostics.mockResolvedValue(null);
+    }
+  });
+
   it('never asks after "I\'ve done these steps"', async () => {
     await setGuideDone('xiaomi', true, T0);
     const show = jest.fn(async () => {});

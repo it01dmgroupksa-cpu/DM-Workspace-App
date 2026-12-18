@@ -6,7 +6,8 @@ import {SafeAreaProvider} from 'react-native-safe-area-context';
 
 // Opening a chat: what the phone saved shows at once, also while the server is asked again;
 // placeholder bubbles only when the phone has nothing of the chat; a spinner only above the
-// messages while older ones load.
+// messages while older ones load (or the rest of a chat that so far holds only a notification's
+// message).
 
 const ME = 'me@dm.sa';
 const SARA = 'sara@dm.sa';
@@ -127,6 +128,26 @@ describe('opening a chat', () => {
     const tree = await open({list: [], loaded: false, loading: true});
     expect(skeletons(tree)).toHaveLength(1);
     expect(tree.root.findAllByType(ActivityIndicator)).toHaveLength(0);
+  });
+
+  it('shows a message from a notification over no placeholder while the chat first loads', async () => {
+    // A notification opened for a chat with nothing else saved: its message is already in the
+    // chat (seeded), and the list sees through to the placeholder, so the placeholder stays off.
+    const seeded = msg({id: 'n1', sender: SARA, body: 'From the notification', createdAt: at(1), seeded: true});
+    const tree = await open({list: [seeded], loaded: false, loading: true});
+    expect(mockMessenger.loadMessages).toHaveBeenCalledWith('d1');
+    expect(skeletons(tree)).toHaveLength(0);
+    expect(texts(tree).some(x => x.includes('From the notification'))).toBe(true);
+    // The rest of the chat is on its way: the small spinner above the message.
+    expect(tree.root.findAllByType(ActivityIndicator)).toHaveLength(1);
+  });
+
+  it('shows a message being sent in a chat not loaded yet, with nothing else drawn', async () => {
+    const sending = msg({id: 'local-1', clientId: 'c1', sender: ME, body: 'On its way', createdAt: at(0), pending: true});
+    const tree = await open({list: [sending], loaded: false, loading: false});
+    expect(skeletons(tree)).toHaveLength(0);
+    expect(tree.root.findAllByType(ActivityIndicator)).toHaveLength(0);
+    expect(texts(tree).some(x => x.includes('On its way'))).toBe(true);
   });
 
   it('shows a spinner above the messages only while older ones load', async () => {
