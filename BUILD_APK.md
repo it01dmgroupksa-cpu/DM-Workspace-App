@@ -67,7 +67,9 @@ A silent update reaches only the phones whose built-in runtime version equals ap
 Android and iOS share one fixed value: `4`, from the APK and iOS build made the day it was
 set (before that Android was `2`). Raise it only when native code changes, in `app.json`,
 `android/app/src/main/res/values/strings.xml` and both iOS `Expo.plist` files;
-`__tests__/runtime-version.test.ts` checks that they agree. After a raise, phones on older APKs
+`__tests__/runtime-version.test.ts` checks that they agree. Nothing runs it automatically (CI
+runs only the secret scan): run `npx jest __tests__/runtime-version.test.ts` before every build
+and every `eas update`. After a raise, phones on older APKs
 get no more silent updates from main until they install the new APK: publish it on App updates
 and press **Make required** the same day.
 
