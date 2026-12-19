@@ -28,6 +28,7 @@ import * as Clipboard from 'expo-clipboard';
 import type {StackScreenProps} from '@react-navigation/stack';
 import {relay} from '../api';
 import {ASSISTANT, BRAND} from '../config';
+import {commandsForChat, FALLBACK_COMMANDS} from '../assistantCommands';
 import {convTitle, dayLabel, lastSeen, personOf, shortName, time} from '../format';
 import {useMessenger} from '../store';
 import {dirStyle, fieldAlign, joinNames, mirror, t} from '../i18n';
@@ -1273,6 +1274,14 @@ export function ChatScreen({
             stickers={c.peer === ASSISTANT ? undefined : messenger.stickers}
             onSticker={c.peer === ASSISTANT ? undefined : sendSticker}
             onCutout={file => messenger.removeBackground(id, file)}
+            commands={
+              c.peer === ASSISTANT
+                ? commandsForChat(
+                    limits.assistantCommands ?? FALLBACK_COMMANDS,
+                    messenger.state.agent?.conversationId === c.id,
+                  )
+                : undefined
+            }
             onTyping={() => messenger.sendTyping(id)}
             draft={messenger.draftOf(id)}
             onDraft={text => messenger.setDraft(id, text)}

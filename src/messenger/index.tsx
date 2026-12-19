@@ -21,6 +21,7 @@ import {BroadcastsScreen} from './screens/BroadcastsScreen';
 import {BroadcastScreen} from './screens/BroadcastScreen';
 import {SignInScreen} from './screens/SignInScreen';
 import {DiagnosticsScreen} from './screens/DiagnosticsScreen';
+import {PendingScreen} from './screens/PendingScreen';
 import {ReportProblemScreen} from './screens/ReportProblemScreen';
 import {installErrorReporting} from './telemetry';
 import {logError, startErrorLog} from './errorLog';
@@ -152,6 +153,7 @@ function ChatsContent({standalone}: {standalone?: boolean}) {
         <Stack.Screen name="Broadcasts" component={BroadcastsScreen} />
         <Stack.Screen name="Broadcast" component={BroadcastScreen} />
         <Stack.Screen name="Diagnostics" component={DiagnosticsScreen} />
+        <Stack.Screen name="Pending" component={PendingScreen} />
         <Stack.Screen name="ReportProblem" component={ReportProblemScreen} />
       </Stack.Navigator>
     </StandaloneContext.Provider>

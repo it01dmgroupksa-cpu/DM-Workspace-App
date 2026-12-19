@@ -55,6 +55,8 @@ import {isPhoto} from '../photo/files';
 import {onHandOver, takeHandOver, type Shared} from '../share/inbox';
 import {dirStyle, inputAlign, mirror, t, type StringKey} from '../i18n';
 import {emojify} from './Emoji';
+import {CommandSuggestions} from './CommandSuggestions';
+import type {AssistantCommand} from '../assistantCommands';
 
 export type PickedFile = {
   uri: string;
@@ -103,6 +105,8 @@ type Props = {
   // The chat's saved draft, kept while typing so it survives leaving and restarts.
   draft?: string;
   onDraft?: (text: string) => void;
+  // The Durar Assistant chat: its slash commands, suggested while "/..." is typed.
+  commands?: AssistantCommand[];
 };
 
 async function sizeOf(uri: string) {
@@ -151,6 +155,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     stickers,
     onSticker,
     onCutout,
+    commands,
   },
   ref,
 ) {
@@ -421,6 +426,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         ...matchPeople(mentionable || [], query.query),
       ].slice(0, 6)
     : [];
+  // A suggested command, tapped: it goes in the box, ready to send.
+  function pickCommand(command: AssistantCommand) {
+    setText(command.command);
+    onDraft?.(command.command);
+    setForced({start: command.command.length, end: command.command.length});
+    setCursor(command.command.length);
+  }
   function pickMention(person: Person) {
     if (!query) return;
     const next = insertMention(text, query.start, cursor, person.name);
@@ -461,6 +473,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             </Pressable>
           ))}
         </View>
+      ) : commands?.length && !editing ? (
+        <CommandSuggestions commands={commands} text={text} onPick={pickCommand} />
       ) : null}
       {clipPhoto && !editing && !recording ? (
         <View style={styles.clip}>

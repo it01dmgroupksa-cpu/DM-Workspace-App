@@ -15,13 +15,15 @@ import {
 } from '../src/visits/visitStamp';
 
 describe('customer visit photo', () => {
-  it('shows the page to salesmen (role or Sales Person record) and the testers only', () => {
-    expect(canSeeVisits('sales014@dmgroupksa.com', ['Employee', 'Salesman'])).toBe(true);
-    expect(canSeeVisits('EMARKETING@royal-consultant.com', [])).toBe(true);
-    expect(canSeeVisits('someone@dmgroupksa.com', ['Employee', 'Sales User'])).toBe(false);
-    expect(canSeeVisits(null, null)).toBe(false);
+  it("shows the page to salesmen (role or Sales Person record) and to whom the panel's flag gives it", () => {
+    expect(canSeeVisits(['Employee', 'Salesman'])).toBe(true);
+    expect(canSeeVisits(['Employee', 'Sales User'])).toBe(false);
+    expect(canSeeVisits(null)).toBe(false);
     // A Sales Person record is enough, even without the role.
-    expect(canSeeVisits('sales040@dmgroupksa.com', ['Employee'], true)).toBe(true);
+    expect(canSeeVisits(['Employee'], true)).toBe(true);
+    // Testers: the flag FLAG.customerVisits from the panel.
+    expect(canSeeVisits([], false, true)).toBe(true);
+    expect(canSeeVisits(null, false, false)).toBe(false);
   });
 
   it('writes coordinates as degrees, minutes and seconds', () => {
@@ -123,10 +125,10 @@ describe('customer visit photo', () => {
 
   it('finds the manager by the employee they are', () => {
     const people = [
-      {user: 'a@x.com', employee: '100291 - Ahmed Monther Hadid', name: 'Ahmed Hadid'},
-      {user: 'b@x.com', employee: '100423-Naveed Abbas Abbas', name: 'Naveed'},
+      {user: 'a@dm.sa', employee: '100001 - Sami Ahmed Saleh', name: 'Sami Saleh'},
+      {user: 'b@dm.sa', employee: '100002-Omar Ali Omar', name: 'Omar'},
     ];
-    expect(managerFrom('100423-Naveed Abbas Abbas', people)).toEqual({user: 'b@x.com', name: 'Naveed'});
+    expect(managerFrom('100002-Omar Ali Omar', people)).toEqual({user: 'b@dm.sa', name: 'Omar'});
     expect(managerFrom('', people)).toBeNull();
     expect(managerFrom('999', people)).toBeNull();
   });

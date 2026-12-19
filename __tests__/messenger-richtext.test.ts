@@ -64,9 +64,9 @@ describe('phone numbers in a message', () => {
 
 describe('email addresses in a message', () => {
   it('marks them, apart from mentions and links', () => {
-    expect(pieces('mail sara.ali@dm-group.com.sa, thanks', ['Sara'])).toEqual([
+    expect(pieces('mail sara.ali@mail-01.dm.sa, thanks', ['Sara'])).toEqual([
       {text: 'mail ', kind: 'text'},
-      {text: 'sara.ali@dm-group.com.sa', kind: 'email'},
+      {text: 'sara.ali@mail-01.dm.sa', kind: 'email'},
       {text: ', thanks', kind: 'text'},
     ]);
     expect(pieces('@Sara see a@b.co', ['Sara']).map(p => p.kind)).toEqual([

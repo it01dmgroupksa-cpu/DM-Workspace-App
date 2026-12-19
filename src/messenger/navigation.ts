@@ -14,6 +14,8 @@ export type MessengerStack = {
   Broadcast: {id: string};
   // "Call check": what on this phone can stop calls ringing (Android).
   Diagnostics: undefined;
+  // "Waiting for me": approval cards waiting for this person (waiting.ts).
+  Pending: undefined;
   // "Report a problem": tell IT what went wrong, with a screenshot and the app's own diagnostics.
   ReportProblem: undefined;
 };

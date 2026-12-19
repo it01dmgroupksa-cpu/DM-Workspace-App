@@ -43,6 +43,7 @@ import {
   useBiometric,
 } from '../biometric';
 import {appName} from '../appName';
+import {SUPPORT_EMAIL} from '../support';
 import {signInMailAtAppLogin} from '../mail/mailAuth';
 
 const LoginScreen = () => {
@@ -260,14 +261,14 @@ const loginFailed = async (error, viaBiometric) => {
   };
 
   const handleContactSupport = () => {
-    const email = 'itadmin@dmgroupksa.com';
+    const email = SUPPORT_EMAIL;
     const subject = `Issue Signing Into ${appName()} App`;
     const mailtoURL = `mailto:${email}?subject=${encodeURIComponent(subject)}`;
 
     Linking.openURL(mailtoURL).catch(err =>
       Alert.alert(
         'Error',
-        'Failed to open email client. Please manually send an email to itadmin@dmgroupksa.com',
+        `Failed to open email client. Please manually send an email to ${SUPPORT_EMAIL}`,
       ),
     );
   };

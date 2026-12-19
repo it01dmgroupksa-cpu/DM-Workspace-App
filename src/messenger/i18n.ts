@@ -387,9 +387,12 @@ const S = {
   'chat.unavailable': ["This chat isn't available.", 'هذه الدردشة غير متاحة.'],
   'agent.status': ['CEO agent · ask anything about the business', 'الوكيل التنفيذي · اسأل عن أي شيء في العمل'],
   'assistant.status': [
-    'Reports on the work it coordinates. Write here to instruct it.',
-    'يرسل تقارير عن الأعمال التي ينسّقها. اكتب هنا لتوجيهه.',
+    'Type /help to see what it can tell you',
+    // The mark before the slash keeps "/help" reading left to right inside the Arabic.
+    'اكتب \u200E/help لترى ما يمكنه إخبارك به',
   ],
+  // A command in the list shown while "/..." is typed in the Durar Assistant chat (CommandSuggestions).
+  'command.label': ['Use {command}: {about}', 'استخدم {command}: {about}'],
   'you.blocked': [
     'You blocked {name}. Unblock them in contact info to send messages.',
     'لقد حظرت {name}. ألغِ الحظر من معلومات جهة الاتصال لإرسال الرسائل.',
@@ -1386,7 +1389,7 @@ const S = {
   'st.step.out.sub': ['One tap. The time and your location are saved.', 'بضغطة واحدة يُحفظ الوقت وموقعك.'],
   'st.market.sub': ['Visiting customers · goes to your manager', 'زيارة العملاء · تصل إلى مديرك'],
   'st.market.sub.name': ['Visiting customers · goes to {name}', 'زيارة العملاء · تصل إلى {name}'],
-  'st.collection.sub': ['Collecting payments · goes to Awad', 'تحصيل المدفوعات · تصل إلى عوض'],
+  'st.collection.sub': ['Collecting payments · goes to the collection team leader', 'تحصيل المدفوعات · تصل إلى قائد فريق التحصيل'],
   'st.out.since': ['Out since {time}.', 'خارج منذ {time}.'],
   'st.from.market.note': ['Or step out for:', 'أو اخرج من أجل:'],
   'st.only.back': ['Only this button works until you are back.', 'يعمل هذا الزر فقط حتى تعود.'],
@@ -1496,6 +1499,16 @@ const S = {
     'الإذن ليس "طوال الوقت" بعد. اختره من الإعدادات ثم اضغط مرة أخرى.',
   ],
   'sa.c.failed': ["Automatic status couldn't be turned on.", 'تعذّر تفعيل الحالة التلقائية.'],
+  // ---- waiting for me (approval cards: screens/PendingScreen.tsx, components/PendingList.tsx) ----
+  'waiting.title': ['Waiting for me', 'بانتظاري'],
+  'waiting.button': ['Waiting for me: {n}', 'بانتظاري: {n}'],
+  'waiting.hint': ['Oldest first. Tap one to open it in its chat.', 'الأقدم أولاً. اضغط على أي منها لفتحه في محادثته.'],
+  'waiting.empty': ['Nothing is waiting for you.', 'لا شيء بانتظارك.'],
+  'waiting.error': ["Couldn't load the list. Pull down to try again.", 'تعذّر تحميل القائمة. اسحب للأسفل للمحاولة مجددًا.'],
+  'waiting.reminder': ['Still waiting for you', 'ما زال بانتظارك'],
+  'waiting.see.all': ['See everything waiting for me', 'عرض كل ما بانتظاري'],
+  'waiting.ticket': ['Air ticket', 'تذكرة طيران'],
+  'waiting.options': ['{n} options', '{n} خيارات'],
   // ---- language ----
   'language.title': ['Language', 'اللغة'],
   'language.phone': ["Phone's language", 'لغة الهاتف'],

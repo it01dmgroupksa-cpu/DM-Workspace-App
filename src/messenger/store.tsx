@@ -1,4 +1,6 @@
 import {setErrorReportUrl} from './errorLog';
+import {clearFlags, setFlags} from '../flags/flags';
+import {refreshPendingSoon, setPendingSource, touchesPending} from './waiting';
 import React, {
   createContext,
   useCallback,
@@ -56,7 +58,8 @@ import type {
   Person,
 } from './types';
 import {coordsText} from './location';
-import {t} from './i18n';
+import {language, t} from './i18n';
+import {commandsFrom, isCommandText} from './assistantCommands';
 import {linkExpiring, previewImageExpiring} from './links';
 
 type Thread = {
@@ -178,6 +181,7 @@ export function createMessenger(me: string, render: () => void) {
       relay('bootstrap')
         .then(b => {
           setCompanyStickers(b.companyStickers);
+          setFlags(me, b.flags);
           render();
         })
         .catch(() => {
@@ -400,6 +404,9 @@ export function createMessenger(me: string, render: () => void) {
 
   // ---------- incoming ----------
   function onMessage(m: Message) {
+    // An approval card came or changed (someone decided it): "Waiting for me" reads again soon, for
+    // someone who decides cards (or whom this card names).
+    if (touchesPending(m.approval, me)) refreshPendingSoon();
     const c = convs.get(m.conversationId);
     if (!c) return refreshConv(m.conversationId);
     if (hidden.has(m.id)) return;
@@ -1301,6 +1308,8 @@ export function createMessenger(me: string, render: () => void) {
     let bootSeq: number | undefined;
     try {
       const boot = await relay('bootstrap');
+      // Signed out while it was on its way: nothing of it may land (another person may sign in next).
+      if (closed) return;
       state.me = boot.me;
       state.limits = {
         ...DEFAULT_LIMITS,
@@ -1313,10 +1322,15 @@ export function createMessenger(me: string, render: () => void) {
         travelApprover: !!boot.travelApprover,
         canCreateGroups: !!boot.canCreateGroups,
         canBroadcast: !!boot.canBroadcast,
+        assistantCommands: commandsFrom(boot.assistantCommands),
       };
       state.androidApp = boot.androidApp ?? null;
       setErrorReportUrl(boot.errorReport);
+      // "Waiting for me" and the ready-made Reject reasons (an older panel sends neither).
+      setPendingSource(boot.pendingApprovals, boot.rejectReasons, me);
       setCompanyStickers(boot.companyStickers);
+      // This person's feature flags (src/flags): who sees the staff-only pages in the sidebar, among others.
+      setFlags(me, boot.flags);
       people.set(me, {...boot.me});
       const seen = new Set<string>();
       for (const c of boot.conversations) {
@@ -1901,13 +1915,16 @@ export function createMessenger(me: string, render: () => void) {
       });
       return message;
     }
+    // A /command (/help, /status ...) is answered by the panel in the phone's language, not the text's.
+    const command = isCommandText(item.body);
     // A question for the CEO agent: through durar_ai_relay, same queue, same client id.
     if (!item.poll && !item.location && routeToAgent(item, state.agent?.conversationId ?? null))
-      return askAgent(item.clientId, item.body, languageOf(item.body));
+      return askAgent(item.clientId, item.body, command ? language() : languageOf(item.body));
     const {message} = await relay('messages.send', {
       conversationId: item.conversationId,
       clientId: item.clientId,
       body: item.body,
+      ...(command && convs.get(item.conversationId)?.peer === ASSISTANT ? {lang: language()} : {}),
       ...(item.mentions?.length ? {mentions: item.mentions} : {}),
       ...(item.mentionAll ? {mentionAll: true} : {}),
       // A quoted message that never reached the server can't be quoted there.
@@ -2591,9 +2608,11 @@ export function createMessenger(me: string, render: () => void) {
     draftTimer = null;
     await chatCache.close();
     await wipe(me);
+    await clearFlags();
   });
   function stop() {
     closed = true;
+    setPendingSource(null);
     netinfo();
     clearInterval(reconcile);
     clearInterval(linkTimer);
