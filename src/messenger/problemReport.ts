@@ -113,33 +113,35 @@ export async function collectDiagnostics(extra: Record<string, unknown> = {}): P
     recentErrors: recentErrors(),
     ...extra,
   };
-  const tryRequire = (name: string) => {
+  // Each require stays a literal inside the arrow: Metro bundles only requires it can read at build time, and
+  // refuses require(variable) ("Invalid call"), which stopped the Android update #2 export on 2026-12-19.
+  const tryRequire = (load: () => any) => {
     try {
-      return require(name);
+      return load();
     } catch {
       return null;
     }
   };
-  const application = tryRequire('expo-application');
+  const application = tryRequire(() => require('expo-application'));
   if (application) info.app = `${application.nativeApplicationVersion ?? ''} (${application.nativeBuildVersion ?? ''})`;
-  const updates = tryRequire('expo-updates');
+  const updates = tryRequire(() => require('expo-updates'));
   if (updates) {
     info.updateId = updates.updateId ?? 'embedded';
     info.runtime = updates.runtimeVersion ?? null;
     info.channel = updates.channel ?? null;
   }
-  const device = tryRequire('expo-device');
+  const device = tryRequire(() => require('expo-device'));
   if (device) info.model = [device.manufacturer, device.modelName].filter(Boolean).join(' ') || null;
   const [notifications, network, calls, steps] = await Promise.all([
     within(
       (async () => {
-        const n = tryRequire('expo-notifications');
+        const n = tryRequire(() => require('expo-notifications'));
         return n ? await n.getPermissionsAsync() : null;
       })(),
     ),
     within(
       (async () => {
-        const net = tryRequire('@react-native-community/netinfo');
+        const net = tryRequire(() => require('@react-native-community/netinfo'));
         return net ? await (net.default ?? net).fetch() : null;
       })(),
     ),
