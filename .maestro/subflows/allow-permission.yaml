@@ -1,0 +1,18 @@
+# Answers Android's permission dialog with "While using the app" / "Allow", if it is showing.
+# launchApp already grants the app's permissions; this covers a dialog that still shows.
+appId: com.dmworkspaceapp
+---
+- runFlow:
+    when:
+      visible:
+        id: "com.android.permissioncontroller:id/permission_allow_foreground_only_button"
+    commands:
+      - tapOn:
+          id: "com.android.permissioncontroller:id/permission_allow_foreground_only_button"
+- runFlow:
+    when:
+      visible:
+        id: "com.android.permissioncontroller:id/permission_allow_button"
+    commands:
+      - tapOn:
+          id: "com.android.permissioncontroller:id/permission_allow_button"

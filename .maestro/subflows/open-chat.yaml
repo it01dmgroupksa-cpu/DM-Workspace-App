@@ -1,0 +1,22 @@
+# From Messenger's chat list, opens the chat that the search for ${CHAT} finds.
+# Give the chat's name as the list shows it (letters, digits and spaces; it is matched as a
+# regular expression), one that finds only the test chat.
+appId: com.dmworkspaceapp
+---
+- assertTrue: "${typeof CHAT == 'string' && CHAT != ''}"
+- tapOn:
+    id: chats-search
+- inputText: ${CHAT}
+# Every chat shows until the search applies: wait for a row with the name in it.
+- extendedWaitUntil:
+    visible:
+      text: "(?i).*${CHAT}.*"
+      childOf:
+        id: chat-row
+    timeout: 20000
+- tapOn:
+    text: "(?i).*${CHAT}.*"
+    childOf:
+      id: chat-row
+    index: 0
+- waitForAnimationToEnd

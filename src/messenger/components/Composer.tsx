@@ -338,7 +338,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     };
     give();
     return onHandOver(give);
-  }, [conversationId]);
+  }, [conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function pick(kind: 'gallery' | 'camera' | 'document') {
     setMenu(false);
@@ -577,6 +577,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               placeholder={t('message.placeholder')}
               placeholderTextColor={BRAND.muted}
               multiline
+              testID="composer-input"
             />
             {!editing ? (
               <Pressable
@@ -589,7 +590,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           </View>
         </VoiceRecorder>
         {(text.trim() || editing) && !recording ? (
-          <Pressable style={styles.send} onPress={submit} accessibilityLabel={t('send')}>
+          <Pressable style={styles.send} onPress={submit} accessibilityLabel={t('send')} testID="composer-send">
             <Ionicons name="send" size={21} color="#fff" style={mirror()} />
           </Pressable>
         ) : null}

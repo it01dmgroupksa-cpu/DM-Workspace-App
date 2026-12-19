@@ -633,6 +633,7 @@ export function ChatsScreen({
               value={q}
               onChangeText={setQ}
               placeholder={t('chats.search')}
+              testID="chats-search"
               placeholderTextColor={BRAND.muted}
             />
             {q ? (
@@ -1016,7 +1017,8 @@ const ChatRow = memo(function ChatRow({
         ]}
         onPress={() => onOpen(d.id)}
         onLongPress={() => onMenu(d.id)}
-        delayLongPress={350}>
+        delayLongPress={350}
+        testID="chat-row">
         <View>
           <Avatar person={d.peer} group={d.group} groupId={d.id} image={d.image} />
           {d.online ? <View style={styles.dot} /> : null}

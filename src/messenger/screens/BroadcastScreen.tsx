@@ -36,7 +36,6 @@ import {
   pendingMessage,
   retrySend,
   sendBroadcast,
-  type BroadcastInput,
   type BroadcastSend,
 } from '../broadcasts';
 import ChatPattern from '../components/ChatPattern';

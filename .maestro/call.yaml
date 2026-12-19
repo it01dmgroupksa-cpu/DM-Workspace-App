@@ -1,0 +1,42 @@
+# Best effort: start a voice call to the test chat, wait until the call screen shows, end it.
+# Needs DURAR_E2E_CALL_CHAT: the name of a one-to-one chat with a second test account
+# (docs/E2E.md). The other test phone rings; nobody needs to answer.
+appId: com.dmworkspaceapp
+tags:
+  - messenger
+  - call
+---
+- assertTrue: "${typeof DURAR_E2E_CALL_CHAT == 'string' && DURAR_E2E_CALL_CHAT != ''}"
+- runFlow: subflows/open-messenger.yaml
+- runFlow:
+    file: subflows/open-chat.yaml
+    env:
+      CHAT: ${DURAR_E2E_CALL_CHAT}
+- extendedWaitUntil:
+    visible:
+      id: chat-call-voice
+    timeout: 20000
+- tapOn:
+    id: chat-call-voice
+# "Voice call: Call <name>?" with Cancel and Call.
+- tapOn: "(?i)call"
+- runFlow: subflows/allow-permission.yaml
+- extendedWaitUntil:
+    visible:
+      id: call-end
+    timeout: 30000
+# Calling... then Ringing... once the other phone has the call.
+- extendedWaitUntil:
+    visible: "(Calling|Ringing).*"
+    timeout: 15000
+    optional: true
+- tapOn:
+    id: call-end
+- extendedWaitUntil:
+    notVisible:
+      id: call-end
+    timeout: 20000
+- extendedWaitUntil:
+    visible:
+      id: "composer-input|chat-call-voice"
+    timeout: 20000

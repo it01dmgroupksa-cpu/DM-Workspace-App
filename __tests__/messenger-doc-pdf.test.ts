@@ -84,6 +84,7 @@ describe("an approval card's PDF on Android", () => {
       ) {}
     }
     const win: any = {fetch: async (u: string) => (sent.push(u), 'network')};
+    // eslint-disable-next-line no-new-func -- runs the page's fetch shim as the WebView would
     new Function('window', 'atob', 'Response', 'Promise', shim)(win, (s: string) => Buffer.from(s, 'base64').toString('binary'), FakeResponse, Promise);
     const res: any = await win.fetch('/api/messenger/v1/files/erp-document?t=', {headers: {'X-Durar-View': 'pdf'}});
     expect(Buffer.from(res.body).toString('latin1')).toBe('%PDF-1');

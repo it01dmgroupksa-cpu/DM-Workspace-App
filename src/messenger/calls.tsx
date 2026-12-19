@@ -1176,7 +1176,7 @@ function CallView(p: ViewProps) {
       stopped = true;
       AudioSession.stopAudioSession().catch(() => {});
     };
-  }, [s.url, s.video, s.call?.id]);
+  }, [s.url, s.video, s.call?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // The caller hears the ring-back tone until someone answers (or the call ends), started
   // once the call's audio is ready so the call's audio session doesn't silence it.
   const ringing =
@@ -1785,7 +1785,8 @@ function Stage({
           <Pressable
             style={[styles.big, {backgroundColor: BRAND.danger}]}
             onPress={onHangUp}
-            accessibilityLabel={t('call.end')}>
+            accessibilityLabel={t('call.end')}
+            testID="call-end">
             <Ionicons
               name="call"
               size={30}
@@ -2400,7 +2401,8 @@ function Controls({
       <Pressable
         style={[styles.ctl, {backgroundColor: BRAND.danger}]}
         onPress={onHangUp}
-        accessibilityLabel={t('call.end')}>
+        accessibilityLabel={t('call.end')}
+        testID="call-end">
         <Ionicons
           name="call"
           size={24}

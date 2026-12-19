@@ -1,0 +1,5 @@
+# Maestro workspace for the Durar phone app. How to run: docs/E2E.md.
+# `maestro test .maestro` runs every flow in this folder; subflows/ only holds steps the
+# flows share. Not run in CI: the flows need a phone, the live servers and a test account.
+flows:
+  - "*.yaml"

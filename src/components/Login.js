@@ -299,6 +299,7 @@ const loginFailed = async (error, viaBiometric) => {
           <TextInput
             style={styles.input}
             placeholder="Username"
+            testID="login-username"
             placeholderTextColor="#B0B0B0"
             value={email}
             onChangeText={setEmail}
@@ -317,6 +318,7 @@ const loginFailed = async (error, viaBiometric) => {
           <TextInput
             style={styles.input}
             placeholder="Password"
+            testID="login-password"
             placeholderTextColor="#B0B0B0"
             secureTextEntry={!showPassword}
             value={password}
@@ -336,7 +338,8 @@ const loginFailed = async (error, viaBiometric) => {
         <TouchableOpacity
           style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
           onPress={() => handleLogin()}
-          disabled={isLoading}>
+          disabled={isLoading}
+          testID="login-submit">
           {isLoading ? (
             <ActivityIndicator color="#FFFFFF" size="small" />
           ) : (
@@ -363,7 +366,8 @@ const loginFailed = async (error, viaBiometric) => {
             chat.status === 'signedIn' && styles.messengerButtonOn,
           ]}
           onPress={() => navigation.navigate('Messenger')}
-          disabled={isLoading}>
+          disabled={isLoading}
+          testID="login-open-messenger">
           <Text
             style={[
               styles.messengerButtonText,

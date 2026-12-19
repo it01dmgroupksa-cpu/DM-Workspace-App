@@ -28,6 +28,7 @@ describe('ceoInjection', () => {
     expect(code).toContain('#ceo-command-center');
   });
   it('is valid JavaScript that ends with true (what the WebView expects)', () => {
+    // eslint-disable-next-line no-new-func -- only parses the script
     expect(() => new Function(code)).not.toThrow();
     expect(code.trim().endsWith('true;')).toBe(true);
   });
