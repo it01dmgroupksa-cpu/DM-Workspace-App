@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {AppState, Platform} from 'react-native';
+import {UPDATE_NUMBER} from './release';
 
 // The app's own error log, sent straight to the panel (not through ERP, so it still arrives when ERP
 // is the problem) with the signed link Messenger's bootstrap gives (errorReport). The panel keeps
@@ -29,6 +30,9 @@ let url: string | null = null;
 let device = '';
 let loaded: Promise<void> | null = null;
 const recent = new Map<string, number>();
+// The last few errors of this run, for Report a problem (ReportProblemScreen): kind and first line only.
+const lastErrors: string[] = [];
+export const recentErrors = () => lastErrors.slice();
 
 function about() {
   let version = '';
@@ -39,7 +43,7 @@ function about() {
   try {
     update = require('expo-updates').updateId || 'embedded';
   } catch {}
-  return {platform: Platform.OS, version, update};
+  return {platform: Platform.OS, version, update, ...(UPDATE_NUMBER != null ? {updateNumber: UPDATE_NUMBER} : {})};
 }
 
 function load() {
@@ -102,6 +106,8 @@ export function logError(kind: ErrorKind, error: unknown, context?: Record<strin
     recent.set(key, now);
     if (recent.size > 200) recent.clear();
     queue.push({at: new Date(now).toISOString(), kind, message, stack: String(e?.stack ?? '').slice(0, 4000), fatal, context: clean(context)});
+    lastErrors.push(`${new Date(now).toISOString().slice(11, 19)} ${kind}: ${message.split('\n')[0].slice(0, 200)}`);
+    if (lastErrors.length > 15) lastErrors.shift();
     if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
     save();
     if (fatal) flushErrors();

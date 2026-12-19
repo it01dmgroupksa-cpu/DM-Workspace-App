@@ -3,6 +3,10 @@ import {createNavigationContainerRef} from '@react-navigation/native';
 
 export type MessengerStack = {
   Chats: undefined;
+  // Settings (the chat list's menu), and Android's background settings guide (from Settings,
+  // the call check and its popup).
+  Settings: undefined;
+  BatteryGuide: undefined;
   Chat: {id: string; focus?: string};
   Info: {id: string};
   // A chat's "Media, links and docs" (from contact or group info).
@@ -14,6 +18,10 @@ export type MessengerStack = {
   Broadcast: {id: string};
   // "Call check": what on this phone can stop calls ringing (Android).
   Diagnostics: undefined;
+  // "Waiting for me": approval cards waiting for this person (waiting.ts).
+  Pending: undefined;
+  // "Report a problem": tell IT what went wrong, with a screenshot and the app's own diagnostics.
+  ReportProblem: undefined;
 };
 
 // The app's NavigationContainer uses this, so a tapped notification can open a chat.

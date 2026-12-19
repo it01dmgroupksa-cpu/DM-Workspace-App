@@ -28,6 +28,7 @@ import * as Clipboard from 'expo-clipboard';
 import type {StackScreenProps} from '@react-navigation/stack';
 import {relay} from '../api';
 import {ASSISTANT, BRAND} from '../config';
+import {commandsForChat, FALLBACK_COMMANDS} from '../assistantCommands';
 import {convTitle, dayLabel, lastSeen, personOf, shortName, time} from '../format';
 import {useMessenger} from '../store';
 import {dirStyle, fieldAlign, joinNames, mirror, t} from '../i18n';
@@ -58,6 +59,7 @@ import {EmojiPicker} from '../components/EmojiPicker';
 import {useToast} from '../components/Toast';
 import {ActionBar} from '../components/ActionBar';
 import {TapLogs} from '../components/TapLogs';
+import {BubblesSkeleton} from '../components/Skeleton';
 import {
   canDeleteForEveryone,
   canEdit,
@@ -1126,8 +1128,14 @@ export function ChatScreen({
               onError={error => Alert.alert(t('app.name'), error instanceof Error ? error.message : String(error))}
             />
           ) : null}
-          {!th.loaded && th.loading ? (
-            <ActivityIndicator style={{marginTop: 30}} color={BRAND.navy} />
+          {/* Nothing of this chat on the phone yet: placeholder bubbles until the server answers.
+              A chat saved on the phone shows its messages at once instead. So does one holding
+              only a message from a notification or one being sent (the list sees through to
+              this): those show, with the small spinner above them while the rest comes. */}
+          {!th.loaded && th.loading && !th.list.length ? (
+            <View style={StyleSheet.absoluteFill} pointerEvents="none">
+              <BubblesSkeleton />
+            </View>
           ) : null}
           <FlatList
             ref={list}
@@ -1162,7 +1170,11 @@ export function ChatScreen({
             onScrollToIndexFailed={onScrollToIndexFailed}
             ListFooterComponent={
               <>
-                {th.loading && th.loaded ? (
+                {/* Older messages on their way: above the oldest shown, or above the only ones
+                    there yet (from a notification, being sent) while the chat first loads. Not for
+                    a refresh of what shows (a chat saved on the phone being checked with the
+                    server): that changes it in place. */}
+                {th.loading && (th.loaded ? !!th.loadingOlder : th.list.length > 0) ? (
                   <ActivityIndicator style={{margin: 12}} color={BRAND.navy} />
                 ) : null}
                 {/* Room above the oldest message for the floating action buttons. */}
@@ -1275,6 +1287,14 @@ export function ChatScreen({
             stickers={c.peer === ASSISTANT ? undefined : messenger.stickers}
             onSticker={c.peer === ASSISTANT ? undefined : sendSticker}
             onCutout={file => messenger.removeBackground(id, file)}
+            commands={
+              c.peer === ASSISTANT
+                ? commandsForChat(
+                    limits.assistantCommands ?? FALLBACK_COMMANDS,
+                    messenger.state.agent?.conversationId === c.id,
+                  )
+                : undefined
+            }
             onTyping={() => messenger.sendTyping(id)}
             draft={messenger.draftOf(id)}
             onDraft={text => messenger.setDraft(id, text)}

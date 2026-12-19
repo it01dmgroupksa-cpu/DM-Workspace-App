@@ -33,13 +33,38 @@ import {erpDocUrl} from '../documents';
 import {Pdf} from './MediaViewer';
 import {logError} from '../errorLog';
 import type {Message} from '../types';
+import {FoldButton, FoldedCard, useFold} from './FoldedCard';
 
 // A delivery note card from Durar Assistant (see ../deliveries). Prices are never on it.
 // Warehouse card: details, items, site, PDF, "Upload signed delivery note".
 // Driver card: pickup and site, the trip buttons (saved on the phone with no network) and,
 // once at site, "Upload delivered photo", which marks the delivery done.
 // A cancelled note shows only that it was cancelled.
+// A delivered note folds to a line (FoldedCard); a tap opens it again. A cancelled one stays as it is (short,
+// with its warning).
 export function DeliveryCard({m}: {m: Message}) {
+  const a = m.approval as unknown as DeliveryCardData;
+  const [open, toggle] = useFold(m.id);
+  const done = a.state === 'Delivered';
+  if (done && !open) {
+    const proof = proofOf(a, 'Delivered photo') || proofOf(a, 'Signed delivery note');
+    return (
+      <FoldedCard
+        icon={a.card === 'driver' ? 'car' : 'cube-outline'}
+        title="Delivery note"
+        number={a.name}
+        state="Delivered"
+        tone="ok"
+        line={[a.customer, kg(a.totalWeight), a.driver?.name, proof ? [proof.by, stamp(proof.at)].filter(Boolean).join(' · ') : ''].filter(Boolean).join(' · ')}
+        hint="Tap to open the card"
+        onOpen={toggle}
+      />
+    );
+  }
+  return <OpenDeliveryCard m={m} onFold={done ? toggle : undefined} />;
+}
+
+function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
   const a = m.approval as unknown as DeliveryCardData;
   const driverCard = a.card === 'driver';
   const [, redraw] = useState(0);
@@ -204,6 +229,7 @@ export function DeliveryCard({m}: {m: Message}) {
         <Ionicons name={driverCard ? 'car' : 'cube-outline'} size={16} color={BRAND.accent} />
         <Text style={styles.title}>{driverCard ? `Delivery for ${a.driver?.name || 'driver'}` : 'Delivery note'}</Text>
         <Text style={[styles.badge, badgeTone]}>{a.state}</Text>
+        {onFold ? <FoldButton onPress={onFold} label="Fold the card" /> : null}
       </View>
       <Text selectable style={styles.ref}>
         {[a.name, a.vehicle, a.date ? stamp(a.date + ' 00:00').replace(/ 00:00$/, '') : ''].filter(Boolean).join(' · ')}

@@ -9,6 +9,7 @@ import {hitStyle} from './Highlight';
 import {Sheet, type SheetItem} from './Sheet';
 import {physicalAlign, t} from '../i18n';
 import {emojify} from './Emoji';
+import {scaled, useTextSize, type TextSize} from '../textSize';
 
 // A message's text as WhatsApp shows it: *bold* and the other marks, links that open in
 // the browser, phone numbers and emails that offer a call or an email, and @mentions.
@@ -35,16 +36,20 @@ export function RichText({
   const shown = useMemo(() => (match ? markRuns(runs, match) : runs), [runs, match]);
   const [contact, setContact] = useState<Run | null>(null);
   const rtl = runsRtl(runs);
+  // Settings › Text size (textSize.ts): small, normal or large.
+  const size = useTextSize();
+  const fontSize = scaled(15.5, size);
+  const sized = size === 'normal' ? null : {fontSize, lineHeight: scaled(21, size)};
   // The invisible mark makes the first line read the message's way on both platforms,
   // even when it starts with a name or number in the other script. The text sits on the
   // message's own side (right for Arabic), in the Arabic layout too.
   const direction = physicalAlign(rtl ? 'right' : 'left') === 'right' ? styles.right : styles.left;
   return (
     <>
-      <Text style={[styles.text, direction]}>
+      <Text style={[styles.text, sized, direction]}>
         {rtl ? '‏' : '‎'}
         {shown.map((run: MarkedRun, i) => {
-          const look = runStyle(run, meNames);
+          const look = runStyle(run, meNames, size);
           // A link cut by a search match still opens as a whole.
           const whole = run.whole ?? run.text;
           if (run.kind === 'link' || run.kind === 'phone' || run.kind === 'email')
@@ -59,15 +64,15 @@ export function RichText({
                     ? Linking.openURL(whole).catch(() => {})
                     : setContact({...run, text: whole})
                 }>
-                {emojify(run.text, 15.5)}
+                {emojify(run.text, fontSize)}
               </Text>
             );
           return look.length ? (
             <Text key={i} style={look}>
-              {emojify(run.text, 15.5)}
+              {emojify(run.text, fontSize)}
             </Text>
           ) : (
-            plainRun(run.text, i)
+            plainRun(run.text, i, fontSize)
           );
         })}
       </Text>
@@ -79,14 +84,15 @@ export function RichText({
 }
 
 // Plain text stays a string; with emoji shown as pictures it becomes a keyed fragment.
-function plainRun(text: string, key: number) {
-  const shown = emojify(text, 15.5);
+function plainRun(text: string, key: number, size = 15.5) {
+  const shown = emojify(text, size);
   return typeof shown === 'string' ? shown : <React.Fragment key={key}>{shown}</React.Fragment>;
 }
 
-function runStyle(run: MarkedRun, meNames: string[]) {
+function runStyle(run: MarkedRun, meNames: string[], size: TextSize = 'normal') {
   const look: TextStyle[] = [];
-  if (run.kind === 'code') look.push(styles.mono, styles.code);
+  const mono: TextStyle[] = size === 'normal' ? [styles.mono] : [styles.mono, {fontSize: scaled(14, size)}];
+  if (run.kind === 'code') look.push(...mono, styles.code);
   if (run.kind === 'link' || run.kind === 'phone' || run.kind === 'email')
     look.push(styles.link);
   if (run.kind === 'mention') {
@@ -95,7 +101,7 @@ function runStyle(run: MarkedRun, meNames: string[]) {
   }
   if (run.bold) look.push(styles.bold);
   if (run.italic) look.push(styles.italic);
-  if (run.mono) look.push(styles.mono);
+  if (run.mono) look.push(...mono);
   if (run.strike)
     look.push(
       look.includes(styles.link) ? styles.linkStrike : styles.strike,

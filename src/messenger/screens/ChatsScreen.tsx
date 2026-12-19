@@ -44,17 +44,10 @@ import {
   type ChatFilter,
 } from '../format';
 import {useMessenger} from '../store';
-import {
-  fieldAlign,
-  isRTL,
-  languageChoice,
-  mirror,
-  setLanguageChoice,
-  t,
-  type LanguageChoice,
-  type StringKey,
-} from '../i18n';
-import {reloadApp} from '../reload';
+import {fieldAlign, isRTL, mirror, t, type StringKey} from '../i18n';
+import {chooseLanguage, confirmSignOut} from '../settingsActions';
+import {BRAND_KEY, thisPhone} from '../batteryGuide';
+import {ChatRowsSkeleton} from '../components/Skeleton';
 import {StandaloneContext, type MessengerStack} from '../navigation';
 import {useChatSession} from '../session';
 import type {Conversation, Message, Person} from '../types';
@@ -67,6 +60,7 @@ import {CallsList} from './CallsList';
 import {NowPlaying} from '../components/NowPlaying';
 import {useStatusPill} from '../components/StatusPill';
 import {askCallCheck} from '../callCheck';
+import {markChatsList} from '../diagnostics';
 import {Highlight} from '../components/Highlight';
 import {
   findRanges,
@@ -80,6 +74,7 @@ import {
   snippet,
 } from '../search';
 import {emojify} from '../components/Emoji';
+import {usePending} from '../waiting';
 
 // How long typing pauses before the phone's saved messages are read for a search.
 const SCAN_WAIT = 250;
@@ -118,6 +113,10 @@ export function ChatsScreen({
   const [tab, setTab] = useState<'chats' | 'calls'>('chats');
   const history = useCallHistory(messenger);
   const {markSeen, missed} = history;
+  // "Waiting for me": approval cards waiting for me, with their count. Shown to people who get buttons on
+  // cards (and whenever something waits), once the panel offers it.
+  const pending = usePending();
+  const showPending = pending.supported && (pending.approver || pending.items.length > 0);
   // Looking at the Calls tab clears its badge (and keeps it clear while it shows).
   useEffect(() => {
     if (tab === 'calls' && missed) markSeen();
@@ -345,26 +344,30 @@ export function ChatsScreen({
     let timer: ReturnType<typeof setTimeout> | null = null;
     const ask = () => {
       if (navigation.isFocused?.() === false || AppState.currentState !== 'active') return;
-      void askCallCheck(
-        titles =>
-          new Promise<void>(resolve =>
-            Alert.alert(
-              t('cc.prompt.title'),
-              t('cc.prompt.body', {items: titles.join(', ')}),
-              [
-                {text: t('cc.prompt.later'), style: 'cancel', onPress: () => resolve()},
-                {
-                  text: t('cc.prompt.open'),
-                  onPress: () => {
-                    resolve();
-                    navigation.navigate('Diagnostics');
-                  },
+      void askCallCheck((titles, keys) => {
+        // Only the phone brand's background settings are left (batteryGuide.ts): their own
+        // words, and the steps instead of the call check.
+        const brand = keys.every(k => k === BRAND_KEY) ? thisPhone() : null;
+        return new Promise<void>(resolve =>
+          Alert.alert(
+            brand ? t('bg.prompt.title') : t('cc.prompt.title'),
+            brand
+              ? t('bg.prompt.body', {brand: brand.label})
+              : t('cc.prompt.body', {items: titles.join(', ')}),
+            [
+              {text: t('cc.prompt.later'), style: 'cancel', onPress: () => resolve()},
+              {
+                text: brand ? t('bg.prompt.open') : t('cc.prompt.open'),
+                onPress: () => {
+                  resolve();
+                  navigation.navigate(brand ? 'BatteryGuide' : 'Diagnostics');
                 },
-              ],
-              {cancelable: true, onDismiss: () => resolve()},
-            ),
+              },
+            ],
+            {cancelable: true, onDismiss: () => resolve()},
           ),
-      );
+        );
+      });
     };
     const soon = () => {
       if (timer) clearTimeout(timer);
@@ -379,26 +382,46 @@ export function ChatsScreen({
       sub.remove();
     };
   }, [messenger.state.ready, navigation]);
+  // The start-up time the panel shows (diagnostics.ts): the app started, and now its chats list is here
+  // (the phone's saved copy, or the panel's when nothing was saved). Counted once per start.
+  useEffect(() => {
+    if (messenger.state.ready) markChatsList(messenger.convs.size);
+  }, [messenger.state.ready, messenger]);
   const {ready, error} = messenger.state;
   if (!ready)
-    return (
+    return error ? (
       <SafeAreaView style={styles.center}>
-        {error ? (
-          <>
-            <Ionicons
-              name="cloud-offline-outline"
-              size={40}
-              color={BRAND.muted}
-            />
-            <Text style={styles.error}>{error}</Text>
-            <Text style={styles.error}>{t('chats.keeps.trying')}</Text>
-            <Pressable style={styles.retry} onPress={() => messenger.start()}>
-              <Text style={styles.retryText}>{t('try.again')}</Text>
+        <Ionicons
+          name="cloud-offline-outline"
+          size={40}
+          color={BRAND.muted}
+        />
+        <Text style={styles.error}>{error}</Text>
+        <Text style={styles.error}>{t('chats.keeps.trying')}</Text>
+        <Pressable style={styles.retry} onPress={() => messenger.start()}>
+          <Text style={styles.retryText}>{t('try.again')}</Text>
+        </Pressable>
+      </SafeAreaView>
+    ) : (
+      // Nothing to show yet. Chats saved on the phone show as soon as their list is read (a
+      // moment, no network); placeholder rows only when the phone has none saved (its first
+      // start), until the server answers.
+      <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
+        <View style={styles.header}>
+          {standalone && navigation.canGoBack() ? (
+            <Pressable
+              onPress={() => navigation.goBack()}
+              style={styles.headerBtn}
+              hitSlop={6}
+              accessibilityLabel={t('back')}>
+              <Ionicons name="arrow-back" size={23} color="#fff" style={mirror()} />
             </Pressable>
-          </>
-        ) : (
-          <ActivityIndicator size="large" color={BRAND.navy} />
-        )}
+          ) : null}
+          <Text style={[styles.heading, styles.flex]} numberOfLines={1}>
+            {t('app.name')}
+          </Text>
+        </View>
+        {messenger.state.savedChecked ? <ChatRowsSkeleton /> : <View style={styles.list} />}
       </SafeAreaView>
     );
 
@@ -522,24 +545,6 @@ export function ChatsScreen({
     />
   );
 
-  // Messenger's language, apart from the phone's if wanted; the app reloads to apply it.
-  function chooseLanguage() {
-    const pick = (next: LanguageChoice) => async () => {
-      if (next === languageChoice()) return;
-      await setLanguageChoice(next);
-      Alert.alert(t('language.title'), t('language.restart'), [
-        {text: t('ok'), onPress: () => void reloadApp()},
-      ]);
-    };
-    const mark = (c: LanguageChoice, text: string) =>
-      languageChoice() === c ? `✓ ${text}` : text;
-    Alert.alert(t('language.title'), undefined, [
-      {text: mark('phone', t('language.phone')), onPress: pick('phone')},
-      {text: mark('en', t('language.en')), onPress: pick('en')},
-      {text: mark('ar', t('language.ar')), onPress: pick('ar')},
-      {text: t('cancel'), style: 'cancel'},
-    ]);
-  }
   return (
     <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
@@ -565,6 +570,19 @@ export function ChatsScreen({
           accessibilityHint={t('scrolls.top')}>
           <Text style={styles.heading} numberOfLines={1}>{archived ? t('archived') : t('app.name')}</Text>
         </Pressable>
+        {!archived && showPending ? (
+          <Pressable
+            onPress={() => navigation.navigate('Pending')}
+            style={styles.headerBtn}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={t('waiting.button', {n: pending.items.length})}>
+            <Ionicons name="hourglass-outline" size={22} color="#fff" />
+            {pending.items.length ? (
+              <Text style={styles.pendingBadge}>{pending.items.length > 99 ? '99+' : pending.items.length}</Text>
+            ) : null}
+          </Pressable>
+        ) : null}
         {!archived ? status.pill : null}
         {!archived ? (
           <Pressable
@@ -807,6 +825,11 @@ export function ChatsScreen({
         onClose={() => setMoreMenu(false)}
         items={[
           {
+            label: t('settings.title'),
+            icon: 'settings-outline',
+            onPress: () => navigation.navigate('Settings'),
+          },
+          {
             label: t('call.check'),
             icon: 'pulse-outline',
             onPress: () => navigation.navigate('Diagnostics'),
@@ -820,21 +843,7 @@ export function ChatsScreen({
             label: t('sign.out.messenger'),
             icon: 'log-out-outline',
             danger: true,
-            onPress: () =>
-              Alert.alert(
-                t('sign.out.messenger.q'),
-                (messenger.pendingCount()
-                  ? t('sign.out.unsent', {n: messenger.pendingCount()})
-                  : '') + t('sign.out.body'),
-                [
-                  {text: t('cancel'), style: 'cancel'},
-                  {
-                    text: t('sign.out'),
-                    style: 'destructive',
-                    onPress: () => signOut(),
-                  },
-                ],
-              ),
+            onPress: () => confirmSignOut(messenger.pendingCount(), signOut),
           },
         ]}
       />
@@ -1106,6 +1115,21 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   draft: {color: BRAND.danger, fontWeight: '600'},
   headerBtn: {padding: 10},
+  pendingBadge: {
+    position: 'absolute',
+    top: 2,
+    end: 0,
+    minWidth: 18,
+    textAlign: 'center',
+    backgroundColor: BRAND.danger,
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 9,
+    overflow: 'hidden',
+  },
   tabs: {flexDirection: 'row'},
   tab: {
     flex: 1,

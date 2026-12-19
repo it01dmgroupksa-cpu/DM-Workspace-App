@@ -42,7 +42,7 @@ class OngoingCallService : Service() {
         return START_NOT_STICKY
       }
       // It heard, but a call screen that lost the call does nothing: the notification must
-      // still go (Arshad, 2026-12-15: "Ongoing voice call" stayed until a reinstall).
+      // still go (a staff phone, 2026-12-15: "Ongoing voice call" stayed until a reinstall).
       handler.postDelayed({
         if (running && (id.isNullOrEmpty() || id == callId)) endStale("hang up not handled by the app")
       }, HANG_UP_GRACE_MS)

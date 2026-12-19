@@ -1,0 +1,8 @@
+{
+  "commits": [
+    {
+      "sha": "e87cf1267c05d7a0f17a9af2c85b8a19ac6bfa0d",
+      "why": "Messenger broadcast lists (app #37); an update without it takes broadcasts away from phones"
+    }
+  ]
+}

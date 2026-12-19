@@ -33,7 +33,7 @@ let whoami: (sid: string) => {status: number; body: any};
 beforeEach(() => {
   store.clear();
   resetMailWarmth();
-  whoami = sid => (sid === 'good' ? {status: 200, body: {message: 'sara@dmgroupksa.com'}} : {status: 403, body: {}});
+  whoami = sid => (sid === 'good' ? {status: 200, body: {message: 'sara@dm.sa'}} : {status: 403, body: {}});
   (global as any).fetch = jest.fn(async (_url: any, init: any) => {
     const {status, body} = whoami(JSON.parse(init.body).sid);
     return {status, json: async () => body, headers: {get: () => null}};
@@ -72,7 +72,7 @@ it('with no Mail session it asks for the password, once, saying for how long Mai
 });
 
 it('a session checked a moment ago (at app start, or on the way back) opens /mail without asking ERP again', async () => {
-  store.set('mail.session', JSON.stringify({sid: 'good', user: 'sara@dmgroupksa.com', signedInAt: NOW - 86_400_000}));
+  store.set('mail.session', JSON.stringify({sid: 'good', user: 'sara@dm.sa', signedInAt: NOW - 86_400_000}));
   await warmMailSession();
   const fetches = () => ((global as any).fetch as jest.Mock).mock.calls.length;
   expect(fetches()).toBe(1);
@@ -82,14 +82,14 @@ it('a session checked a moment ago (at app start, or on the way back) opens /mai
 });
 
 it('a month-old session is forgotten and the form says why', async () => {
-  store.set('mail.session', JSON.stringify({sid: 'good', user: 'sara@dmgroupksa.com', signedInAt: NOW - 31 * 86_400_000}));
+  store.set('mail.session', JSON.stringify({sid: 'good', user: 'sara@dm.sa', signedInAt: NOW - 31 * 86_400_000}));
   const {tree} = await mount();
   expect(texts(tree)).toContain('every 30 days');
   expect(store.has('mail.session')).toBe(false);
 });
 
 it('a live session opens /mail with the cookies; a notification link opens its message; the page drives the badge, files and Back', async () => {
-  store.set('mail.session', JSON.stringify({sid: 'good', user: 'sara@dmgroupksa.com', signedInAt: NOW - 86_400_000}));
+  store.set('mail.session', JSON.stringify({sid: 'good', user: 'sara@dm.sa', signedInAt: NOW - 86_400_000}));
   const link = 'https://dmgroup.frappe.cloud/mail#open=acc/INBOX/9';
   const {tree, navigation} = await mount({link});
   const web = webOf(tree);
@@ -109,10 +109,10 @@ it('a live session opens /mail with the cookies; a notification link opens its m
   expect(setMailBadge).toHaveBeenCalledWith(4);
   // a contact card's Chat opens that person's direct chat in Messenger
   await act(async () => {
-    web.props.onMessage({nativeEvent: {data: JSON.stringify({type: 'durar-mail-chat', user: 'omar@dmgroupksa.com', call: 'voice'})}});
+    web.props.onMessage({nativeEvent: {data: JSON.stringify({type: 'durar-mail-chat', user: 'omar@dm.sa', call: 'voice'})}});
   });
-  expect(mockOpenDirect).toHaveBeenCalledWith('omar@dmgroupksa.com');
-  expect(require('../src/messenger/navigation').openChat).toHaveBeenCalledWith('direct:omar@dmgroupksa.com');
+  expect(mockOpenDirect).toHaveBeenCalledWith('omar@dm.sa');
+  expect(require('../src/messenger/navigation').openChat).toHaveBeenCalledWith('direct:omar@dm.sa');
   await act(async () => {
     web.props.onMessage({nativeEvent: {data: JSON.stringify({type: 'durar-mail-close'})}});
   });
@@ -120,7 +120,7 @@ it('a live session opens /mail with the cookies; a notification link opens its m
 });
 
 it('a session ERP ended (and no Face ID) asks again', async () => {
-  store.set('mail.session', JSON.stringify({sid: 'dead', user: 'sara@dmgroupksa.com', signedInAt: NOW - 86_400_000}));
+  store.set('mail.session', JSON.stringify({sid: 'dead', user: 'sara@dm.sa', signedInAt: NOW - 86_400_000}));
   const {tree} = await mount();
   expect(webOf(tree)).toBeUndefined();
   expect(texts(tree)).toContain('sign-in ended');
