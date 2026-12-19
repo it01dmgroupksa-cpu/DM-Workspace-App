@@ -80,6 +80,7 @@ import {
   snippet,
 } from '../search';
 import {emojify} from '../components/Emoji';
+import {usePending} from '../waiting';
 
 // How long typing pauses before the phone's saved messages are read for a search.
 const SCAN_WAIT = 250;
@@ -118,6 +119,10 @@ export function ChatsScreen({
   const [tab, setTab] = useState<'chats' | 'calls'>('chats');
   const history = useCallHistory(messenger);
   const {markSeen, missed} = history;
+  // "Waiting for me": approval cards waiting for me, with their count. Shown to people who get buttons on
+  // cards (and whenever something waits), once the panel offers it.
+  const pending = usePending();
+  const showPending = pending.supported && (pending.approver || pending.items.length > 0);
   // Looking at the Calls tab clears its badge (and keeps it clear while it shows).
   useEffect(() => {
     if (tab === 'calls' && missed) markSeen();
@@ -565,6 +570,19 @@ export function ChatsScreen({
           accessibilityHint={t('scrolls.top')}>
           <Text style={styles.heading} numberOfLines={1}>{archived ? t('archived') : t('app.name')}</Text>
         </Pressable>
+        {!archived && showPending ? (
+          <Pressable
+            onPress={() => navigation.navigate('Pending')}
+            style={styles.headerBtn}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={t('waiting.button', {n: pending.items.length})}>
+            <Ionicons name="hourglass-outline" size={22} color="#fff" />
+            {pending.items.length ? (
+              <Text style={styles.pendingBadge}>{pending.items.length > 99 ? '99+' : pending.items.length}</Text>
+            ) : null}
+          </Pressable>
+        ) : null}
         {!archived ? status.pill : null}
         {!archived ? (
           <Pressable
@@ -1104,6 +1122,21 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   draft: {color: BRAND.danger, fontWeight: '600'},
   headerBtn: {padding: 10},
+  pendingBadge: {
+    position: 'absolute',
+    top: 2,
+    end: 0,
+    minWidth: 18,
+    textAlign: 'center',
+    backgroundColor: BRAND.danger,
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 9,
+    overflow: 'hidden',
+  },
   tabs: {flexDirection: 'row'},
   tab: {
     flex: 1,

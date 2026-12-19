@@ -16,15 +16,49 @@ import {
   type TravelApproval,
 } from '../travel';
 import {language} from '../i18n';
-import {erpDocUrl} from '../documents';
+import {documentText, erpDocUrl, money, when} from '../documents';
 import type {Message} from '../types';
+import {FoldButton, FoldedCard, useFold} from './FoldedCard';
 
 // An air ticket sent for the CEO's approval. Everyone in the chat sees the details and the
 // state; only the approver gets the buttons, and only while it waits for him. With a
 // shortlist he approves one option ("Approve this"); Reject is for the whole request. The
 // card updates by itself when ERP saves the decision (the panel republishes the message).
 // Wording follows Messenger's language (the phone's: English / Arabic).
+// Once approved or rejected it folds to a line (FoldedCard); a tap opens it again.
 export function TravelCard({m, isApprover}: {m: Message; isApprover: boolean}) {
+  const a = m.approval as TravelApproval;
+  const [open, toggle] = useFold(m.id);
+  const decided = a.state === 'Approved' || a.state === 'Rejected';
+  if (decided && !open) {
+    const lang = language();
+    const t = travelText(lang);
+    const leg = a.itinerary?.[0];
+    return (
+      <FoldedCard
+        icon="airplane"
+        title={t.title}
+        number={a.name}
+        state={a.state === 'Approved' ? t.approvedState : t.rejectedState}
+        tone={a.state === 'Approved' ? 'ok' : 'no'}
+        line={[
+          a.employeeName || a.employee,
+          leg ? `${leg.from || ''} → ${leg.to || ''}`.trim() : '',
+          a.total != null ? money(a.total, a.currency) : '',
+          [a.approvedBy, when(a.approvedOn)].filter(Boolean).join(' · '),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        rtl={lang === 'ar'}
+        hint={documentText(lang).tapToOpen}
+        onOpen={toggle}
+      />
+    );
+  }
+  return <OpenTravelCard m={m} isApprover={isApprover} onFold={decided ? toggle : undefined} />;
+}
+
+function OpenTravelCard({m, isApprover, onFold}: {m: Message; isApprover: boolean; onFold?: () => void}) {
   const a = m.approval as TravelApproval;
   const lang = language();
   const t = travelText(lang);
@@ -71,6 +105,7 @@ export function TravelCard({m, isApprover}: {m: Message; isApprover: boolean}) {
         <Ionicons name="airplane" size={16} color={BRAND.accent} />
         <Text style={[styles.title, dir]}>{t.title}</Text>
         <Text style={[styles.badge, a.state === 'Approved' && styles.ok, a.state === 'Rejected' && styles.no]}>{state}</Text>
+        {onFold ? <FoldButton onPress={onFold} label={documentText(lang).fold} /> : null}
       </View>
       <Text style={[styles.ref, dir]}>{a.name}</Text>
       {travelLines(a, lang).map(([label, value]) => (
