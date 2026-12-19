@@ -74,6 +74,8 @@ enum SecureBox {
     }
     if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
       dirs.append(docs.appendingPathComponent("messenger-outbox"))
+      // expo-sqlite's folder: Messenger's own store (src/messenger/kvStore.ts) from the next build.
+      dirs.append(docs.appendingPathComponent("SQLite"))
     }
     for var dir in dirs where fm.fileExists(atPath: dir.path) {
       var values = URLResourceValues()

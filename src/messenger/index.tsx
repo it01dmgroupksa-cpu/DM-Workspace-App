@@ -27,6 +27,8 @@ import {PendingScreen} from './screens/PendingScreen';
 import {ReportProblemScreen} from './screens/ReportProblemScreen';
 import {installErrorReporting} from './telemetry';
 import {logError, startErrorLog} from './errorLog';
+import {setRunSummary, startDeviceHealth} from './deviceHealth';
+import {warmChatStore} from './outbox';
 import {startDiagnostics} from './diagnostics';
 import {attachVoice} from './voice';
 import {dirStyle, isRTL} from './i18n';
@@ -34,6 +36,12 @@ import {dirStyle, isRTL} from './i18n';
 // JavaScript errors reach Crashlytics alongside native crashes (telemetry.ts).
 installErrorReporting();
 startErrorLog();
+// Builds with Messenger's own store (kvStore.ts): opened now, so the first chat reads don't wait.
+warmChatStore();
+// Builds with DmDiagnostics: this run's app update, kept with how it ends (at once, so a crash in
+// the first seconds has it too); why the last run ended (a crash, "not responding"), a little later.
+setRunSummary();
+setTimeout(startDeviceHealth, 5000);
 // Start-up times and call quality for the panel's Person diagnostics page (diagnostics.ts).
 startDiagnostics();
 

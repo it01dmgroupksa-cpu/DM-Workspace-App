@@ -1,6 +1,6 @@
 import {Platform} from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import {seal, unseal} from './box';
+import {kv} from './kvStore';
 import RNBlobUtil from 'react-native-blob-util';
 import {clearAvatars} from './avatarCache';
 import type {Conversation, FileInfo, Message, Person, Poll} from './types';
@@ -76,9 +76,9 @@ function write(key: string, value: string | null, sealed = false): Promise<boole
     .catch(() => {})
     .then(() =>
       value === null
-        ? AsyncStorage.removeItem(key)
+        ? kv.removeItem(key)
         : (sealed ? Promise.resolve(value) : seal(value)).then(text =>
-            AsyncStorage.setItem(key, text),
+            kv.setItem(key, text),
           ),
     );
   chains.set(key, next);
@@ -92,7 +92,7 @@ function write(key: string, value: string | null, sealed = false): Promise<boole
 }
 async function read<T>(key: string, fallback: T): Promise<T> {
   try {
-    const raw = await unseal(await AsyncStorage.getItem(key));
+    const raw = await unseal(await kv.getItem(key));
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback; // unreadable (an older app version): start from the server
@@ -145,12 +145,16 @@ type SavedChat = {
   // The manifest record needs writing.
   dirty?: boolean;
 };
-// Up to 300 chats keep up to 1,000 messages each, in chunks of 100. On Android the store is
-// one SQLite file with a size cap, shared with the outgoing queue, drafts and everything else:
-// builds before versionCode 4 have 6 MB (AsyncStorage_db_size_in_MB came with 4), later ones
-// 50 MB (android/gradle.properties). A full store makes every write fail, the outgoing queue's
-// too, so the chat cache stops well short of it (3.5 MB and 30 MB of stored bytes), the
-// quietest chats losing their oldest chunks first. iPhone has no such cap: the counts only.
+// Up to 300 chats keep up to 1,000 messages each, in chunks of 100. On Android builds up to 1.4
+// the store is AsyncStorage: one SQLite file with a size cap, shared with the outgoing queue,
+// drafts and everything else: builds before versionCode 4 have 6 MB (AsyncStorage_db_size_in_MB
+// came with 4), later ones 50 MB (android/gradle.properties). A full store makes every write fail,
+// the outgoing queue's too, so the chat cache stops well short of it (3.5 MB and 30 MB of stored
+// bytes), the quietest chats losing their oldest chunks first. Builds with Messenger's own SQLite
+// file (kvStore.ts) have no such cap, but keep the same 30 MB budget, so the phone's copy (and
+// how long a start takes to read it) stays as it was. iPhone has no cap: the counts only.
+// Files waiting to be sent (up to the 200 MB file limit) are never in the store: they are copied
+// to the app's documents (keepFile) and the queue keeps only their path.
 export function androidSmallStore() {
   if (Platform.OS !== 'android') return false;
   try {
@@ -351,7 +355,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
     const record = chunkRecord(id, entry.id);
     let list: Message[] | null = null;
     try {
-      const text = await unseal(await AsyncStorage.getItem(keyOf(record)));
+      const text = await unseal(await kv.getItem(keyOf(record)));
       list = text ? messagesOf(JSON.parse(text)) : null;
       if (list && text) prints.set(record, fingerprint(text));
     } catch {
@@ -372,7 +376,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
       let raw: string | null;
       let list: Cached | null;
       try {
-        const stored = await AsyncStorage.getItem(prefix(user) + CHATS);
+        const stored = await kv.getItem(prefix(user) + CHATS);
         raw = await unseal(stored);
         list = raw ? (JSON.parse(raw) as Cached) : null;
         if (stored) sizes.set(CHATS, utf8Bytes(stored));
@@ -397,7 +401,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
       );
       let manifests: readonly (readonly [string, string | null])[] = [];
       try {
-        manifests = await AsyncStorage.multiGet(ids.map(id => threadKey + id));
+        manifests = await kv.multiGet(ids.map(id => threadKey + id));
       } catch {
         readFailed = true; // the chat list alone
       }
@@ -470,7 +474,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
       let pairs: readonly (readonly [string, string | null])[] = [];
       let newestRead = true;
       try {
-        pairs = await AsyncStorage.multiGet(newest.map(keyOf));
+        pairs = await kv.multiGet(newest.map(keyOf));
       } catch {
         newestRead = false; // those chats load from the server; their chunks stay
         readFailed = true;
@@ -562,10 +566,10 @@ export function createChatCache(user: string, budget = storeBudget()) {
         if (!chat.legacy)
           for (const e of chat.chunks) wanted.add(keyOf(chunkRecord(id, e.id)));
       }
-      const old = (await AsyncStorage.getAllKeys()).filter(
+      const old = (await kv.getAllKeys()).filter(
         k => k.startsWith(threadKey) && !wanted.has(k),
       );
-      if (old.length) await AsyncStorage.multiRemove(old);
+      if (old.length) await kv.multiRemove(old);
     } catch {
       /* best effort */
     }
@@ -981,7 +985,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
         const held = chat.have.get(e.id);
         if (held) return held;
         try {
-          const text = await unseal(await AsyncStorage.getItem(keyOf(chunkRecord(id, e.id))));
+          const text = await unseal(await kv.getItem(keyOf(chunkRecord(id, e.id))));
           return text ? messagesOf(JSON.parse(text)) : null;
         } catch {
           return null;
@@ -1212,7 +1216,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
           }
           const lists: (Message[] | null)[] = keys.map(() => null);
           try {
-            const pairs = keys.length ? await AsyncStorage.multiGet(keys) : [];
+            const pairs = keys.length ? await kv.multiGet(keys) : [];
             for (let i = 0; i < pairs.length; i++) {
               try {
                 const text = await unseal(pairs[i][1]);
@@ -1285,6 +1289,10 @@ export const loadSeq = (user: string) =>
 export const saveSeq = (user: string, seq: number) =>
   write(prefix(user) + SEQ, JSON.stringify(seq));
 
+// Opens the chat store early (and, the first time on a new build, moves the saved chats into it),
+// so Messenger's first reads don't wait for it.
+export const warmChatStore = () => kv.backend().catch(() => undefined);
+
 // Signing out of Messenger on purpose removes the employee's chats from the phone.
 export async function wipe(user: string) {
   // A write already started (sealing takes a moment) lands first, then goes with the rest.
@@ -1292,10 +1300,8 @@ export async function wipe(user: string) {
     [...chains].filter(([key]) => key.startsWith(prefix(user))).map(([, p]) => p.catch(() => {})),
   );
   try {
-    const keys = (await AsyncStorage.getAllKeys()).filter(k =>
-      k.startsWith(prefix(user)),
-    );
-    await AsyncStorage.multiRemove(keys);
+    // Every record under the employee's prefix, in the chat store and in AsyncStorage (kvStore.ts).
+    await kv.wipePrefix(prefix(user));
   } catch {
     /* best effort */
   }

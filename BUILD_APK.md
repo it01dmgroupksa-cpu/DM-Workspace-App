@@ -73,6 +73,14 @@ and every `eas update`. After a raise, phones on older APKs
 get no more silent updates from main until they install the new APK: publish it on App updates
 and press **Make required** the same day.
 
+### While phones still run 1.4 (runtime 2)
+Runtime 4 is also the first build with Messenger's own chat store (SQLite), so an update
+published from an older commit, or rolled back to one, must never reach it (it would hide
+unsent messages and drafts). Until every phone has the new APK, publish each Android update
+twice from the same commit: as usual (runtime 4), then again with `DURAR_ANDROID_RUNTIME=2`
+set (see `app.config.js`). Once every phone has it (App updates > Make required), runtime 2
+needs no more updates.
+
 ## Why an installer may block an APK
 - Not signed with your release key (debug-signed or unsigned): use the signed release build.
 - `versionCode` not higher than the installed version: update refused.

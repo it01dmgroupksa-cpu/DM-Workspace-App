@@ -93,6 +93,8 @@ export function checks(d: Diagnostics, registered: boolean): Check[] {
       level: d.battery ? 'ok' : 'bad',
       detail: d.battery
         ? t('diag.background.on')
+        : d.batteryRestricted
+        ? t('diag.background.restricted')
         : t('diag.background.off'),
       fixLabel: t('diag.allow'),
     },

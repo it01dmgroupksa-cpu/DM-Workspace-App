@@ -96,7 +96,8 @@ const clean = (context: Record<string, unknown> = {}) => {
 };
 
 // Log one error. context: what the person was doing (doctype, name, method, screen, status...).
-export function logError(kind: ErrorKind, error: unknown, context?: Record<string, unknown>, fatal = false) {
+// at: when it happened (ms), for one found later (a crash reported at the next start); now otherwise.
+export function logError(kind: ErrorKind, error: unknown, context?: Record<string, unknown>, fatal = false, at?: number) {
   try {
     const e = error as any;
     const message = String(e?.message ?? e ?? 'Unknown error').slice(0, 1000);
@@ -105,8 +106,9 @@ export function logError(kind: ErrorKind, error: unknown, context?: Record<strin
     if (!fatal && now - (recent.get(key) ?? 0) < SAME_WINDOW_MS) return;
     recent.set(key, now);
     if (recent.size > 200) recent.clear();
-    queue.push({at: new Date(now).toISOString(), kind, message, stack: String(e?.stack ?? '').slice(0, 4000), fatal, context: clean(context)});
-    lastErrors.push(`${new Date(now).toISOString().slice(11, 19)} ${kind}: ${message.split('\n')[0].slice(0, 200)}`);
+    const when = typeof at === 'number' && Number.isFinite(at) && at > 0 ? at : now;
+    queue.push({at: new Date(when).toISOString(), kind, message, stack: String(e?.stack ?? '').slice(0, 4000), fatal, context: clean(context)});
+    lastErrors.push(`${new Date(when).toISOString().slice(11, 19)} ${kind}: ${message.split('\n')[0].slice(0, 200)}`);
     if (lastErrors.length > 15) lastErrors.shift();
     if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
     save();
