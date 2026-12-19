@@ -1,3 +1,5 @@
+import type {AssistantCommand} from './assistantCommands';
+
 export type Person = {
   user: string;
   employee?: string;
@@ -226,6 +228,8 @@ export type Limits = {
   canCreateGroups?: boolean;
   // Broadcast lists (the same people as New group): missing on an older panel, so no menu entry.
   canBroadcast?: boolean;
+  // The Durar Assistant's slash commands (/help, /status ...), suggested in its chat (assistantCommands.ts).
+  assistantCommands?: AssistantCommand[];
 };
 
 // An approval card the CEO agent prepared: the panel's write-request view

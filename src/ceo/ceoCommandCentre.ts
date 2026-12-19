@@ -1,16 +1,14 @@
 // The CEO Command Centre page: the live ERP dashboard (Custom HTML Block "Test ceo command
 // centre v2" on the workspace "CEO Command Centre"), shown full screen in a WebView for the
-// two CEO accounts. The block itself is not changed: the script below hides ERP's desk
+// CEO accounts. The block itself is not changed: the script below hides ERP's desk
 // chrome around it, hides the department tabs and adds phone layout fixes inside the block.
 
 export const CEO_URL = 'https://dmgroup.frappe.cloud/app/ceo-command-centre';
 const CEO_PATH = '/app/ceo-command-centre';
 
-// Only these two ERP users see the page in the sidebar. ERP's own role checks still guard
-// the data: this only keeps the sidebar tidy.
-const CEO_USERS = ['info@dmgroupksa.com', 'ceo@dmgroupksa.com'];
-export const canSeeCEO = (userId?: string | null) =>
-  !!userId && CEO_USERS.includes(String(userId).trim().toLowerCase());
+// Who sees the page in the sidebar is the panel's flag FLAG.ceoCommandCentre (src/flags/flags.ts): the
+// CEO accounts are listed in the panel, not in this public repository. ERP's own role checks still guard
+// the data: the flag only keeps the sidebar tidy.
 
 // The tabs kept on the phone; every other tab (the departments) is hidden.
 export const KEEP_TABS = ['overview', 'approvals', 'signals', 'insights', 'fin', 'reports'] as const;

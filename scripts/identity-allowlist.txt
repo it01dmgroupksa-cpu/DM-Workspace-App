@@ -1,0 +1,36 @@
+# Values the identity check (scripts/check-identity.js) lets through in this PUBLIC repo because they are
+# public on purpose. Keep it short. A staff list never belongs here: who sees a staff-only page is a feature
+# flag the panel sends in Messenger's bootstrap (src/flags/flags.ts).
+#
+# One value per line; "#" starts a comment; compared without case.
+#   name@domain   one address
+#   @domain       every address at that domain and its subdomains
+#   a phone number, in any spelling (+966 50 123 4567, 0501234567 and 966501234567 are the same entry)
+#   an IP address or a host name, exactly
+# Reserved example domains (example.com, *.example, *.test, *.invalid, localhost) are always allowed.
+
+# The tests' made-up people.
+@dm.sa
+a@b.co
+# A made-up person in a Messenger storage key ("messenger.<user>.stickers"), in the outbox tests.
+@dm.sa.stickers
+
+# The "contact support" address of the sign-in and profile pages (src/support.ts). It is one staff member's own
+# mailbox, NOT a shared or role address. It stays until there is a shared support mailbox to use instead; then
+# change src/support.ts and replace this entry.
+itadmin@dmgroupksa.com
+
+# An npm package author, in package-lock.json.
+i@izs.me
+
+# Made-up phone numbers in tests and code comments.
+0501234567
+0551234567
+0500000000
++971 50 123 4567
++44 20 7946 0958   # the UK's range reserved for fiction
+# The landline, unified (920) and toll-free (800) numbers the phone-link tests (src/messenger/richtext) and
+# this check's own comments use.
+011 234 5678
+920000890
+800 124 4444

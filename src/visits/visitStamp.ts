@@ -4,18 +4,16 @@
 // src/components/CustomerVisitScreen.tsx; the drawing happens in stampHtml.ts.
 
 // Who sees "Customer Visit Photo" in the sidebar: every salesman, meaning ERP's Salesman role
-// or an enabled Sales Person record (11 salesmen have only the record), plus these accounts.
-export const VISIT_TESTERS = ['emarketing@royal-consultant.com']; // Nuzair
+// or an enabled Sales Person record (11 salesmen have only the record), plus the people the
+// panel's flag FLAG.customerVisits turns it on for (testers; src/flags/flags.ts).
 export const VISIT_ROLE = 'Salesman';
 
 export function canSeeVisits(
-  user?: string | null,
   roles?: string[] | null,
   isSalesPerson = false,
+  flagged = false,
 ): boolean {
-  const me = (user || '').trim().toLowerCase();
-  if (me && VISIT_TESTERS.includes(me)) return true;
-  return isSalesPerson || !!roles?.includes(VISIT_ROLE);
+  return flagged || isSalesPerson || !!roles?.includes(VISIT_ROLE);
 }
 
 // 24.643684 -> N 24° 38' 37.264"
@@ -184,19 +182,10 @@ export function managerFrom(
 
 // ---- Collection visit photo (the same screen, kind="collection") ----
 // Who sees "Collection Visit Photo" in the sidebar: the collection team (the SOA Manager's
-// collectors in ERP: Awad, the team leader, and his three collectors), plus testers. The panel
-// keeps the same list (lib/messenger/collection-visits.ts) and posts the photo to the groups.
-export const COLLECTION_TEAM = [
-  'awad@dmgroupksa.com',
-  'collection.wp@dmgroupksa.com',
-  'collection.02@dmgroupksa.com',
-  'emad@dmgroupksa.com',
-];
-export function canSeeCollectionVisits(user?: string | null): boolean {
-  const me = (user || '').trim().toLowerCase();
-  return !!me && (COLLECTION_TEAM.includes(me) || VISIT_TESTERS.includes(me));
-}
-// What Awad and Ashfaq read under the photo in the collection groups.
+// collectors in ERP and their team leader) and testers. The team is listed in the panel, which
+// accepts the photos only from them and posts them to the groups; it tells the phone through
+// the flag FLAG.collectionVisits (src/flags/flags.ts).
+// What the team leader and the finance manager read under the photo in the collection groups.
 export function collectionCaption(v: {
   customer: string;
   collector?: string;

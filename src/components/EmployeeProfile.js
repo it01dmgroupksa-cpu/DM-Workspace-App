@@ -14,6 +14,7 @@ import { EmployeeContext } from '../context/EmployeeContext';
 import { useNavigation } from '@react-navigation/native';
 import { requestAccountDeletion } from '../../api';
 import {appName} from '../appName';
+import {SUPPORT_EMAIL} from '../support';
 
 const EmployeeProfile = () => {
   const { employeeDetails} = useContext(EmployeeContext);
@@ -40,7 +41,7 @@ const EmployeeProfile = () => {
     } catch (error) {
       Alert.alert(
         'Request not sent',
-        'The request could not be sent. Check your connection and try again, or email itadmin@dmgroupksa.com.',
+        `The request could not be sent. Check your connection and try again, or email ${SUPPORT_EMAIL}.`,
       );
     } finally {
       setDeleting(false);
