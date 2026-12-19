@@ -387,9 +387,12 @@ const S = {
   'chat.unavailable': ["This chat isn't available.", 'هذه الدردشة غير متاحة.'],
   'agent.status': ['CEO agent · ask anything about the business', 'الوكيل التنفيذي · اسأل عن أي شيء في العمل'],
   'assistant.status': [
-    'Reports on the work it coordinates. Write here to instruct it.',
-    'يرسل تقارير عن الأعمال التي ينسّقها. اكتب هنا لتوجيهه.',
+    'Type /help to see what it can tell you',
+    // The mark before the slash keeps "/help" reading left to right inside the Arabic.
+    'اكتب \u200E/help لترى ما يمكنه إخبارك به',
   ],
+  // A command in the list shown while "/..." is typed in the Durar Assistant chat (CommandSuggestions).
+  'command.label': ['Use {command}: {about}', 'استخدم {command}: {about}'],
   'you.blocked': [
     'You blocked {name}. Unblock them in contact info to send messages.',
     'لقد حظرت {name}. ألغِ الحظر من معلومات جهة الاتصال لإرسال الرسائل.',
@@ -1120,6 +1123,31 @@ const S = {
   'update.download.failed': ['The update download failed ({status}).', 'فشل تنزيل التحديث ({status}).'],
   'update.damaged': ['The downloaded update is damaged. It will download again.', 'التحديث الذي تم تنزيله تالف. سيُنزَّل من جديد.'],
 
+  // ---- Report a problem (ReportProblemScreen) ----
+  'report.section': ['Something else wrong?', 'مشكلة أخرى؟'],
+  'report.problem': ['Report a problem', 'الإبلاغ عن مشكلة'],
+  'report.intro': [
+    'Tell IT what went wrong: what you were doing, what you expected and what happened.',
+    'أخبر قسم تقنية المعلومات بما حدث: ماذا كنت تفعل، وما الذي توقعته، وما الذي حدث.',
+  ],
+  'report.placeholder': ['Describe the problem…', 'صف المشكلة…'],
+  'report.add.picture': ['Add a screenshot', 'إضافة لقطة شاشة'],
+  'report.remove.picture': ['Remove the screenshot', 'إزالة لقطة الشاشة'],
+  'report.picture.failed': ["The picture couldn't be opened. Try another one.", 'تعذّر فتح الصورة. جرّب صورة أخرى.'],
+  'report.attached': [
+    "Your phone's details are sent with it (app version and update, notification and call settings, network, recent errors), so IT can find the cause.",
+    'تُرسل معها تفاصيل هاتفك (إصدار التطبيق والتحديث، وإعدادات الإشعارات والمكالمات، والشبكة، والأخطاء الأخيرة) ليتمكن قسم تقنية المعلومات من معرفة السبب.',
+  ],
+  'report.send': ['Send', 'إرسال'],
+  'report.sent': ['Sent. IT will look into it and get back to you.', 'تم الإرسال. سيتابع قسم تقنية المعلومات الأمر ويعود إليك.'],
+  'report.done': ['Done', 'تم'],
+  'report.failed.offline': ["It couldn't be sent. Check your connection and try again.", 'تعذّر الإرسال. تحقق من الاتصال وحاول مرة أخرى.'],
+  'report.failed.unsupported': ["Reporting isn't available yet. Tell IT directly.", 'الإبلاغ غير متاح بعد. تواصل مع قسم تقنية المعلومات مباشرة.'],
+  'report.failed.busy': ['Too many reports today. Try again tomorrow.', 'بلاغات كثيرة اليوم. حاول مرة أخرى غداً.'],
+  'report.failed.signed.out': ['Open Messenger first, then try again.', 'افتح المراسلة أولاً، ثم حاول مرة أخرى.'],
+  'report.failed.refused': ["It couldn't be sent. Try again.", 'تعذّر الإرسال. حاول مرة أخرى.'],
+  'report.failed.too.large': ['This picture is too large. Pick a smaller one.', 'هذه الصورة كبيرة جداً. اختر صورة أصغر.'],
+
   // ---- silent (EAS) updates (SilentUpdateNotice) ----
   'ota.title': ['New update downloaded', 'تم تنزيل تحديث جديد'],
   'ota.body': [
@@ -1132,6 +1160,8 @@ const S = {
   ],
   'ota.ok': ['OK', 'حسناً'],
   'ota.restart': ['Restart now', 'إعادة التشغيل الآن'],
+  'ota.number': ['Update {n}', 'التحديث {n}'],
+  'ota.number.from': ['Update {n} (you have update {current})', 'التحديث {n} (لديك التحديث {current})'],
 
   // ---- files (downloads.ts, upload.ts, whatsapp.ts, api.ts) ----
   'file.not.ready': ['This file is not ready yet.', 'هذا الملف غير جاهز بعد.'],
@@ -1359,7 +1389,7 @@ const S = {
   'st.step.out.sub': ['One tap. The time and your location are saved.', 'بضغطة واحدة يُحفظ الوقت وموقعك.'],
   'st.market.sub': ['Visiting customers · goes to your manager', 'زيارة العملاء · تصل إلى مديرك'],
   'st.market.sub.name': ['Visiting customers · goes to {name}', 'زيارة العملاء · تصل إلى {name}'],
-  'st.collection.sub': ['Collecting payments · goes to Awad', 'تحصيل المدفوعات · تصل إلى عوض'],
+  'st.collection.sub': ['Collecting payments · goes to the collection team leader', 'تحصيل المدفوعات · تصل إلى قائد فريق التحصيل'],
   'st.out.since': ['Out since {time}.', 'خارج منذ {time}.'],
   'st.from.market.note': ['Or step out for:', 'أو اخرج من أجل:'],
   'st.only.back': ['Only this button works until you are back.', 'يعمل هذا الزر فقط حتى تعود.'],
@@ -1469,6 +1499,16 @@ const S = {
     'الإذن ليس "طوال الوقت" بعد. اختره من الإعدادات ثم اضغط مرة أخرى.',
   ],
   'sa.c.failed': ["Automatic status couldn't be turned on.", 'تعذّر تفعيل الحالة التلقائية.'],
+  // ---- waiting for me (approval cards: screens/PendingScreen.tsx, components/PendingList.tsx) ----
+  'waiting.title': ['Waiting for me', 'بانتظاري'],
+  'waiting.button': ['Waiting for me: {n}', 'بانتظاري: {n}'],
+  'waiting.hint': ['Oldest first. Tap one to open it in its chat.', 'الأقدم أولاً. اضغط على أي منها لفتحه في محادثته.'],
+  'waiting.empty': ['Nothing is waiting for you.', 'لا شيء بانتظارك.'],
+  'waiting.error': ["Couldn't load the list. Pull down to try again.", 'تعذّر تحميل القائمة. اسحب للأسفل للمحاولة مجددًا.'],
+  'waiting.reminder': ['Still waiting for you', 'ما زال بانتظارك'],
+  'waiting.see.all': ['See everything waiting for me', 'عرض كل ما بانتظاري'],
+  'waiting.ticket': ['Air ticket', 'تذكرة طيران'],
+  'waiting.options': ['{n} options', '{n} خيارات'],
   // ---- language ----
   'language.title': ['Language', 'اللغة'],
   'language.phone': ["Phone's language", 'لغة الهاتف'],
@@ -1478,6 +1518,155 @@ const S = {
     'Messenger reopens in the chosen language.',
     'ستُعاد فتح المراسلة باللغة المختارة.',
   ],
+  // ---- Settings (SettingsScreen) ----
+  'settings.title': ['Settings', 'الإعدادات'],
+  'settings.notifications': ['Notifications', 'الإشعارات'],
+  'settings.notif.system': ['Notification settings', 'إعدادات الإشعارات'],
+  'settings.notif.system.sub': [
+    "Sounds, banners and the lock screen, in the phone's settings",
+    'الأصوات والتنبيهات وشاشة القفل، في إعدادات الهاتف',
+  ],
+  'settings.background': ['Background settings', 'إعدادات الخلفية'],
+  'settings.background.sub': ['So messages and calls arrive on time', 'لتصل الرسائل والمكالمات في وقتها'],
+  'settings.text.size': ['Text size', 'حجم الخط'],
+  'settings.text.small': ['Small', 'صغير'],
+  'settings.text.normal': ['Normal', 'عادي'],
+  'settings.text.large': ['Large', 'كبير'],
+  'settings.text.preview': [
+    'Messages and what you type show at this size.',
+    'تظهر الرسائل وما تكتبه بهذا الحجم.',
+  ],
+  'settings.storage': ['Storage', 'التخزين'],
+  'settings.storage.chats': ['Chats saved on this phone', 'الدردشات المحفوظة على هذا الهاتف'],
+  'settings.storage.chats.sub': [
+    en('{n} chat, so it opens without waiting', '{n} chats, so they open without waiting'),
+    ar({
+      zero: 'لا توجد دردشات محفوظة بعد',
+      one: 'دردشة واحدة، لتُفتح دون انتظار',
+      two: 'دردشتان، لتُفتحا دون انتظار',
+      few: '{n} دردشات، لتُفتح دون انتظار',
+      many: '{n} دردشة، لتُفتح دون انتظار',
+      other: '{n} دردشة، لتُفتح دون انتظار',
+    }),
+  ],
+  'settings.storage.media': ['Photos, videos and files', 'الصور والفيديو والملفات'],
+  'settings.storage.media.sub': ['Kept so they open faster', 'محفوظة لتُفتح أسرع'],
+  'settings.storage.waiting': ['Files waiting to send', 'ملفات بانتظار الإرسال'],
+  'settings.storage.stickers': ['My stickers', 'ملصقاتي'],
+  'settings.storage.counting': ['Counting…', 'جارٍ الحساب…'],
+  'settings.storage.note': [
+    'The phone clears old photos and files by itself when it runs low on space, and the oldest saved messages make room for new ones.',
+    'يحذف الهاتف الصور والملفات القديمة تلقائيًا عند نقص المساحة، وتُفسح أقدم الرسائل المحفوظة المجال للجديدة.',
+  ],
+  'settings.account': ['Account', 'الحساب'],
+  'settings.about': ['About', 'حول التطبيق'],
+  'settings.version': ['App version', 'إصدار التطبيق'],
+  'settings.update.number': ['Update number', 'رقم التحديث'],
+  'settings.update.id': ['Update id', 'معرّف التحديث'],
+  'settings.update.builtin': ['Built in (no update yet)', 'مدمج (لا يوجد تحديث بعد)'],
+  'settings.runtime': ['Runtime version', 'إصدار بيئة التشغيل'],
+  'settings.copy.about': ['Copy these details', 'نسخ هذه التفاصيل'],
+  'settings.copied': ['Copied.', 'تم النسخ.'],
+  'settings.help': ['Help', 'المساعدة'],
+  'settings.call.check.sub': [
+    'What on this phone can stop calls ringing',
+    'ما قد يمنع رنين المكالمات على هذا الهاتف',
+  ],
+  'settings.report': ['Report a problem', 'الإبلاغ عن مشكلة'],
+  'settings.report.sub': ['Tell IT what went wrong', 'أخبر قسم تقنية المعلومات بالمشكلة'],
+  // The chat list while it loads for the first time on this phone (nothing saved yet).
+  'chats.loading': ['Loading your chats…', 'جارٍ تحميل دردشاتك…'],
+  // ---- background settings guide (BatteryGuideScreen, batteryGuide.ts) ----
+  'bg.title': ['Background settings', 'إعدادات الخلفية'],
+  'bg.intro': [
+    '{brand} phones stop apps in the background to save battery. Then messages and calls reach you late, or only when you open {app}. These steps keep {app} running:',
+    'تُوقف هواتف {brand} التطبيقات في الخلفية لتوفير البطارية، فتصلك الرسائل والمكالمات متأخرة أو فقط عند فتح {app}. هذه الخطوات تُبقي {app} يعمل:',
+  ],
+  'bg.intro.other': [
+    'Android can stop apps in the background to save battery. If messages or calls reach you late, let {app} run in the background:',
+    'قد يوقف أندرويد التطبيقات في الخلفية لتوفير البطارية. إذا وصلتك الرسائل أو المكالمات متأخرة، اسمح لـ {app} بالعمل في الخلفية:',
+  ],
+  'bg.generic.1': [
+    "Tap Open settings below, then Battery (or App battery usage), and pick Unrestricted (or Don't optimise).",
+    'اضغط فتح الإعدادات بالأسفل، ثم البطارية (أو استخدام البطارية)، واختر غير مقيّد (أو عدم التحسين).',
+  ],
+  'bg.xiaomi.1': ['Tap Open settings below and turn on Autostart.', 'اضغط فتح الإعدادات بالأسفل وفعّل التشغيل التلقائي.'],
+  'bg.xiaomi.2': [
+    'On the same page tap Battery saver (or Battery) and pick No restrictions.',
+    'في الصفحة نفسها اضغط توفير البطارية (أو البطارية) واختر بلا قيود.',
+  ],
+  'bg.samsung.1': [
+    'Tap Open settings below, then Battery, and pick Unrestricted.',
+    'اضغط فتح الإعدادات بالأسفل، ثم البطارية، واختر غير مقيّد.',
+  ],
+  'bg.samsung.2': [
+    "In the phone's Settings › Battery › Background usage limits, make sure {app} is not under Sleeping apps or Deep sleeping apps.",
+    'في إعدادات الهاتف › البطارية › حدود الاستخدام في الخلفية، تأكد أن {app} ليس ضمن التطبيقات في وضع السكون أو وضع السكون العميق.',
+  ],
+  'bg.samsung.3': [
+    'On the same page add {app} to Never sleeping apps.',
+    'في الصفحة نفسها أضف {app} إلى التطبيقات التي لا تدخل وضع السكون أبدًا.',
+  ],
+  'bg.oppo.1': [
+    'Tap Open settings below, then Battery usage (or Battery), and turn on Allow background activity.',
+    'اضغط فتح الإعدادات بالأسفل، ثم استخدام البطارية (أو البطارية)، وفعّل السماح بالنشاط في الخلفية.',
+  ],
+  'bg.oppo.2': [
+    'On the same page turn on Allow auto launch too, if you see it.',
+    'في الصفحة نفسها فعّل السماح بالتشغيل التلقائي أيضًا إن وجد.',
+  ],
+  'bg.oneplus.1': [
+    "Tap Open settings below, then Battery usage, and turn on Allow background activity. On older phones: Battery optimisation › {app} › Don't optimise.",
+    'اضغط فتح الإعدادات بالأسفل، ثم استخدام البطارية، وفعّل السماح بالنشاط في الخلفية. في الهواتف الأقدم: تحسين البطارية › {app} › عدم التحسين.',
+  ],
+  'bg.vivo.1': [
+    'Tap Open settings below, then Battery, and allow High background power consumption.',
+    'اضغط فتح الإعدادات بالأسفل، ثم البطارية، واسمح باستهلاك طاقة عالٍ في الخلفية.',
+  ],
+  'bg.vivo.2': [
+    "Turn on Autostart for {app}: the phone's Settings › Apps › Autostart (on some phones inside i Manager).",
+    'فعّل التشغيل التلقائي لـ {app}: إعدادات الهاتف › التطبيقات › التشغيل التلقائي (في بعض الهواتف داخل i Manager).',
+  ],
+  'bg.huawei.1': [
+    "In the phone's Settings › Battery › App launch, find {app} and turn off Manage automatically.",
+    'في إعدادات الهاتف › البطارية › تشغيل التطبيقات، ابحث عن {app} وأوقف الإدارة التلقائية.',
+  ],
+  'bg.huawei.2': [
+    'In the window that opens, turn on Auto-launch, Secondary launch and Run in background.',
+    'في النافذة التي تظهر فعّل التشغيل التلقائي والتشغيل الثانوي والتشغيل في الخلفية.',
+  ],
+  'bg.lock.hold': [
+    "Open your recent apps, hold {app}'s card and tap the lock, so clearing recent apps doesn't close it.",
+    'افتح التطبيقات الأخيرة، واضغط مطولًا على بطاقة {app} ثم على القفل، حتى لا يُغلق عند مسح التطبيقات الأخيرة.',
+  ],
+  'bg.lock.menu': [
+    "Open your recent apps, tap the menu on {app}'s card (or hold it) and choose Lock.",
+    'افتح التطبيقات الأخيرة، واضغط القائمة على بطاقة {app} (أو اضغط عليها مطولًا) واختر قفل.',
+  ],
+  'bg.lock.pull': [
+    "Open your recent apps and pull {app}'s card down to lock it.",
+    'افتح التطبيقات الأخيرة واسحب بطاقة {app} للأسفل لقفلها.',
+  ],
+  'bg.allow.background': ['Allow running in the background', 'السماح بالعمل في الخلفية'],
+  'bg.done': ["I've done these steps", 'أنهيت هذه الخطوات'],
+  'bg.done.note': [
+    'Done. You can come back to these steps any time from Settings.',
+    'تم. يمكنك العودة إلى هذه الخطوات في أي وقت من الإعدادات.',
+  ],
+  'bg.check.title': ['{brand} background settings', 'إعدادات الخلفية في {brand}'],
+  'bg.check.todo': [
+    '{brand} phones can stop the app in the background, so messages and calls arrive late. Follow the steps.',
+    'قد توقف هواتف {brand} التطبيق في الخلفية فتتأخر الرسائل والمكالمات. اتبع الخطوات.',
+  ],
+  'bg.check.done': ['You followed the steps.', 'اتبعت الخطوات.'],
+  'bg.show.steps': ['Show steps', 'عرض الخطوات'],
+  // The call check's popup when only the brand's settings are left (ChatsScreen).
+  'bg.prompt.title': ['Messages and calls may arrive late', 'قد تتأخر الرسائل والمكالمات'],
+  'bg.prompt.body': [
+    '{brand} phones stop apps in the background unless you allow it. It takes a minute.',
+    'توقف هواتف {brand} التطبيقات في الخلفية ما لم تسمح بذلك. يستغرق الأمر دقيقة.',
+  ],
+  'bg.prompt.open': ['Show me how', 'أرني كيف'],
 } satisfies Record<string, readonly [Text, Text]>;
 
 export type StringKey = keyof typeof S;

@@ -223,7 +223,13 @@ export function preview(
   people: Map<string, Person>,
 ) {
   const l = c.last;
-  if (!l) return c.kind === 'group' ? t('group.created') : '';
+  // An empty Durar Assistant chat (the panel opens one for everyone) says what to type there.
+  if (!l)
+    return c.kind === 'group'
+      ? t('group.created')
+      : c.peer === ASSISTANT
+      ? t('assistant.status')
+      : '';
   if (l.kind === 'system')
     return systemText({body: l.body || '', sender: l.sender}, me, people);
   if (l.deleted) return t('message.deleted');

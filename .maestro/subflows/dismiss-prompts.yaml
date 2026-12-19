@@ -1,0 +1,37 @@
+# Closes the pop-ups that can show over any screen, each only if it is there.
+appId: com.dmworkspaceapp
+---
+# "Use fingerprint to sign in?" after the first password sign-in on a phone with biometrics.
+- runFlow:
+    when:
+      visible: "Use .* to sign in\\?"
+    commands:
+      - tapOn: "(?i)not now"
+# "Messenger isn't signed in" after the app's sign-in, when Messenger's own sign-in failed.
+- runFlow:
+    when:
+      visible: "Messenger isn.t signed in"
+    commands:
+      - tapOn: "(?i)later"
+# "Calls may not reach you" (the call check, at most twice on a phone).
+- runFlow:
+    when:
+      visible: "Calls may not reach you"
+    commands:
+      - tapOn: "(?i)later"
+# A newer APK on the panel's App updates page (no Later when the release is required).
+- runFlow:
+    when:
+      visible:
+        id: update-later
+    commands:
+      - tapOn:
+          id: update-later
+# "New update downloaded" after a silent update.
+- runFlow:
+    when:
+      visible:
+        id: ota-ok
+    commands:
+      - tapOn:
+          id: ota-ok

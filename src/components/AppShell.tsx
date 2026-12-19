@@ -41,6 +41,7 @@ export function MenuButton() {
       style={styles.menuButton}
       accessibilityRole="button"
       accessibilityLabel="Open menu"
+      testID="menu-button"
       hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}>
       <Svg width={24} height={24} viewBox="0 0 24 24" stroke="#FFFFFF" strokeWidth={2.2} strokeLinecap="round">
         <Line x1="4" y1="6" x2="20" y2="6" />
@@ -119,7 +120,8 @@ export function AppShell({
                 ? `Chat, ${chat.unread} unread`
                 : 'Chat'
             }
-            style={[styles.fab, {bottom: 22 + insets.bottom}]}>
+            style={[styles.fab, {bottom: 22 + insets.bottom}]}
+            testID="chat-fab">
             <ChatIcon color="#FFFFFF" width={26} height={26} />
             {chat.signedOut ? (
               <View style={styles.signedOut}>
@@ -164,7 +166,8 @@ export function AppShell({
                     onPress={() => close(() => onSelect(item.name))}
                     style={[styles.item, on && styles.itemOn]}
                     accessibilityRole="menuitem"
-                    accessibilityState={{selected: on}}>
+                    accessibilityState={{selected: on}}
+                    testID={`menu-item-${item.name}`}>
                     <item.Icon color={on ? BRAND_BLUE : '#5B6475'} width={22} height={22} />
                     <Text style={[styles.itemText, on && styles.itemTextOn]}>{item.label}</Text>
                   </TouchableOpacity>

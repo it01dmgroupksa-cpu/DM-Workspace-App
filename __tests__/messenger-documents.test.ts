@@ -45,7 +45,7 @@ const order = (over: Partial<DocumentApproval> = {}): DocumentApproval => ({
   schedule: [{due: '2026-12-16'}],
   account: {party: 'CUST-1', partyType: 'Customer', outstanding: 18000, overdue: 6000, lastPaymentDate: '2026-11-20', lastPaymentAmount: 12000},
   actors: {Approve: ['info@dm.sa'], Reject: ['info@dm.sa']},
-  approvals: {division: {user: 'safa@dm.sa', name: 'Safa Nakwa'}, divisionOn: '2026-12-01 09:12:00'},
+  approvals: {division: {user: 'huda@dm.sa', name: 'Huda Saleh'}, divisionOn: '2026-12-01 09:12:00'},
   lines: [
     {code: '13002231', name: 'HDG Pipe', qty: 364, uom: 'PCS', kg: 7982.52, rate: 100, net: 36400, perKg: 4.56},
     {code: 'X', name: 'Fittings', qty: 10, uom: 'PCS', kg: null, rate: 40, net: 400, perKg: null},
@@ -66,7 +66,7 @@ describe('document approval cards', () => {
 
   it('gives buttons only to the people ERP names', () => {
     expect(docActions(order(), 'info@dm.sa')).toEqual(['Approve', 'Reject']);
-    expect(docActions(order(), 'safa@dm.sa')).toEqual([]);
+    expect(docActions(order(), 'huda@dm.sa')).toEqual([]);
     expect(docActions(order({state: 'Approved', actors: {'CEO Reject': ['info@dm.sa']}}), 'info@dm.sa')).toEqual(['CEO Reject']);
     expect(docActions(order(), null)).toEqual([]);
   });
@@ -78,7 +78,7 @@ describe('document approval cards', () => {
     expect(face[2][1]).toBe('7,982.52 kg · 1 of 2 lines weighed');
     expect(face[3][1]).toBe('Credit 15 Days · due 16 Dec');
     expect(face[4][2]).toBe(true);
-    expect(face[5][1]).toBe('Safa Nakwa · 1 Dec 09:12');
+    expect(face[5][1]).toBe('Huda Saleh · 1 Dec 09:12');
   });
 
   it('shows a foreign-currency total with its SAR value', () => {

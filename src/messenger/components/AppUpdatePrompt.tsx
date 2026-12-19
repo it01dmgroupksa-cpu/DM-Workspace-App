@@ -178,7 +178,8 @@ export function AppUpdatePrompt() {
               <Pressable
                 accessibilityRole="button"
                 onPress={() => setLater(code)}
-                style={({pressed}) => [styles.button, pressed && styles.pressed]}>
+                style={({pressed}) => [styles.button, pressed && styles.pressed]}
+                testID="update-later">
                 <Text style={styles.later}>{t('update.later')}</Text>
               </Pressable>
             )}

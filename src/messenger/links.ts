@@ -1,4 +1,4 @@
-import type {FileInfo, Message} from './types';
+import type {Message} from './types';
 
 type Linked = {url?: string; expiresAt?: string};
 

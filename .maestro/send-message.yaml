@@ -1,0 +1,40 @@
+# Open the test chat in Messenger and send a message to it.
+# Needs DURAR_E2E_CHAT: the name of a chat that only test accounts are in (docs/E2E.md).
+# Every run really sends a message there.
+appId: com.dmworkspaceapp
+tags:
+  - messenger
+---
+- assertTrue: "${typeof DURAR_E2E_CHAT == 'string' && DURAR_E2E_CHAT != ''}"
+- runFlow: subflows/open-messenger.yaml
+- runFlow:
+    file: subflows/open-chat.yaml
+    env:
+      CHAT: ${DURAR_E2E_CHAT}
+- extendedWaitUntil:
+    visible:
+      id: composer-input
+    timeout: 20000
+# A different text each run (letters and digits only), so the check below finds this run's
+# message.
+- evalScript: ${output.message = 'Maestro test ' + Date.now().toString(36)}
+- tapOn:
+    id: composer-input
+- inputText: ${output.message}
+- tapOn:
+    id: composer-send
+# The bubble starts with an invisible direction mark (RichText), hence the .* around it.
+- extendedWaitUntil:
+    visible: ".*${output.message}.*"
+    timeout: 20000
+- assertNotVisible:
+    id: composer-send
+# The panel took it: no clock (still sending) left on screen, and no red mark (not sent).
+- extendedWaitUntil:
+    notVisible:
+      id: tick-pending
+    timeout: 30000
+- assertNotVisible:
+    id: tick-failed
+- assertVisible:
+    id: "tick-(sent|delivered|read)"

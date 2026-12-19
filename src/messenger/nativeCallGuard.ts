@@ -2,7 +2,7 @@
 // CallKit) outlives the call screen: if the JavaScript loses a call without releasing it
 // (it restarted, or a path skipped release), "Ongoing voice call" stays in the
 // notifications, its Hang up finds no call on screen, and the stale system call cuts the
-// next call short (Arshad, 2026-12-15). The guard remembers, on disk, which call the
+// next call short (a staff phone, 2026-12-15). The guard remembers, on disk, which call the
 // machinery holds, so a Hang up with no call on screen, or the next start of the app, can
 // always let it go.
 

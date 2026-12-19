@@ -38,6 +38,7 @@ import {PollComposer} from './Poll';
 import {LocationSheet} from './LocationSheet';
 import {StickerIcon} from './StickerIcon';
 import {ReplyThumb} from './ReplyThumb';
+import {scaled, useTextSize} from '../textSize';
 import {clampMessage, lengthNote} from '../length';
 import {
   CLIP_IMAGE,
@@ -55,6 +56,8 @@ import {isPhoto} from '../photo/files';
 import {onHandOver, takeHandOver, type Shared} from '../share/inbox';
 import {dirStyle, inputAlign, mirror, t, type StringKey} from '../i18n';
 import {emojify} from './Emoji';
+import {CommandSuggestions} from './CommandSuggestions';
+import type {AssistantCommand} from '../assistantCommands';
 
 export type PickedFile = {
   uri: string;
@@ -103,6 +106,8 @@ type Props = {
   // The chat's saved draft, kept while typing so it survives leaving and restarts.
   draft?: string;
   onDraft?: (text: string) => void;
+  // The Durar Assistant chat: its slash commands, suggested while "/..." is typed.
+  commands?: AssistantCommand[];
 };
 
 async function sizeOf(uri: string) {
@@ -151,6 +156,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     stickers,
     onSticker,
     onCutout,
+    commands,
   },
   ref,
 ) {
@@ -191,6 +197,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   // The sticker tray shows in place of the keyboard.
   const [tray, setTray] = useState(false);
   const input = useRef<TextInput>(null);
+  // Settings › Text size (textSize.ts): what is typed grows or shrinks with the messages.
+  const textSize = useTextSize();
+  const inputSize = textSize === 'normal' ? null : {fontSize: scaled(16, textSize)};
   // A copied picture: the message box's own Paste menu offers text only, so a "Paste photo" chip
   // appears above it and opens the photo preview, as pasting a picture does on WhatsApp. Pasted or
   // closed, the chip stays away for that picture, across restarts too (clipPhoto.ts), and comes
@@ -329,7 +338,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     };
     give();
     return onHandOver(give);
-  }, [conversationId]);
+  }, [conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function pick(kind: 'gallery' | 'camera' | 'document') {
     setMenu(false);
@@ -421,6 +430,13 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         ...matchPeople(mentionable || [], query.query),
       ].slice(0, 6)
     : [];
+  // A suggested command, tapped: it goes in the box, ready to send.
+  function pickCommand(command: AssistantCommand) {
+    setText(command.command);
+    onDraft?.(command.command);
+    setForced({start: command.command.length, end: command.command.length});
+    setCursor(command.command.length);
+  }
   function pickMention(person: Person) {
     if (!query) return;
     const next = insertMention(text, query.start, cursor, person.name);
@@ -461,6 +477,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             </Pressable>
           ))}
         </View>
+      ) : commands?.length && !editing ? (
+        <CommandSuggestions commands={commands} text={text} onPick={pickCommand} />
       ) : null}
       {clipPhoto && !editing && !recording ? (
         <View style={styles.clip}>
@@ -543,7 +561,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             <TextInput
               ref={input}
               onFocus={() => setTray(false)}
-              style={[styles.input, {textAlign: inputAlign(text ? isRtl(text) : null)}]}
+              style={[styles.input, inputSize, {textAlign: inputAlign(text ? isRtl(text) : null)}]}
               value={text}
               selection={forced}
               onSelectionChange={e => {
@@ -559,6 +577,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               placeholder={t('message.placeholder')}
               placeholderTextColor={BRAND.muted}
               multiline
+              testID="composer-input"
             />
             {!editing ? (
               <Pressable
@@ -571,7 +590,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           </View>
         </VoiceRecorder>
         {(text.trim() || editing) && !recording ? (
-          <Pressable style={styles.send} onPress={submit} accessibilityLabel={t('send')}>
+          <Pressable style={styles.send} onPress={submit} accessibilityLabel={t('send')} testID="composer-send">
             <Ionicons name="send" size={21} color="#fff" style={mirror()} />
           </Pressable>
         ) : null}

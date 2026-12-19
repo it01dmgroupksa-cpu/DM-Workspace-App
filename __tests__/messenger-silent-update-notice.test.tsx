@@ -52,6 +52,16 @@ describe('silent update notice', () => {
     expect(all).toContain('repeat once or twice');
   });
 
+  it('says which update is waiting when the update carries its number', async () => {
+    mockState = {
+      isUpdatePending: true,
+      downloadedUpdate: {updateId: 'u9', manifest: {extra: {expoClient: {extra: {updateNumber: 9999}}}}},
+    };
+    expect(texts(await render()).join('\n')).toMatch(/Update 9999 \(you have update \d+\)/);
+    mockState = {isUpdatePending: true, downloadedUpdate: {updateId: 'u10', manifest: {extra: {}}}};
+    expect(texts(await render()).join('\n')).not.toContain('Update ');
+  });
+
   it('OK hides it', async () => {
     mockState = {isUpdatePending: true, downloadedUpdate: {updateId: 'u2'}};
     const r = await render();

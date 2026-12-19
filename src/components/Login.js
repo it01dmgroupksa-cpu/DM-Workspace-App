@@ -43,6 +43,7 @@ import {
   useBiometric,
 } from '../biometric';
 import {appName} from '../appName';
+import {SUPPORT_EMAIL} from '../support';
 import {signInMailAtAppLogin} from '../mail/mailAuth';
 
 const LoginScreen = () => {
@@ -260,14 +261,14 @@ const loginFailed = async (error, viaBiometric) => {
   };
 
   const handleContactSupport = () => {
-    const email = 'itadmin@dmgroupksa.com';
+    const email = SUPPORT_EMAIL;
     const subject = `Issue Signing Into ${appName()} App`;
     const mailtoURL = `mailto:${email}?subject=${encodeURIComponent(subject)}`;
 
     Linking.openURL(mailtoURL).catch(err =>
       Alert.alert(
         'Error',
-        'Failed to open email client. Please manually send an email to itadmin@dmgroupksa.com',
+        `Failed to open email client. Please manually send an email to ${SUPPORT_EMAIL}`,
       ),
     );
   };
@@ -298,6 +299,7 @@ const loginFailed = async (error, viaBiometric) => {
           <TextInput
             style={styles.input}
             placeholder="Username"
+            testID="login-username"
             placeholderTextColor="#B0B0B0"
             value={email}
             onChangeText={setEmail}
@@ -316,6 +318,7 @@ const loginFailed = async (error, viaBiometric) => {
           <TextInput
             style={styles.input}
             placeholder="Password"
+            testID="login-password"
             placeholderTextColor="#B0B0B0"
             secureTextEntry={!showPassword}
             value={password}
@@ -335,7 +338,8 @@ const loginFailed = async (error, viaBiometric) => {
         <TouchableOpacity
           style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
           onPress={() => handleLogin()}
-          disabled={isLoading}>
+          disabled={isLoading}
+          testID="login-submit">
           {isLoading ? (
             <ActivityIndicator color="#FFFFFF" size="small" />
           ) : (
@@ -362,7 +366,8 @@ const loginFailed = async (error, viaBiometric) => {
             chat.status === 'signedIn' && styles.messengerButtonOn,
           ]}
           onPress={() => navigation.navigate('Messenger')}
-          disabled={isLoading}>
+          disabled={isLoading}
+          testID="login-open-messenger">
           <Text
             style={[
               styles.messengerButtonText,

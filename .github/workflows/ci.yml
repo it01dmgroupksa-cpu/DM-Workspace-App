@@ -1,0 +1,72 @@
+name: CI
+
+# Typecheck, unit tests and lint for every pull request to main and every push to main.
+# The three run side by side; each must pass. Lint fails on errors only (warnings are listed).
+# Not here: the ios/* branches (older code for the iPhone build) and the Maestro flows in
+# .maestro, which need a phone and test accounts (docs/E2E.md). Secret scan: secret-scan.yml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request stops the older run; every push to main runs.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc -p tsconfig.json --noEmit
+
+  test:
+    name: Jest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # The developers' and most phones' time zone, so a test that shows a local time gives
+      # the same result here as on a developer's machine.
+      TZ: Asia/Riyadh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # Two workers and 20 s per test (5 s by default): the chat screen tests render the whole
+      # screen and wait on real timers, and time out on a busy runner.
+      - run: npx jest --ci --maxWorkers=2 --testTimeout=20000
+
+  lint:
+    name: ESLint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx eslint .

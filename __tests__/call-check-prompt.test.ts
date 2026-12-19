@@ -15,6 +15,7 @@ jest.mock('../src/messenger/nativeCalls', () => ({nativeCalls: {diagnostics: jes
 jest.mock('../src/messenger/device', () => ({thisDevice: {has: () => false, tokens: () => []}}));
 
 import {askCallCheck, GAP_MS, MAX_PROMPTS, nextPrompt} from '../src/messenger/callCheck';
+import {BRAND_KEY} from '../src/messenger/batteryGuide';
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 11, 17, 8);
@@ -44,6 +45,52 @@ describe('call check popup limits', () => {
     });
     // ...but a setting that went on and off again isn't new.
     expect(nextPrompt(['fullScreen'], done, T0 + 30 * DAY)).toBeNull();
+  });
+});
+
+describe("the brand's background settings in the popup (their own count)", () => {
+  it('asks about the brand line alone when the settings off were already asked about twice', () => {
+    // The phone keeps misreporting full-screen calls (asked twice); the update brings the brand line.
+    const done = {count: 2, at: T0, keys: ['fullScreen']};
+    const first = nextPrompt(['fullScreen', BRAND_KEY], done, T0 + 5 * DAY)!;
+    expect(first.keys).toEqual([BRAND_KEY]);
+    // The settings' own count is left as it was.
+    expect(first.asked).toEqual({count: 2, at: T0, keys: ['fullScreen'], brand: {count: 1, at: T0 + 5 * DAY}});
+    expect(nextPrompt(['fullScreen', BRAND_KEY], first.asked, T0 + 5 * DAY + 60_000)).toBeNull();
+    const second = nextPrompt(['fullScreen', BRAND_KEY], first.asked, T0 + 6 * DAY)!;
+    expect(second.keys).toEqual([BRAND_KEY]);
+    expect(second.asked.brand).toEqual({count: 2, at: T0 + 6 * DAY});
+    // Twice for each, and no more.
+    expect(nextPrompt(['fullScreen', BRAND_KEY], second.asked, T0 + 30 * DAY)).toBeNull();
+  });
+
+  it('asks about both together while both may be asked about', () => {
+    const first = nextPrompt(['battery', BRAND_KEY], null, T0)!;
+    expect(first).toEqual({
+      keys: ['battery', BRAND_KEY],
+      asked: {count: 1, at: T0, keys: ['battery'], brand: {count: 1, at: T0}},
+    });
+    expect(nextPrompt(['battery', BRAND_KEY], first.asked, T0 + DAY - 1)).toBeNull();
+    const second = nextPrompt(['battery', BRAND_KEY], first.asked, T0 + DAY)!;
+    expect(second.keys).toEqual(['battery', BRAND_KEY]);
+    expect(nextPrompt(['battery', BRAND_KEY], second.asked, T0 + 30 * DAY)).toBeNull();
+  });
+
+  it('leaves the brand line out once it was asked about twice, and a newly off setting still asks', () => {
+    const asked = {count: 0, at: 0, keys: [], brand: {count: 2, at: T0}};
+    expect(nextPrompt([BRAND_KEY], asked, T0 + 30 * DAY)).toBeNull();
+    expect(nextPrompt(['microphone', BRAND_KEY], asked, T0 + 60_000)).toEqual({
+      keys: ['microphone'],
+      asked: {count: 1, at: T0 + 60_000, keys: ['microphone'], brand: {count: 2, at: T0}},
+    });
+  });
+
+  it('keeps its own day apart: a setting newly off asks at once without the brand line', () => {
+    const first = nextPrompt([BRAND_KEY], null, T0)!;
+    expect(first.keys).toEqual([BRAND_KEY]);
+    const next = nextPrompt(['notifications', BRAND_KEY], first.asked, T0 + 60_000)!;
+    expect(next.keys).toEqual(['notifications']);
+    expect(next.asked.brand).toEqual({count: 1, at: T0});
   });
 });
 
