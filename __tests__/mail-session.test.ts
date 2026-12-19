@@ -13,7 +13,7 @@ const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 13, 9, 0, 0);
 const session = (over: Partial<MailSession> = {}): MailSession => ({
   sid: 'sid-1',
-  user: 'sara@dmgroupksa.com',
+  user: 'sara@dm.sa',
   signedInAt: NOW - 3 * DAY,
   ...over,
 });
@@ -36,26 +36,26 @@ describe('Durar Mail session: what opening Mail does', () => {
     const s = session();
     expect(afterCheck(s, 'alive', null)).toEqual({kind: 'open'});
     expect(afterCheck(s, 'offline', null)).toEqual({kind: 'open'});
-    expect(afterCheck(s, 'ended', 'Sara@DMGroupKSA.com ')).toEqual({kind: 'biometric'});
-    expect(afterCheck(s, 'ended', 'omar@dmgroupksa.com')).toEqual({kind: 'ask', reason: 'ended'});
+    expect(afterCheck(s, 'ended', 'Sara@dm.sa ')).toEqual({kind: 'biometric'});
+    expect(afterCheck(s, 'ended', 'omar@dm.sa')).toEqual({kind: 'ask', reason: 'ended'});
     expect(afterCheck(s, 'ended', null)).toEqual({kind: 'ask', reason: 'ended'});
   });
 
   it('a silent sign-in again keeps the first sign-in time, so the 30 days are not restarted by it', () => {
     const old = session({signedInAt: NOW - 20 * DAY});
-    expect(renewed(old, 'sid-2', 'sara@dmgroupksa.com', NOW)).toEqual({sid: 'sid-2', user: 'sara@dmgroupksa.com', signedInAt: NOW - 20 * DAY});
+    expect(renewed(old, 'sid-2', 'sara@dm.sa', NOW)).toEqual({sid: 'sid-2', user: 'sara@dm.sa', signedInAt: NOW - 20 * DAY});
     // someone else, or no earlier session: a new 30 days
-    expect(renewed(old, 'sid-3', 'omar@dmgroupksa.com', NOW)).toEqual({sid: 'sid-3', user: 'omar@dmgroupksa.com', signedInAt: NOW});
-    expect(renewed(null, 'sid-4', 'sara@dmgroupksa.com', NOW).signedInAt).toBe(NOW);
+    expect(renewed(old, 'sid-3', 'omar@dm.sa', NOW)).toEqual({sid: 'sid-3', user: 'omar@dm.sa', signedInAt: NOW});
+    expect(renewed(null, 'sid-4', 'sara@dm.sa', NOW).signedInAt).toBe(NOW);
     // an expired one never carries its time over
-    expect(renewed(session({signedInAt: NOW - 31 * DAY}), 'sid-5', 'sara@dmgroupksa.com', NOW).signedInAt).toBe(NOW);
+    expect(renewed(session({signedInAt: NOW - 31 * DAY}), 'sid-5', 'sara@dm.sa', NOW).signedInAt).toBe(NOW);
   });
 
   it("the app's own sign-in: keeps a live session of the same person, otherwise signs Mail in too", () => {
-    expect(atAppSignIn(null, 'sara@dmgroupksa.com', NOW)).toBe('sign-in');
-    expect(atAppSignIn(session(), ' SARA@dmgroupksa.com', NOW)).toBe('keep-if-alive');
-    expect(atAppSignIn(session(), 'omar@dmgroupksa.com', NOW)).toBe('sign-in');
-    expect(atAppSignIn(session({signedInAt: NOW - 31 * DAY}), 'sara@dmgroupksa.com', NOW)).toBe('sign-in');
+    expect(atAppSignIn(null, 'sara@dm.sa', NOW)).toBe('sign-in');
+    expect(atAppSignIn(session(), ' SARA@dm.sa', NOW)).toBe('keep-if-alive');
+    expect(atAppSignIn(session(), 'omar@dm.sa', NOW)).toBe('sign-in');
+    expect(atAppSignIn(session({signedInAt: NOW - 31 * DAY}), 'sara@dm.sa', NOW)).toBe('sign-in');
     // a username that is not the email (ERP accepts both): compared as given, so it signs in
     expect(atAppSignIn(session(), 'sara', NOW)).toBe('sign-in');
   });

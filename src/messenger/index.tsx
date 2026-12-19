@@ -1,4 +1,4 @@
-import React, {useEffect} from 'react';
+import React, {useEffect, useState} from 'react';
 import {watchNetwork} from './deliveries';
 import {ActivityIndicator, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
@@ -14,6 +14,8 @@ import {ChatSessionProvider, useChatSession} from './session';
 import {StandaloneContext, type MessengerStack} from './navigation';
 import {ChatsScreen} from './screens/ChatsScreen';
 import {ChatScreen} from './screens/ChatScreen';
+import {SettingsScreen} from './screens/SettingsScreen';
+import {BatteryGuideScreen} from './screens/BatteryGuideScreen';
 import {InfoScreen} from './screens/InfoScreen';
 import {MediaScreen} from './screens/MediaScreen';
 import {NewChatScreen} from './screens/NewChatScreen';
@@ -21,10 +23,13 @@ import {BroadcastsScreen} from './screens/BroadcastsScreen';
 import {BroadcastScreen} from './screens/BroadcastScreen';
 import {SignInScreen} from './screens/SignInScreen';
 import {DiagnosticsScreen} from './screens/DiagnosticsScreen';
+import {PendingScreen} from './screens/PendingScreen';
+import {ReportProblemScreen} from './screens/ReportProblemScreen';
 import {installErrorReporting} from './telemetry';
 import {logError, startErrorLog} from './errorLog';
 import {setRunSummary, startDeviceHealth} from './deviceHealth';
 import {warmChatStore} from './outbox';
+import {startDiagnostics} from './diagnostics';
 import {attachVoice} from './voice';
 import {dirStyle, isRTL} from './i18n';
 
@@ -37,11 +42,16 @@ warmChatStore();
 // the first seconds has it too); why the last run ended (a crash, "not responding"), a little later.
 setRunSummary();
 setTimeout(startDeviceHealth, 5000);
+// Start-up times and call quality for the panel's Person diagnostics page (diagnostics.ts).
+startDiagnostics();
 
 export {navigationRef, navigationReady} from './navigation';
 export {messengerStart, startPlace, watchPlace, type Place} from './entry';
 export {useUnread} from './store';
 export {useChatSession, whyMessengerSignInFailed} from './session';
+// "Report a problem" (route ReportProblem in Messenger's screens), for other screens to link to.
+export {ReportProblemScreen} from './screens/ReportProblemScreen';
+export {markFirstScreen} from './diagnostics';
 
 // A screen that throws while drawing: logged (errorLog.ts) and shown as a short message with a way back,
 // instead of a blank app.
@@ -135,26 +145,39 @@ function Chats({standalone}: {standalone?: boolean}) {
 }
 function ChatsContent({standalone}: {standalone?: boolean}) {
   const {status} = useChatSession();
-  if (status === 'loading')
-    return (
-      <View style={[styles.fill, styles.center]}>
-        <ActivityIndicator color={BRAND.navy} />
-      </View>
-    );
+  // The saved sign-in is read from the phone (a few milliseconds): a spinner only if it takes
+  // longer than a moment, so a normal start shows no flash before the chats.
+  if (status === 'loading') return <SlowSpinner />;
   if (status === 'signedOut') return <SignInScreen standalone={standalone} />;
   return (
     <StandaloneContext.Provider value={!!standalone}>
       <Stack.Navigator screenOptions={isRTL() ? SCREEN_OPTIONS_RTL : SCREEN_OPTIONS}>
         <Stack.Screen name="Chats" component={ChatsScreen} />
         <Stack.Screen name="Chat" component={ChatScreen} />
+        <Stack.Screen name="Settings" component={SettingsScreen} />
+        <Stack.Screen name="BatteryGuide" component={BatteryGuideScreen} />
         <Stack.Screen name="Info" component={InfoScreen} />
         <Stack.Screen name="Media" component={MediaScreen} />
         <Stack.Screen name="NewChat" component={NewChatScreen} />
         <Stack.Screen name="Broadcasts" component={BroadcastsScreen} />
         <Stack.Screen name="Broadcast" component={BroadcastScreen} />
         <Stack.Screen name="Diagnostics" component={DiagnosticsScreen} />
+        <Stack.Screen name="Pending" component={PendingScreen} />
+        <Stack.Screen name="ReportProblem" component={ReportProblemScreen} />
       </Stack.Navigator>
     </StandaloneContext.Provider>
+  );
+}
+function SlowSpinner() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 400);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <View style={[styles.fill, styles.center]}>
+      {slow ? <ActivityIndicator color={BRAND.navy} /> : null}
+    </View>
   );
 }
 // The Chat tab, for employees signed in to the app.

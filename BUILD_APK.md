@@ -62,14 +62,23 @@ A bad build can be **Withdrawn** on the same page; phones are then offered the n
 Silent JavaScript updates (EAS) still work as before and need none of this; an APK is only needed
 when native code changes.
 
-## Silent updates and the runtime
-A silent update reaches only the builds of its runtime: `expo_runtime_version` in
-`android/app/src/main/res/values/strings.xml`, the same as `runtimeVersion` in `app.json`. APKs up
-to 1.4 are runtime 2. From the build with Messenger's own chat store (SQLite) they are runtime 4,
-so an update published from an older commit, or rolled back to one, can't reach them (it would
-hide their unsent messages and drafts). While phones still run 1.4, publish each Android update
-twice from the same commit: as usual (runtime 4), then again with `DURAR_ANDROID_RUNTIME=2` set
-(see `app.config.js`). Once every phone has the new APK (App updates > Make required), runtime 2
+## Runtime version (silent updates)
+A silent update reaches only the phones whose built-in runtime version equals app.json's.
+Android and iOS share one fixed value: `4`, from the APK and iOS build made the day it was
+set (before that Android was `2`). Raise it only when native code changes, in `app.json`,
+`android/app/src/main/res/values/strings.xml` and both iOS `Expo.plist` files;
+`__tests__/runtime-version.test.ts` checks that they agree. Nothing runs it automatically (CI
+runs only the secret scan): run `npx jest __tests__/runtime-version.test.ts` before every build
+and every `eas update`. After a raise, phones on older APKs
+get no more silent updates from main until they install the new APK: publish it on App updates
+and press **Make required** the same day.
+
+### While phones still run 1.4 (runtime 2)
+Runtime 4 is also the first build with Messenger's own chat store (SQLite), so an update
+published from an older commit, or rolled back to one, must never reach it (it would hide
+unsent messages and drafts). Until every phone has the new APK, publish each Android update
+twice from the same commit: as usual (runtime 4), then again with `DURAR_ANDROID_RUNTIME=2`
+set (see `app.config.js`). Once every phone has it (App updates > Make required), runtime 2
 needs no more updates.
 
 ## Why an installer may block an APK

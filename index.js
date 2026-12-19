@@ -2,6 +2,8 @@
  * @format
  */
 
+// First: the moment the app starts, for the start-up time the panel shows (src/messenger/diagnostics.ts).
+import './src/messenger/startupMark';
 import {registerGlobals} from '@livekit/react-native';
 import {registerRootComponent} from 'expo';
 import App from './App';

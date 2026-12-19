@@ -150,6 +150,8 @@ export function discardSend(clientId: string) {
 }
 async function run(item: PendingSend) {
   try {
+    // The sticker's preview stays on the phone: taken out of what is sent.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const {file, preview, ...input} = item.input;
     if (file && !item.fileId) {
       let last = 0;

@@ -1,13 +1,9 @@
-import {CEO_URL, KEEP_TABS, canSeeCEO, ceoInjection, isLoginUrl} from '../ceoCommandCentre';
+import {CEO_URL, KEEP_TABS, ceoInjection, isLoginUrl} from '../ceoCommandCentre';
+import * as ceo from '../ceoCommandCentre';
 
-describe('canSeeCEO', () => {
-  it('shows the page to the two CEO accounts, in any case and with stray spaces', () => {
-    expect(canSeeCEO('info@dmgroupksa.com')).toBe(true);
-    expect(canSeeCEO('CEO@DMGroupKSA.com ')).toBe(true);
-  });
-  it('hides it from everyone else and when no user is known', () => {
-    for (const user of ['it.01dmgroupksa@gmail.com', 'ceo@dmgroupksa.com.evil', 'info@dmgroupksa', '', null, undefined])
-      expect(canSeeCEO(user)).toBe(false);
+describe('who sees the page', () => {
+  it('is the panel\'s flag, not a list of accounts in this public repository', () => {
+    expect(Object.keys(ceo)).not.toContain('canSeeCEO');
   });
 });
 
@@ -32,6 +28,7 @@ describe('ceoInjection', () => {
     expect(code).toContain('#ceo-command-center');
   });
   it('is valid JavaScript that ends with true (what the WebView expects)', () => {
+    // eslint-disable-next-line no-new-func -- only parses the script
     expect(() => new Function(code)).not.toThrow();
     expect(code.trim().endsWith('true;')).toBe(true);
   });

@@ -1,4 +1,5 @@
 import * as Updates from 'expo-updates';
+import {UPDATE_NUMBER} from './release';
 
 // The app update (EAS) this phone runs, sent with devices.register on every start, so
 // the panel's App updates page shows who has the latest silent update.
@@ -20,3 +21,7 @@ export function updateInfo(u: UpdatesLike = Updates) {
     return {}; // the report is optional; registering must still work
   }
 }
+
+// The update's number (src/release.json), sent with devices.register next to its id. An older panel ignores it.
+export const updateNumberInfo = (n: number | null = UPDATE_NUMBER): {updateNumber?: number} =>
+  n != null ? {updateNumber: n} : {};

@@ -85,6 +85,8 @@ import {nativeCalls, onNativeHangUp, usePictureInPicture} from './nativeCalls';
 import {createNativeCallGuard} from './nativeCallGuard';
 import {feel, setToneReporter} from './callFeedback';
 import {trail} from './callTrail';
+import {callStart, createStatsSampler, summarize} from './callStats';
+import {diagnostics} from './diagnostics';
 import {callKit, type AudioRoute} from './callKit';
 import {thisDevice} from './device';
 import {reportEvent} from './telemetry';
@@ -148,8 +150,11 @@ let keys = 0;
 const CAMERA_HD = {resolution: VideoPresets.h1080.resolution};
 const CAMERA_SD = {resolution: VideoPresets.h720.resolution};
 let onCellular = false;
+// The network the phone is on (wifi, cellular…), for the call's quality summary (callStats.ts).
+let networkType: string | null = null;
 NetInfo.addEventListener(state => {
   onCellular = state.type === 'cellular';
+  networkType = state.type ?? null;
 });
 // The camera of the call in progress (set when its room is made; a camera flip keeps it).
 let CAMERA = CAMERA_HD;
@@ -211,6 +216,13 @@ function prewarm() {
 const quickReplies = () =>
   (['call.reply.1', 'call.reply.2', 'call.reply.3', 'call.reply.4'] as const).map(k => t(k));
 
+// Why each call ended on this phone (finish's note), for its quality summary (RoomWatcher), by call id.
+const endNotes = new Map<string, string>();
+function noteCallEnd(id: string | null | undefined, why: string) {
+  if (!id) return;
+  endNotes.set(id, why.slice(0, 80));
+  if (endNotes.size > 20) endNotes.delete(endNotes.keys().next().value as string);
+}
 // LiveKit's DisconnectReason values (livekit/protocol).
 const CLIENT_INITIATED = 1;
 const DUPLICATE_IDENTITY = 2;
@@ -473,12 +485,11 @@ export function CallProvider({children}: {children: React.ReactNode}) {
       if (!current.outcome && current.mode !== 'incoming' && (current.url || current.answeredAt))
         feel.ended();
       // Once per call: closing the end screen finishes again, but released nothing new.
-      if (!current.outcome)
-        trail(
-          sessionId(current),
-          'released',
-          [operation, note, dropped ? 'dropped' : ''].filter(Boolean).join(' · '),
-        );
+      if (!current.outcome) {
+        const why = [operation, note, dropped ? 'dropped' : ''].filter(Boolean).join(' · ');
+        trail(sessionId(current), 'released', why);
+        noteCallEnd(sessionId(current), dropped ? 'dropped' : why || 'ended');
+      }
       release(current, operation, dropped);
       if (note && !current.outcome) return showEnd(current, {note});
       // An answered call shows "Call ended" for a moment (and asks how it was), as WhatsApp
@@ -1165,7 +1176,7 @@ function CallView(p: ViewProps) {
       stopped = true;
       AudioSession.stopAudioSession().catch(() => {});
     };
-  }, [s.url, s.video, s.call?.id]);
+  }, [s.url, s.video, s.call?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // The caller hears the ring-back tone until someone answers (or the call ends), started
   // once the call's audio is ready so the call's audio session doesn't silence it.
   const ringing =
@@ -1336,9 +1347,15 @@ function RoomWatcher({
   }, [room]);
   // How the connection held up, sent when the call's room closes (callTrail.ts): changes of
   // this phone's connection quality, how often it was poor or lost, reconnections.
+  // The call's WebRTC statistics too (callStats.ts): jitter, loss, round trip, bitrate, relay or direct, sent
+  // to the panel's diagnostics when the call ends (diagnostics.ts), for calls where the others were heard.
   useEffect(() => {
     const id = sessionId(latest.current.s);
     const seen = {poor: 0, lost: 0, changes: 0, reconnects: 0, since: Date.now()};
+    let connectedAt: number | null = (room as any).state === 'connected' ? Date.now() : null;
+    let iceRestarts = 0;
+    let disconnect: string | null = null;
+    const sampler = createStatsSampler(room as any);
     const quality = (q: unknown, participant: any) => {
       if (!participant?.isLocal) return;
       seen.changes++;
@@ -1348,17 +1365,64 @@ function RoomWatcher({
     const again = () => {
       seen.reconnects++;
     };
+    const connected = () => {
+      connectedAt ??= Date.now();
+    };
+    // LiveKit resumes a dropped connection with an ICE restart (its engine's "resuming").
+    const resuming = () => {
+      iceRestarts++;
+    };
+    const gone = (reason?: number) => {
+      disconnect =
+        reason === CLIENT_INITIATED
+          ? null // this phone hung up: finish says why
+          : reason === DUPLICATE_IDENTITY
+            ? 'answered on another device'
+            : reason === ROOM_DELETED || reason === PARTICIPANT_REMOVED
+              ? 'ended by the server'
+              : `disconnected (${reason ?? 'no reason'})`;
+    };
+    const engine = (room as any).engine;
     room.on('connectionQualityChanged', quality);
     room.on('reconnecting', again);
+    room.on('connected', connected);
+    room.on('disconnected', gone);
+    try {
+      engine?.on?.('resuming', resuming);
+    } catch {
+      /* an internal event: only a count */
+    }
     return () => {
       room.off('connectionQualityChanged', quality);
       room.off('reconnecting', again);
+      room.off('connected', connected);
+      room.off('disconnected', gone);
+      try {
+        engine?.off?.('resuming', resuming);
+      } catch {}
       const {since, ...counts} = seen;
       trail(
         id,
         'quality',
         JSON.stringify({seconds: Math.round((Date.now() - since) / 1000), ...counts}),
       );
+      try {
+        const samples = sampler.stop();
+        // Connected time counts from the answer: a caller's room is open while the call still rings.
+        if (id && connectedAt && sampler.heard())
+          diagnostics.addCall(
+            summarize(id, samples, {
+              startedAt: callStart(connectedAt, latest.current.s.answeredAt),
+              endedAt: Date.now(),
+              endReason: disconnect ?? endNotes.get(id) ?? 'ended',
+              reconnects: seen.reconnects,
+              iceRestarts,
+              network: networkType,
+            }),
+          );
+      } catch {
+        /* the summary is optional */
+      }
     };
   }, [room]);
   // Someone answered: start the call timer here even before the server's event.
@@ -1721,7 +1785,8 @@ function Stage({
           <Pressable
             style={[styles.big, {backgroundColor: BRAND.danger}]}
             onPress={onHangUp}
-            accessibilityLabel={t('call.end')}>
+            accessibilityLabel={t('call.end')}
+            testID="call-end">
             <Ionicons
               name="call"
               size={30}
@@ -2336,7 +2401,8 @@ function Controls({
       <Pressable
         style={[styles.ctl, {backgroundColor: BRAND.danger}]}
         onPress={onHangUp}
-        accessibilityLabel={t('call.end')}>
+        accessibilityLabel={t('call.end')}
+        testID="call-end">
         <Ionicons
           name="call"
           size={24}

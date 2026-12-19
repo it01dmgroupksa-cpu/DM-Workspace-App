@@ -1,0 +1,17 @@
+# Sign in to the app with the test account and reach the home screen.
+# maestro test -e DURAR_E2E_USER=... -e DURAR_E2E_PASSWORD=... .maestro/sign-in.yaml
+appId: com.dmworkspaceapp
+tags:
+  - smoke
+---
+- runFlow: subflows/sign-in.yaml
+# The home screen: the menu button, and the chat button when the account has Messenger.
+- assertVisible:
+    id: menu-button
+- tapOn:
+    id: menu-button
+- extendedWaitUntil:
+    visible:
+      id: menu-item-Attendance
+    timeout: 10000
+- back

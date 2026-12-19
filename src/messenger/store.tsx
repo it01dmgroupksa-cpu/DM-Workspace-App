@@ -1,4 +1,6 @@
 import {setErrorReportUrl} from './errorLog';
+import {clearFlags, setFlags} from '../flags/flags';
+import {refreshPendingSoon, setPendingSource, touchesPending} from './waiting';
 import React, {
   createContext,
   useCallback,
@@ -29,6 +31,7 @@ import {
   transient,
   wipe,
   type OutItem,
+  type SavedList,
 } from './outbox';
 import {onBeforeSignOut} from './session';
 import {loadAvatars} from './avatarCache';
@@ -56,7 +59,8 @@ import type {
   Person,
 } from './types';
 import {coordsText} from './location';
-import {t} from './i18n';
+import {language, t} from './i18n';
+import {commandsFrom, isCommandText} from './assistantCommands';
 import {linkExpiring, previewImageExpiring} from './links';
 
 type Thread = {
@@ -66,6 +70,9 @@ type Thread = {
   more: boolean;
   newer: boolean;
   loading: boolean;
+  // The load running is for older messages (the spinner above them); a refresh of the shown
+  // list, or anything else, shows none.
+  loadingOlder?: boolean;
   loaded: boolean;
   stale?: boolean;
   // Counts each time the whole list was replaced (latest page, a window of history), so a
@@ -178,6 +185,7 @@ export function createMessenger(me: string, render: () => void) {
       relay('bootstrap')
         .then(b => {
           setCompanyStickers(b.companyStickers);
+          setFlags(me, b.flags);
           render();
         })
         .catch(() => {
@@ -202,6 +210,9 @@ export function createMessenger(me: string, render: () => void) {
     syncing: false,
     // Showing the phone's saved copy; the server hasn't answered yet.
     cached: false,
+    // The phone's saved chats were looked for at start (found or not): before that the chat
+    // list shows nothing, after it (still not ready) placeholder rows until the server answers.
+    savedChecked: false,
     // The newest Android app (APK) the panel offers (AppUpdatePrompt, appInstaller.ts).
     androidApp: null as AppOffer | null,
     // The live connection dropped; the next catch-up shows "Syncing messages".
@@ -241,6 +252,8 @@ export function createMessenger(me: string, render: () => void) {
   }
   function saveChats() {
     if (closed || !state.ready) return;
+    // The chat list is back from the phone but not yet each chat's messages: later.
+    if (!messagesBack) return saveSoon();
     // A window of older history, or a chat not reloaded since the phone may have missed
     // something (stale: restored at start, or after a full catch-up), isn't saved: its saved
     // copy stays as it is until the panel's latest page replaces the list.
@@ -400,6 +413,9 @@ export function createMessenger(me: string, render: () => void) {
 
   // ---------- incoming ----------
   function onMessage(m: Message) {
+    // An approval card came or changed (someone decided it): "Waiting for me" reads again soon, for
+    // someone who decides cards (or whom this card names).
+    if (touchesPending(m.approval, me)) refreshPendingSoon();
     const c = convs.get(m.conversationId);
     if (!c) return refreshConv(m.conversationId);
     if (hidden.has(m.id)) return;
@@ -1241,14 +1257,31 @@ export function createMessenger(me: string, render: () => void) {
 
   // ---------- actions ----------
   let restored = false;
+  // False while the chat list from the phone shows but each chat's saved messages are still
+  // being read (restore): nothing is saved meanwhile.
+  let messagesBack = true;
   let bootTry = 0;
   let booting = false;
   let bootTimer: ReturnType<typeof setTimeout> | null = null;
+  // What the phone saved, in two steps so the chat list shows at once: first the chat list
+  // (one record) with the names, drafts and the outgoing queue; then each chat's newest saved
+  // messages (a record per chat, which takes longer with many chats). Nothing waits for the
+  // network: boot asks the server only once both are done.
   async function restore() {
     if (restored) return;
     restored = true;
-    const [cache, saved, queued, blockedList, , seq] = await Promise.all([
-      chatCache.load(),
+    let listed: (list: SavedList | null) => void = () => {};
+    const listRead = new Promise<SavedList | null>(resolve => {
+      listed = resolve;
+    });
+    const cacheRead = chatCache.load(list => listed(list));
+    // No chat list on the phone (or none readable): known once the load is over.
+    cacheRead.then(
+      () => listed(null),
+      () => listed(null),
+    );
+    const [list, saved, queued, blockedList, , seq] = await Promise.all([
+      listRead,
       loadDrafts(me),
       loadOutbox(me),
       loadBlocked(me),
@@ -1261,24 +1294,47 @@ export function createMessenger(me: string, render: () => void) {
     for (const user of blockedList) blocked.add(user);
     for (const [id, text] of Object.entries(saved))
       if (text) drafts.set(id, text);
-    if (cache && !state.ready) {
-      for (const p of cache.people)
+    // Before anything shows, so a message written as soon as the list is there joins the queue.
+    outbox = queued;
+    let shown = false;
+    if (list && !state.ready) {
+      for (const p of list.people)
         if (!people.has(p.user)) people.set(p.user, p);
-      for (const c of cache.conversations) mergeConv(c, false);
-      for (const [id, list] of cache.threads) {
+      for (const c of list.conversations) mergeConv(c, false);
+      state.cached = true;
+      state.ready = true;
+      shown = true;
+      messagesBack = false;
+    }
+    state.savedChecked = true;
+    render();
+    const cache = await cacheRead.catch(() => null);
+    if (closed) return;
+    if (cache && shown) {
+      for (const [id, savedList] of cache.threads) {
         const th = thread(id);
         if (!th.loaded) {
-          th.list = list;
+          // Anything put in the chat while its messages were being read (a message seeded from
+          // a notification, one sent) stays, after the saved ones it isn't among. A seeded one
+          // older than the saved messages goes, as place() leaves it out of a chat with more
+          // history above (it would sit above a gap).
+          const first = savedList.find(x => !x.pending && !x.failed);
+          const added = th.list.filter(
+            m =>
+              !savedList.some(
+                x => x.id === m.id || (!!m.clientId && x.clientId === m.clientId && x.sender === m.sender),
+              ) &&
+              !(m.seeded && first && new Date(m.createdAt) < new Date(first.createdAt)),
+          );
+          th.list = added.length ? [...savedList, ...added].sort(byTime) : savedList;
           th.loaded = true;
           th.stale = true;
           th.more = true;
           if (seq > 0 && (cache.upTo.get(id) || 0) >= seq) restoredWhole.add(id);
         }
       }
-      state.cached = true;
-      state.ready = true;
     }
-    outbox = queued;
+    messagesBack = true;
     for (const item of outbox) upsert(localOf(item));
     placeWaiting(false);
     render();
@@ -1301,6 +1357,8 @@ export function createMessenger(me: string, render: () => void) {
     let bootSeq: number | undefined;
     try {
       const boot = await relay('bootstrap');
+      // Signed out while it was on its way: nothing of it may land (another person may sign in next).
+      if (closed) return;
       state.me = boot.me;
       state.limits = {
         ...DEFAULT_LIMITS,
@@ -1313,10 +1371,15 @@ export function createMessenger(me: string, render: () => void) {
         travelApprover: !!boot.travelApprover,
         canCreateGroups: !!boot.canCreateGroups,
         canBroadcast: !!boot.canBroadcast,
+        assistantCommands: commandsFrom(boot.assistantCommands),
       };
       state.androidApp = boot.androidApp ?? null;
       setErrorReportUrl(boot.errorReport);
+      // "Waiting for me" and the ready-made Reject reasons (an older panel sends neither).
+      setPendingSource(boot.pendingApprovals, boot.rejectReasons, me);
       setCompanyStickers(boot.companyStickers);
+      // This person's feature flags (src/flags): who sees the staff-only pages in the sidebar, among others.
+      setFlags(me, boot.flags);
       people.set(me, {...boot.me});
       const seen = new Set<string>();
       for (const c of boot.conversations) {
@@ -1434,6 +1497,7 @@ export function createMessenger(me: string, render: () => void) {
     const th = thread(id);
     if (th.loading) return false;
     th.loading = true;
+    th.loadingOlder = mode === 'older';
     const settled = th.list.filter(m => !m.pending && !m.failed);
     const edge =
       mode === 'older'
@@ -1522,6 +1586,7 @@ export function createMessenger(me: string, render: () => void) {
       return false;
     } finally {
       th.loading = false;
+      th.loadingOlder = false;
       bump();
     }
   }
@@ -1901,13 +1966,16 @@ export function createMessenger(me: string, render: () => void) {
       });
       return message;
     }
+    // A /command (/help, /status ...) is answered by the panel in the phone's language, not the text's.
+    const command = isCommandText(item.body);
     // A question for the CEO agent: through durar_ai_relay, same queue, same client id.
     if (!item.poll && !item.location && routeToAgent(item, state.agent?.conversationId ?? null))
-      return askAgent(item.clientId, item.body, languageOf(item.body));
+      return askAgent(item.clientId, item.body, command ? language() : languageOf(item.body));
     const {message} = await relay('messages.send', {
       conversationId: item.conversationId,
       clientId: item.clientId,
       body: item.body,
+      ...(command && convs.get(item.conversationId)?.peer === ASSISTANT ? {lang: language()} : {}),
       ...(item.mentions?.length ? {mentions: item.mentions} : {}),
       ...(item.mentionAll ? {mentionAll: true} : {}),
       // A quoted message that never reached the server can't be quoted there.
@@ -2591,9 +2659,11 @@ export function createMessenger(me: string, render: () => void) {
     draftTimer = null;
     await chatCache.close();
     await wipe(me);
+    await clearFlags();
   });
   function stop() {
     closed = true;
+    setPendingSource(null);
     netinfo();
     clearInterval(reconcile);
     clearInterval(linkTimer);
@@ -2676,6 +2746,8 @@ export function createMessenger(me: string, render: () => void) {
     refreshListPresence,
     isBlocked,
     searchSaved,
+    // What the chats saved on this phone take (Settings › Storage), without reading them.
+    savedUsage: () => chatCache.usage(),
     block,
     unblock,
     setActive(id: string | null) {

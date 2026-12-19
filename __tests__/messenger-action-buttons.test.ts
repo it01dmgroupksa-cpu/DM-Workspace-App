@@ -87,13 +87,13 @@ describe('group action buttons', () => {
   it('shift logs count Logged in, On break and Logged out', () => {
     const {rows, counts} = summarize({
       taps: [
-        tap('ruksana', 'log_in', '2026-12-14T05:00:00Z'),
-        tap('ruksana', 'break_out', '2026-12-14T09:00:00Z'),
+        tap('huda', 'log_in', '2026-12-14T05:00:00Z'),
+        tap('huda', 'break_out', '2026-12-14T09:00:00Z'),
         tap('omar', 'log_in', '2026-12-14T05:00:00Z'),
         tap('omar', 'log_out', '2026-12-14T14:00:00Z'),
       ],
     });
-    expect(rows.map(r => [r.user, r.state])).toEqual([['ruksana', 'break'], ['omar', 'done']]);
+    expect(rows.map(r => [r.user, r.state])).toEqual([['huda', 'break'], ['omar', 'done']]);
     expect(counts).toMatchObject({in: 0, break: 1, done: 1});
     expect(statesOf('shift')).toEqual(['in', 'break', 'done']);
     expect(statesOf(undefined)).toEqual(['in', 'prayer', 'out']);

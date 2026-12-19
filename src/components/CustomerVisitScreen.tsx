@@ -69,12 +69,12 @@ const erpTime = (d: Date) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(
     d.getMinutes(),
   )}:${pad(d.getSeconds())}`;
-// "100291 - Ahmed Monther Hadid" -> "Ahmed Monther Hadid"
+// "100001 - Sami Ahmed Saleh" -> "Sami Ahmed Saleh"
 const employeeLabel = (id: string) => id.replace(/^\s*\d+\s*-\s*/, '').trim() || id;
 
 // kind="collection": Sidebar > Collection Visit Photo for the collection team. The same camera and
 // stamp; any customer (searched); an ERP "Collection Visit Image"; and the panel posts the photo,
-// as Durar Assistant, to Awad's team group and the finance manager's group (not to a manager).
+// as Durar Assistant, to the collection team leader's group and the finance manager's group (not to a manager).
 export function CollectionVisitScreen() {
   return <CustomerVisitScreen kind="collection" />;
 }
@@ -462,7 +462,7 @@ export default function CustomerVisitScreen({kind = 'customer'}: {kind?: 'custom
     return (
       <View style={styles.center}>
         <Text style={styles.info}>The camera is needed to take {collection ? 'collection' : 'customer'} visit photos.</Text>
-        <Pressable style={styles.primary} onPress={requestPermission}>
+        <Pressable style={styles.primary} onPress={requestPermission} testID="visit-allow-camera">
           <Text style={styles.primaryText}>Allow camera</Text>
         </Pressable>
       </View>
@@ -566,6 +566,7 @@ export default function CustomerVisitScreen({kind = 'customer'}: {kind?: 'custom
       <View style={styles.shutterBar}>
         <Pressable
           accessibilityLabel="Take photo"
+          testID="visit-shutter"
           style={[styles.shutter, (!fix || stage !== 'camera') && styles.disabled]}
           onPress={takePhoto}
           disabled={stage !== 'camera'}>

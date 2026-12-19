@@ -336,9 +336,8 @@ export function ChatSessionProvider({children}: {children: React.ReactNode}) {
   }, [signOut]);
   useEffect(() => {
     (async () => {
-      setLastUser(
-        (await AsyncStorage.getItem(LAST_USER).catch(() => null)) || '',
-      );
+      // Both read at once: the chats wait for this (status 'loading').
+      const lastRead = AsyncStorage.getItem(LAST_USER).catch(() => null);
       let saved: Session | null = null;
       try {
         const raw = await SecureStore.getItemAsync(KEY, STORE);
@@ -346,6 +345,7 @@ export function ChatSessionProvider({children}: {children: React.ReactNode}) {
       } catch {
         saved = null;
       }
+      setLastUser((await lastRead) || '');
       if (!saved?.sid || !saved.user || !saved.signedInAt) return apply(null);
       apply(saved);
       check();

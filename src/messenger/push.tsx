@@ -33,7 +33,7 @@ import {nativeCalls} from './nativeCalls';
 import {callKit, type CallKitAction} from './callKit';
 import {takeCallKitActions, takeCallLinks} from './callEntry';
 import {thisDevice} from './device';
-import {updateInfo} from './appUpdate';
+import {updateInfo, updateNumberInfo} from './appUpdate';
 import {setChatBadge} from '../mail/mailBadge';
 import {installedApp, versionLabel} from './appInstaller';
 import {onNativeHangUp} from './nativeCalls';
@@ -214,8 +214,9 @@ async function deviceInfo() {
     ...(deviceId ? {deviceId} : {}),
     ...(app?.updater || app?.store ? {appVersion: versionLabel(app)} : {}),
     ...(Device.modelName ? {model: Device.modelName.slice(0, 80)} : {}),
-    // Which app update this phone runs (the panel's App updates page).
+    // Which app update this phone runs (the panel's App updates page), and its number.
     ...updateInfo(),
+    ...updateNumberInfo(),
   };
 }
 async function registerVoip(token: string) {

@@ -6,6 +6,7 @@ import * as ImagePicker from 'expo-image-picker';
 import {nativeCalls, type Diagnostics} from './nativeCalls';
 import {thisDevice} from './device';
 import {t} from './i18n';
+import {BRAND_KEY, brandCheck} from './batteryGuide';
 
 // The call check's list (DiagnosticsScreen) and the popup that sends people there when
 // something they can switch on is off (askCallCheck).
@@ -196,39 +197,65 @@ export async function iosChecks(): Promise<Check[]> {
 }
 
 // The checks on this phone now; null where Android can't tell (a build without the call check).
+// Android phones whose brand stops apps in the background also get the battery guide's line
+// (batteryGuide.ts), on every build: it needs no native call check.
 export async function currentChecks(): Promise<Check[] | null> {
   if (Platform.OS === 'ios') return iosChecks();
-  const d = await nativeCalls.diagnostics();
-  return d ? checks(d, thisDevice.tokens().length > 0) : null;
+  const [d, brand] = await Promise.all([
+    nativeCalls.diagnostics(),
+    brandCheck().catch(() => null),
+  ]);
+  const list = d ? checks(d, thisDevice.tokens().length > 0) : null;
+  if (!brand) return list;
+  return [...(list ?? []), brand];
 }
 
 // ---- the popup ----
 // Only what the person can switch on. Ring mode, volume and Do Not Disturb are their choice
-// (a meeting); registration and the camera aren't theirs to fix.
-export const PROMPT_KEYS = new Set(['notifications', 'callAlerts', 'fullScreen', 'battery', 'microphone']);
+// (a meeting); registration and the camera aren't theirs to fix. The brand's background
+// settings (BRAND_KEY) can't be read, so their amber line counts until the guide is done.
+export const PROMPT_KEYS = new Set(['notifications', 'callAlerts', 'fullScreen', 'battery', 'microphone', BRAND_KEY]);
+export const needsPrompt = (c: Pick<Check, 'key' | 'level'>) =>
+  PROMPT_KEYS.has(c.key) && (c.level === 'bad' || (c.key === BRAND_KEY && c.level === 'warn'));
 // A phone can say something is off when it's on (some Android skins misreport): so at most
 // MAX_PROMPTS popups, GAP_MS apart. Only something newly off starts the count again.
+// The brand's background settings (BRAND_KEY) keep a count of their own (`brand`): the guide's
+// line arriving (or asked about twice) never brings back, or holds back, the settings above, and
+// a popup only lists what its count still allows.
 export const MAX_PROMPTS = 2;
 export const GAP_MS = 24 * 60 * 60 * 1000;
 const PROMPT_KEY = 'messenger.callCheckPrompt';
-type Asked = {count: number; at: number; keys: string[]};
+type Count = {count: number; at: number};
+type Asked = Count & {keys: string[]; brand?: Count};
 
 // What to ask about now, and the record to keep if the popup is shown; null when not to ask.
 export function nextPrompt(off: string[], asked: Asked | null, now: number): {keys: string[]; asked: Asked} | null {
-  if (!off.length) return null;
-  const known = new Set(asked?.keys ?? []);
-  const fresh = off.some(k => !known.has(k));
+  // The settings that can be switched on.
+  const settings = off.filter(k => k !== BRAND_KEY);
+  const known = new Set((asked?.keys ?? []).filter(k => k !== BRAND_KEY));
+  const fresh = settings.some(k => !known.has(k));
   const count = fresh ? 0 : asked?.count ?? 0;
-  if (count >= MAX_PROMPTS) return null;
-  if (!fresh && asked && now - asked.at < GAP_MS) return null;
-  return {keys: off, asked: {count: count + 1, at: now, keys: [...new Set([...known, ...off])]}};
+  const askSettings =
+    settings.length > 0 && count < MAX_PROMPTS && (fresh || !asked || now - asked.at >= GAP_MS);
+  // The brand's background settings, on their own count.
+  const brand = asked?.brand;
+  const askBrand =
+    off.includes(BRAND_KEY) && (brand?.count ?? 0) < MAX_PROMPTS && (!brand || now - brand.at >= GAP_MS);
+  if (!askSettings && !askBrand) return null;
+  const next: Asked = askSettings
+    ? {count: count + 1, at: now, keys: [...new Set([...known, ...settings])]}
+    : {count: asked?.count ?? 0, at: asked?.at ?? 0, keys: [...known]};
+  if (askBrand) next.brand = {count: (brand?.count ?? 0) + 1, at: now};
+  else if (brand) next.brand = brand;
+  return {keys: off.filter(k => (k === BRAND_KEY ? askBrand : askSettings)), asked: next};
 }
 
 let busy = false;
 // Shows "Calls may not reach you" when something in the call check is off, within the limits
-// above. `show` puts up the popup and resolves once it's answered or dismissed.
+// above. `show` puts up the popup (given what is off: titles, and keys to choose the page)
+// and resolves once it's answered or dismissed.
 export async function askCallCheck(
-  show: (titles: string[]) => Promise<void>,
+  show: (titles: string[], keys: string[]) => Promise<void>,
   now = Date.now(),
 ): Promise<boolean> {
   if (busy) return false;
@@ -236,7 +263,7 @@ export async function askCallCheck(
   try {
     const list = await currentChecks().catch(() => null);
     if (!list) return false;
-    const off = list.filter(c => c.level === 'bad' && PROMPT_KEYS.has(c.key));
+    const off = list.filter(needsPrompt);
     const raw = await AsyncStorage.getItem(PROMPT_KEY).catch(() => null);
     let asked: Asked | null = null;
     try {
@@ -247,7 +274,12 @@ export async function askCallCheck(
     const next = nextPrompt(off.map(c => c.key), asked, now);
     if (!next) return false;
     await AsyncStorage.setItem(PROMPT_KEY, JSON.stringify(next.asked)).catch(() => {});
-    await show(off.map(c => c.title));
+    // Only what its count still allows (not a setting already asked about twice).
+    const ask = off.filter(c => next.keys.includes(c.key));
+    await show(
+      ask.map(c => c.title),
+      ask.map(c => c.key),
+    );
     return true;
   } finally {
     busy = false;

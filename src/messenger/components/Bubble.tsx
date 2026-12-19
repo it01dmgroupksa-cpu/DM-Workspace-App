@@ -27,6 +27,7 @@ import {DocumentCard} from './DocumentCard';
 import {DeliveryCard} from './DeliveryCard';
 import {isDeliveryCard} from '../deliveries';
 import {isDocumentApproval} from '../documents';
+import {isReminder, ReminderCard, reminderItems} from './PendingList';
 import {PollCard} from './Poll';
 import {LocationCard} from './LocationCard';
 import {saveFile, useSaving} from '../downloads';
@@ -165,14 +166,15 @@ const HOLD = 300;
 function Ticks({state}: {state: ReturnType<typeof ticks>}) {
   if (!state) return null;
   if (state === 'pending')
-    return <Ionicons name="time-outline" size={13} color={BRAND.muted} />;
+    return <Ionicons name="time-outline" size={13} color={BRAND.muted} testID="tick-pending" />;
   if (state === 'failed')
-    return <Ionicons name="alert-circle" size={15} color={BRAND.danger} />;
+    return <Ionicons name="alert-circle" size={15} color={BRAND.danger} testID="tick-failed" />;
   return (
     <Ionicons
       name={state === 'sent' ? 'checkmark' : 'checkmark-done'}
       size={15}
       color={state === 'read' ? BRAND.read : BRAND.muted}
+      testID={`tick-${state}`}
     />
   );
 }
@@ -239,6 +241,8 @@ const BubbleContent = memo(function BubbleContent({
   if (isDeliveryCard(m.approval) && !m.deleted) return <DeliveryCard m={m} />;
   // A Sales Order, Quotation, Purchase Order or vehicle expense in its approvals group.
   if (isDocumentApproval(m.approval) && !m.deleted) return <DocumentCard m={m} />;
+  // Durar Assistant's reminder of approval cards still waiting for me (its text is the fallback).
+  if (isReminder(m.approval) && !m.deleted && reminderItems(m.approval).length) return <ReminderCard m={m} />;
   if (m.kind === 'system') {
     const call = callEntry(m);
     const pinned = pinEntry(m);

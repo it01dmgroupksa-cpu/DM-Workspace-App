@@ -235,7 +235,6 @@ export async function loadErpPdfViewer(
   await RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
   await RNBlobUtil.fs.mkdir(DOC_DIR).catch(() => {});
   const path = `${DOC_DIR}/${safeName(name)}.pdf`;
-  let ok = false;
   try {
     const [res, page] = await Promise.all([
       RNBlobUtil.config({path, timeout: 60_000}).fetch('GET', url),

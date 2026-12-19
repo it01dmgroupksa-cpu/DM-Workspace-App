@@ -7,8 +7,9 @@ It must be the same dashboard as in ERP, not a lookalike.
 
 ## Goals
 - A sidebar item "CEO Command Centre", visible only when the signed-in user
-  (`employeeDetails.user_id`) is `info@dmgroupksa.com` or `ceo@dmgroupksa.com`
-  (case-insensitive).
+  (`employeeDetails.user_id`) is one of the two CEO accounts (case-insensitive).
+  Since 2026-12-17 the panel decides this and sends the flag `app.ceo_command_centre`
+  in Messenger's bootstrap (src/flags); the accounts are not listed in this public repository.
 - Shows the whole dashboard (Overview, Approvals, Signals and the CEO-only
   Management Insights, BS - P&L compare, Reports), including approve/reject,
   drill-downs and the date/company filters.

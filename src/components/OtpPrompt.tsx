@@ -153,6 +153,7 @@ export default function OtpPrompt({challenge, theme, onSubmit, onBack}: Props) {
         textContentType="oneTimeCode"
         autoComplete={Platform.OS === 'android' ? 'sms-otp' : 'one-time-code'}
         importantForAutofill="yes"
+        testID="otp-code"
         autoFocus
         editable={!busy}
         returnKeyType="done"

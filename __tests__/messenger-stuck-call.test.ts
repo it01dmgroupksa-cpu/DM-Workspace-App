@@ -1,7 +1,7 @@
 import {beforeEach, describe, expect, it} from '@jest/globals';
 import {createNativeCallGuard} from '../src/messenger/nativeCallGuard';
 
-// Arshad's phone, 2026-12-15: a call was answered, the call screen lost it 3 s later, and
+// A staff phone, 2026-12-15: a call was answered, the call screen lost it 3 s later, and
 // Android's "Ongoing voice call" notification stayed. Its Hang up reached JavaScript, which
 // saw no call on screen and ignored it (push.tsx only sent a decline for the ended call), so
 // the notification and the system's call (Telecom) stayed until the app was reinstalled,

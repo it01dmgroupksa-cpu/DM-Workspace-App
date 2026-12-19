@@ -1601,7 +1601,7 @@ describe('the Messenger and its saved history', () => {
         String(k).includes('thread.c1.'),
       ).length;
     const listed = () => mockRelay.mock.calls.filter(([op]) => op === 'messages.list');
-    const around = (m: any) => (op: string, data: any) =>
+    const around = (_m: any) => (op: string, data: any) =>
       op === 'messages.list' && data.around
         ? {messages: range(10, 40), more: false, newer: true}
         : undefined;
