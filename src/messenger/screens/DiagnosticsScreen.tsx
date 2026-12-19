@@ -24,6 +24,7 @@ import {checks, iosChecks, type Check, type Level} from '../callCheck';
 import type {MessengerStack} from '../navigation';
 import {appName} from '../../appName';
 import {dirStyle, mirror, t} from '../i18n';
+import {UPDATE_NUMBER} from '../release';
 
 // "Call check" (the calling settings): everything on this phone that can stop a call
 // ringing or connecting, each with a light, why it matters, and a button that fixes it.
@@ -107,7 +108,9 @@ export function DiagnosticsScreen({
 
   const share = () =>
     Share.share({
-      message: `${appName()} call check\n${d?.device} · Android ${d?.android} · app ${d?.appVersion}\n\n${events}`,
+      message: `${appName()} call check\n${d?.device} · Android ${d?.android} · app ${d?.appVersion}${
+        UPDATE_NUMBER != null ? ` · update ${UPDATE_NUMBER}` : ''
+      }\n\n${events}`,
     }).catch(() => {});
 
   const list = IOS
@@ -200,6 +203,7 @@ export function DiagnosticsScreen({
             <Text style={styles.note}>
               {d.device} · Android {d.android} ·{' '}
               {d.is64bit ? '64-bit' : '32-bit'} · {t('diag.app.version', {v: d.appVersion})}
+              {UPDATE_NUMBER != null ? ` · ${t('ota.number', {n: UPDATE_NUMBER})}` : ''}
               {'\n'}
               {t('diag.reported')}
             </Text>
@@ -220,6 +224,15 @@ export function DiagnosticsScreen({
             )}
           </>
         )}
+        {/* Anything else wrong: tell IT, with a screenshot and this phone's details (ReportProblemScreen). */}
+        <Text style={styles.section}>{t('report.section')}</Text>
+        <Pressable
+          onPress={() => navigation.navigate('ReportProblem')}
+          style={styles.action}
+          accessibilityRole="button">
+          <Ionicons name="chatbox-ellipses-outline" size={22} color={BRAND.navy} />
+          <Text style={styles.actionText}>{t('report.problem')}</Text>
+        </Pressable>
       </ScrollView>
     </SafeAreaView>
   );

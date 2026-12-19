@@ -16,6 +16,8 @@ export type MessengerStack = {
   Diagnostics: undefined;
   // "Waiting for me": approval cards waiting for this person (waiting.ts).
   Pending: undefined;
+  // "Report a problem": tell IT what went wrong, with a screenshot and the app's own diagnostics.
+  ReportProblem: undefined;
 };
 
 // The app's NavigationContainer uses this, so a tapped notification can open a chat.

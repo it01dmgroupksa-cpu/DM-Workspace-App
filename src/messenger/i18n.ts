@@ -1123,6 +1123,31 @@ const S = {
   'update.download.failed': ['The update download failed ({status}).', 'فشل تنزيل التحديث ({status}).'],
   'update.damaged': ['The downloaded update is damaged. It will download again.', 'التحديث الذي تم تنزيله تالف. سيُنزَّل من جديد.'],
 
+  // ---- Report a problem (ReportProblemScreen) ----
+  'report.section': ['Something else wrong?', 'مشكلة أخرى؟'],
+  'report.problem': ['Report a problem', 'الإبلاغ عن مشكلة'],
+  'report.intro': [
+    'Tell IT what went wrong: what you were doing, what you expected and what happened.',
+    'أخبر قسم تقنية المعلومات بما حدث: ماذا كنت تفعل، وما الذي توقعته، وما الذي حدث.',
+  ],
+  'report.placeholder': ['Describe the problem…', 'صف المشكلة…'],
+  'report.add.picture': ['Add a screenshot', 'إضافة لقطة شاشة'],
+  'report.remove.picture': ['Remove the screenshot', 'إزالة لقطة الشاشة'],
+  'report.picture.failed': ["The picture couldn't be opened. Try another one.", 'تعذّر فتح الصورة. جرّب صورة أخرى.'],
+  'report.attached': [
+    "Your phone's details are sent with it (app version and update, notification and call settings, network, recent errors), so IT can find the cause.",
+    'تُرسل معها تفاصيل هاتفك (إصدار التطبيق والتحديث، وإعدادات الإشعارات والمكالمات، والشبكة، والأخطاء الأخيرة) ليتمكن قسم تقنية المعلومات من معرفة السبب.',
+  ],
+  'report.send': ['Send', 'إرسال'],
+  'report.sent': ['Sent. IT will look into it and get back to you.', 'تم الإرسال. سيتابع قسم تقنية المعلومات الأمر ويعود إليك.'],
+  'report.done': ['Done', 'تم'],
+  'report.failed.offline': ["It couldn't be sent. Check your connection and try again.", 'تعذّر الإرسال. تحقق من الاتصال وحاول مرة أخرى.'],
+  'report.failed.unsupported': ["Reporting isn't available yet. Tell IT directly.", 'الإبلاغ غير متاح بعد. تواصل مع قسم تقنية المعلومات مباشرة.'],
+  'report.failed.busy': ['Too many reports today. Try again tomorrow.', 'بلاغات كثيرة اليوم. حاول مرة أخرى غداً.'],
+  'report.failed.signed.out': ['Open Messenger first, then try again.', 'افتح المراسلة أولاً، ثم حاول مرة أخرى.'],
+  'report.failed.refused': ["It couldn't be sent. Try again.", 'تعذّر الإرسال. حاول مرة أخرى.'],
+  'report.failed.too.large': ['This picture is too large. Pick a smaller one.', 'هذه الصورة كبيرة جداً. اختر صورة أصغر.'],
+
   // ---- silent (EAS) updates (SilentUpdateNotice) ----
   'ota.title': ['New update downloaded', 'تم تنزيل تحديث جديد'],
   'ota.body': [
@@ -1135,6 +1160,8 @@ const S = {
   ],
   'ota.ok': ['OK', 'حسناً'],
   'ota.restart': ['Restart now', 'إعادة التشغيل الآن'],
+  'ota.number': ['Update {n}', 'التحديث {n}'],
+  'ota.number.from': ['Update {n} (you have update {current})', 'التحديث {n} (لديك التحديث {current})'],
 
   // ---- files (downloads.ts, upload.ts, whatsapp.ts, api.ts) ----
   'file.not.ready': ['This file is not ready yet.', 'هذا الملف غير جاهز بعد.'],

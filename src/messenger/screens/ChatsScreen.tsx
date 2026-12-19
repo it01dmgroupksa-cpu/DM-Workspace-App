@@ -67,6 +67,7 @@ import {CallsList} from './CallsList';
 import {NowPlaying} from '../components/NowPlaying';
 import {useStatusPill} from '../components/StatusPill';
 import {askCallCheck} from '../callCheck';
+import {markChatsList} from '../diagnostics';
 import {Highlight} from '../components/Highlight';
 import {
   findRanges,
@@ -384,6 +385,11 @@ export function ChatsScreen({
       sub.remove();
     };
   }, [messenger.state.ready, navigation]);
+  // The start-up time the panel shows (diagnostics.ts): the app started, and now its chats list is here
+  // (the phone's saved copy, or the panel's when nothing was saved). Counted once per start.
+  useEffect(() => {
+    if (messenger.state.ready) markChatsList(messenger.convs.size);
+  }, [messenger.state.ready, messenger]);
   const {ready, error} = messenger.state;
   if (!ready)
     return (
@@ -723,7 +729,7 @@ export function ChatsScreen({
                             {p.name}
                           </Text>
                           <Text style={styles.preview} numberOfLines={1}>
-                            {[p.designation, p.department].filter(Boolean).join(' Â· ')}
+                            {[p.designation, p.department].filter(Boolean).join(' · ')}
                           </Text>
                         </View>
                       </Pressable>
@@ -750,7 +756,7 @@ export function ChatsScreen({
                             })
                           }>
                           <Text style={styles.hitWho} numberOfLines={1}>
-                            {c ? convTitle(c, messenger.people) : ''} Â·{' '}
+                            {c ? convTitle(c, messenger.people) : ''} ·{' '}
                             {h.sender === me
                               ? t('you')
                               : personOf(messenger.people, h.sender).name}
@@ -758,7 +764,7 @@ export function ChatsScreen({
                           <Text style={styles.preview} numberOfLines={2}>
                             {byName ? (
                               <>
-                                {'ðŸ“Ž '}
+                                {'📎 '}
                                 <Highlight text={h.file || ''} match={q.trim()} />
                               </>
                             ) : (

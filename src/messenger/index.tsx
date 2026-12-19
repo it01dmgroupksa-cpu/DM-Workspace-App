@@ -22,19 +22,26 @@ import {BroadcastScreen} from './screens/BroadcastScreen';
 import {SignInScreen} from './screens/SignInScreen';
 import {DiagnosticsScreen} from './screens/DiagnosticsScreen';
 import {PendingScreen} from './screens/PendingScreen';
+import {ReportProblemScreen} from './screens/ReportProblemScreen';
 import {installErrorReporting} from './telemetry';
 import {logError, startErrorLog} from './errorLog';
+import {startDiagnostics} from './diagnostics';
 import {attachVoice} from './voice';
 import {dirStyle, isRTL} from './i18n';
 
 // JavaScript errors reach Crashlytics alongside native crashes (telemetry.ts).
 installErrorReporting();
 startErrorLog();
+// Start-up times and call quality for the panel's Person diagnostics page (diagnostics.ts).
+startDiagnostics();
 
 export {navigationRef, navigationReady} from './navigation';
 export {messengerStart, startPlace, watchPlace, type Place} from './entry';
 export {useUnread} from './store';
 export {useChatSession, whyMessengerSignInFailed} from './session';
+// "Report a problem" (route ReportProblem in Messenger's screens), for other screens to link to.
+export {ReportProblemScreen} from './screens/ReportProblemScreen';
+export {markFirstScreen} from './diagnostics';
 
 // A screen that throws while drawing: logged (errorLog.ts) and shown as a short message with a way back,
 // instead of a blank app.
@@ -147,6 +154,7 @@ function ChatsContent({standalone}: {standalone?: boolean}) {
         <Stack.Screen name="Broadcast" component={BroadcastScreen} />
         <Stack.Screen name="Diagnostics" component={DiagnosticsScreen} />
         <Stack.Screen name="Pending" component={PendingScreen} />
+        <Stack.Screen name="ReportProblem" component={ReportProblemScreen} />
       </Stack.Navigator>
     </StandaloneContext.Provider>
   );
