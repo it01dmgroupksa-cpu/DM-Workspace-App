@@ -236,6 +236,83 @@ describe('saving chats on the phone', () => {
     expect(again.threads.get('c2')!.list.map(x => x.id)).toEqual(['c2-m1']);
     again.stop();
   });
+
+  it("shows the saved chat list before each chat's messages are read, and asks the server after both", async () => {
+    const m = await ready();
+    m.receive(msg('c1', 'omar@dm.sa', 3));
+    await jest.advanceTimersByTimeAsync(3000);
+    await flush();
+    m.stop();
+
+    // Each chat's saved messages (its manifest and chunks) are slow to read this time.
+    // (The storage mock's multiGet is a jest.fn that getItem also uses: wrap its own code.)
+    let release!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    const multiGet = AsyncStorage.multiGet as unknown as jest.Mock<(...args: any[]) => any>;
+    const real = multiGet.getMockImplementation()!;
+    multiGet.mockImplementation(async (keys: readonly string[], ...rest: any[]) => {
+      if (keys.some(k => String(k).startsWith(P + 'thread.'))) await held;
+      return real(keys, ...rest);
+    });
+    try {
+      await slowStart(release);
+    } finally {
+      multiGet.mockImplementation(real);
+    }
+  });
+
+  async function slowStart(release: () => void) {
+    mockRelay.mockReset();
+    mockRelay.mockRejectedValue(offline());
+    const again = createMessenger(ME, () => {});
+    const starting = again.start();
+    await flush();
+    // The list is there (names, last messages) with nothing asked of the server yet.
+    expect(again.state.ready).toBe(true);
+    expect(again.state.cached).toBe(true);
+    expect(again.state.savedChecked).toBe(true);
+    expect([...again.convs.keys()].sort()).toEqual(['c1', 'c2']);
+    expect(again.threads.get('c1')?.loaded).toBeFalsy();
+    expect(mockRelay).not.toHaveBeenCalled();
+
+    // A notification's message arrives meanwhile (and one older than what the phone saved).
+    again.seed(msg('c1', 'omar@dm.sa', 4) as any);
+    again.seed(msg('c1', 'omar@dm.sa', 0) as any);
+    setItem.mockClear();
+    await jest.advanceTimersByTimeAsync(3000);
+    await flush();
+    // Nothing is saved while the messages are still being read.
+    expect(written()).toEqual([]);
+
+    release();
+    await starting;
+    await flush();
+    const c1 = again.threads.get('c1')!;
+    expect(c1.loaded).toBe(true);
+    expect(c1.list.map(x => x.id)).toEqual(['c1-m1', 'c1-m2', 'c1-m3', 'c1-m4']);
+    expect(c1.list.at(-1)!.seeded).toBe(true);
+    expect(again.threads.get('c2')!.list.map(x => x.id)).toEqual(['c2-m1']);
+    // Only now the server is asked.
+    expect(mockRelay.mock.calls.filter(([op]) => op === 'bootstrap')).toHaveLength(1);
+    // Settings › Storage: what the saved chats take, from the sizes already known.
+    const usage = await again.savedUsage();
+    expect(usage.chats).toBe(2);
+    expect(usage.bytes).toBeGreaterThan(0);
+    again.stop();
+  }
+
+  it('with nothing saved, says so at once (placeholder rows) and waits for the server', async () => {
+    mockRelay.mockReset();
+    mockRelay.mockRejectedValue(offline());
+    const m = createMessenger(ME, () => {});
+    expect(m.state.savedChecked).toBe(false);
+    await m.start();
+    await flush();
+    expect(m.state.savedChecked).toBe(true);
+    expect(m.state.ready).toBe(false);
+    expect(m.state.cached).toBe(false);
+    m.stop();
+  });
 });
 
 describe('when the live stream keeps failing', () => {

@@ -113,6 +113,8 @@ export const loadDrafts = (user: string) =>
 export const saveDrafts = (user: string, drafts: Map<string, string>) =>
   write(prefix(user) + DRAFTS, JSON.stringify(Object.fromEntries(drafts)));
 
+// The chat list as saved, before each chat's messages are read (createChatCache load's onList).
+export type SavedList = {conversations: Conversation[]; people: Person[]};
 type Cached = {
   conversations: Conversation[];
   people: Person[];
@@ -363,7 +365,9 @@ export function createChatCache(user: string, budget = storeBudget()) {
     return list;
   }
 
-  function load() {
+  // onList: called with the chat list as soon as its own record is read, before each chat's
+  // newest chunk (one read and one unseal per chat), so the list can show at once.
+  function load(onList?: (list: SavedList) => void) {
     return run(async () => {
       let raw: string | null;
       let list: Cached | null;
@@ -378,6 +382,11 @@ export function createChatCache(user: string, budget = storeBudget()) {
       if (!raw || !list?.conversations) {
         run(cleanUp);
         return null;
+      }
+      try {
+        onList?.({conversations: list.conversations, people: list.people || []});
+      } catch {
+        /* the caller's; the messages still load */
       }
       // A read that failed (the store busy, a native error): what wasn't read isn't known to be
       // unwanted, so nothing is cleaned up or removed this start.
@@ -529,6 +538,19 @@ export function createChatCache(user: string, budget = storeBudget()) {
         upTo,
       };
     }, null);
+  }
+  // What the saved chats take on the phone (stored bytes, as the budget counts them) and how
+  // many chats have messages saved, from the sizes kept in memory: nothing is read. Chunks
+  // saved before sizes were kept count as 0 until they are written again.
+  function usage() {
+    return run(async () => {
+      let bytes = sizes.get(CHATS) || 0;
+      for (const [id, chat] of chats) {
+        bytes += sizes.get(manifestRecord(id)) || 0;
+        for (const e of chat.chunks) bytes += e.size || 0;
+      }
+      return {bytes, chats: chats.size};
+    }, {bytes: 0, chats: 0});
   }
   // Records of chats no longer listed, and chunks no manifest names (older versions, or an app
   // stopped halfway through a save), go.
@@ -1216,7 +1238,7 @@ export function createChatCache(user: string, budget = storeBudget()) {
     return iterable as AsyncIterable<Message[]>;
   }
 
-  return {load, save, loadOlder, around, patch, unsave, drop, clearTo, reset, allMessages, close};
+  return {load, save, loadOlder, around, patch, unsave, drop, clearTo, reset, allMessages, close, usage};
 }
 // The directory as the server last sent it: only what the lists show (no presence), and
 // when it came (ms; 0 when unknown), so it is asked for again only when it is old.

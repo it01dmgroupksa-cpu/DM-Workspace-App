@@ -1518,6 +1518,155 @@ const S = {
     'Messenger reopens in the chosen language.',
     'ستُعاد فتح المراسلة باللغة المختارة.',
   ],
+  // ---- Settings (SettingsScreen) ----
+  'settings.title': ['Settings', 'الإعدادات'],
+  'settings.notifications': ['Notifications', 'الإشعارات'],
+  'settings.notif.system': ['Notification settings', 'إعدادات الإشعارات'],
+  'settings.notif.system.sub': [
+    "Sounds, banners and the lock screen, in the phone's settings",
+    'الأصوات والتنبيهات وشاشة القفل، في إعدادات الهاتف',
+  ],
+  'settings.background': ['Background settings', 'إعدادات الخلفية'],
+  'settings.background.sub': ['So messages and calls arrive on time', 'لتصل الرسائل والمكالمات في وقتها'],
+  'settings.text.size': ['Text size', 'حجم الخط'],
+  'settings.text.small': ['Small', 'صغير'],
+  'settings.text.normal': ['Normal', 'عادي'],
+  'settings.text.large': ['Large', 'كبير'],
+  'settings.text.preview': [
+    'Messages and what you type show at this size.',
+    'تظهر الرسائل وما تكتبه بهذا الحجم.',
+  ],
+  'settings.storage': ['Storage', 'التخزين'],
+  'settings.storage.chats': ['Chats saved on this phone', 'الدردشات المحفوظة على هذا الهاتف'],
+  'settings.storage.chats.sub': [
+    en('{n} chat, so it opens without waiting', '{n} chats, so they open without waiting'),
+    ar({
+      zero: 'لا توجد دردشات محفوظة بعد',
+      one: 'دردشة واحدة، لتُفتح دون انتظار',
+      two: 'دردشتان، لتُفتحا دون انتظار',
+      few: '{n} دردشات، لتُفتح دون انتظار',
+      many: '{n} دردشة، لتُفتح دون انتظار',
+      other: '{n} دردشة، لتُفتح دون انتظار',
+    }),
+  ],
+  'settings.storage.media': ['Photos, videos and files', 'الصور والفيديو والملفات'],
+  'settings.storage.media.sub': ['Kept so they open faster', 'محفوظة لتُفتح أسرع'],
+  'settings.storage.waiting': ['Files waiting to send', 'ملفات بانتظار الإرسال'],
+  'settings.storage.stickers': ['My stickers', 'ملصقاتي'],
+  'settings.storage.counting': ['Counting…', 'جارٍ الحساب…'],
+  'settings.storage.note': [
+    'The phone clears old photos and files by itself when it runs low on space, and the oldest saved messages make room for new ones.',
+    'يحذف الهاتف الصور والملفات القديمة تلقائيًا عند نقص المساحة، وتُفسح أقدم الرسائل المحفوظة المجال للجديدة.',
+  ],
+  'settings.account': ['Account', 'الحساب'],
+  'settings.about': ['About', 'حول التطبيق'],
+  'settings.version': ['App version', 'إصدار التطبيق'],
+  'settings.update.number': ['Update number', 'رقم التحديث'],
+  'settings.update.id': ['Update id', 'معرّف التحديث'],
+  'settings.update.builtin': ['Built in (no update yet)', 'مدمج (لا يوجد تحديث بعد)'],
+  'settings.runtime': ['Runtime version', 'إصدار بيئة التشغيل'],
+  'settings.copy.about': ['Copy these details', 'نسخ هذه التفاصيل'],
+  'settings.copied': ['Copied.', 'تم النسخ.'],
+  'settings.help': ['Help', 'المساعدة'],
+  'settings.call.check.sub': [
+    'What on this phone can stop calls ringing',
+    'ما قد يمنع رنين المكالمات على هذا الهاتف',
+  ],
+  'settings.report': ['Report a problem', 'الإبلاغ عن مشكلة'],
+  'settings.report.sub': ['Tell IT what went wrong', 'أخبر قسم تقنية المعلومات بالمشكلة'],
+  // The chat list while it loads for the first time on this phone (nothing saved yet).
+  'chats.loading': ['Loading your chats…', 'جارٍ تحميل دردشاتك…'],
+  // ---- background settings guide (BatteryGuideScreen, batteryGuide.ts) ----
+  'bg.title': ['Background settings', 'إعدادات الخلفية'],
+  'bg.intro': [
+    '{brand} phones stop apps in the background to save battery. Then messages and calls reach you late, or only when you open {app}. These steps keep {app} running:',
+    'تُوقف هواتف {brand} التطبيقات في الخلفية لتوفير البطارية، فتصلك الرسائل والمكالمات متأخرة أو فقط عند فتح {app}. هذه الخطوات تُبقي {app} يعمل:',
+  ],
+  'bg.intro.other': [
+    'Android can stop apps in the background to save battery. If messages or calls reach you late, let {app} run in the background:',
+    'قد يوقف أندرويد التطبيقات في الخلفية لتوفير البطارية. إذا وصلتك الرسائل أو المكالمات متأخرة، اسمح لـ {app} بالعمل في الخلفية:',
+  ],
+  'bg.generic.1': [
+    "Tap Open settings below, then Battery (or App battery usage), and pick Unrestricted (or Don't optimise).",
+    'اضغط فتح الإعدادات بالأسفل، ثم البطارية (أو استخدام البطارية)، واختر غير مقيّد (أو عدم التحسين).',
+  ],
+  'bg.xiaomi.1': ['Tap Open settings below and turn on Autostart.', 'اضغط فتح الإعدادات بالأسفل وفعّل التشغيل التلقائي.'],
+  'bg.xiaomi.2': [
+    'On the same page tap Battery saver (or Battery) and pick No restrictions.',
+    'في الصفحة نفسها اضغط توفير البطارية (أو البطارية) واختر بلا قيود.',
+  ],
+  'bg.samsung.1': [
+    'Tap Open settings below, then Battery, and pick Unrestricted.',
+    'اضغط فتح الإعدادات بالأسفل، ثم البطارية، واختر غير مقيّد.',
+  ],
+  'bg.samsung.2': [
+    "In the phone's Settings › Battery › Background usage limits, make sure {app} is not under Sleeping apps or Deep sleeping apps.",
+    'في إعدادات الهاتف › البطارية › حدود الاستخدام في الخلفية، تأكد أن {app} ليس ضمن التطبيقات في وضع السكون أو وضع السكون العميق.',
+  ],
+  'bg.samsung.3': [
+    'On the same page add {app} to Never sleeping apps.',
+    'في الصفحة نفسها أضف {app} إلى التطبيقات التي لا تدخل وضع السكون أبدًا.',
+  ],
+  'bg.oppo.1': [
+    'Tap Open settings below, then Battery usage (or Battery), and turn on Allow background activity.',
+    'اضغط فتح الإعدادات بالأسفل، ثم استخدام البطارية (أو البطارية)، وفعّل السماح بالنشاط في الخلفية.',
+  ],
+  'bg.oppo.2': [
+    'On the same page turn on Allow auto launch too, if you see it.',
+    'في الصفحة نفسها فعّل السماح بالتشغيل التلقائي أيضًا إن وجد.',
+  ],
+  'bg.oneplus.1': [
+    "Tap Open settings below, then Battery usage, and turn on Allow background activity. On older phones: Battery optimisation › {app} › Don't optimise.",
+    'اضغط فتح الإعدادات بالأسفل، ثم استخدام البطارية، وفعّل السماح بالنشاط في الخلفية. في الهواتف الأقدم: تحسين البطارية › {app} › عدم التحسين.',
+  ],
+  'bg.vivo.1': [
+    'Tap Open settings below, then Battery, and allow High background power consumption.',
+    'اضغط فتح الإعدادات بالأسفل، ثم البطارية، واسمح باستهلاك طاقة عالٍ في الخلفية.',
+  ],
+  'bg.vivo.2': [
+    "Turn on Autostart for {app}: the phone's Settings › Apps › Autostart (on some phones inside i Manager).",
+    'فعّل التشغيل التلقائي لـ {app}: إعدادات الهاتف › التطبيقات › التشغيل التلقائي (في بعض الهواتف داخل i Manager).',
+  ],
+  'bg.huawei.1': [
+    "In the phone's Settings › Battery › App launch, find {app} and turn off Manage automatically.",
+    'في إعدادات الهاتف › البطارية › تشغيل التطبيقات، ابحث عن {app} وأوقف الإدارة التلقائية.',
+  ],
+  'bg.huawei.2': [
+    'In the window that opens, turn on Auto-launch, Secondary launch and Run in background.',
+    'في النافذة التي تظهر فعّل التشغيل التلقائي والتشغيل الثانوي والتشغيل في الخلفية.',
+  ],
+  'bg.lock.hold': [
+    "Open your recent apps, hold {app}'s card and tap the lock, so clearing recent apps doesn't close it.",
+    'افتح التطبيقات الأخيرة، واضغط مطولًا على بطاقة {app} ثم على القفل، حتى لا يُغلق عند مسح التطبيقات الأخيرة.',
+  ],
+  'bg.lock.menu': [
+    "Open your recent apps, tap the menu on {app}'s card (or hold it) and choose Lock.",
+    'افتح التطبيقات الأخيرة، واضغط القائمة على بطاقة {app} (أو اضغط عليها مطولًا) واختر قفل.',
+  ],
+  'bg.lock.pull': [
+    "Open your recent apps and pull {app}'s card down to lock it.",
+    'افتح التطبيقات الأخيرة واسحب بطاقة {app} للأسفل لقفلها.',
+  ],
+  'bg.allow.background': ['Allow running in the background', 'السماح بالعمل في الخلفية'],
+  'bg.done': ["I've done these steps", 'أنهيت هذه الخطوات'],
+  'bg.done.note': [
+    'Done. You can come back to these steps any time from Settings.',
+    'تم. يمكنك العودة إلى هذه الخطوات في أي وقت من الإعدادات.',
+  ],
+  'bg.check.title': ['{brand} background settings', 'إعدادات الخلفية في {brand}'],
+  'bg.check.todo': [
+    '{brand} phones can stop the app in the background, so messages and calls arrive late. Follow the steps.',
+    'قد توقف هواتف {brand} التطبيق في الخلفية فتتأخر الرسائل والمكالمات. اتبع الخطوات.',
+  ],
+  'bg.check.done': ['You followed the steps.', 'اتبعت الخطوات.'],
+  'bg.show.steps': ['Show steps', 'عرض الخطوات'],
+  // The call check's popup when only the brand's settings are left (ChatsScreen).
+  'bg.prompt.title': ['Messages and calls may arrive late', 'قد تتأخر الرسائل والمكالمات'],
+  'bg.prompt.body': [
+    '{brand} phones stop apps in the background unless you allow it. It takes a minute.',
+    'توقف هواتف {brand} التطبيقات في الخلفية ما لم تسمح بذلك. يستغرق الأمر دقيقة.',
+  ],
+  'bg.prompt.open': ['Show me how', 'أرني كيف'],
 } satisfies Record<string, readonly [Text, Text]>;
 
 export type StringKey = keyof typeof S;
