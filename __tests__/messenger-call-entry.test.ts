@@ -14,7 +14,7 @@ import {
 import {intoMessengerFor, startPlace} from '../src/messenger/entry';
 import * as navigation from '../src/messenger/navigation';
 
-const ANSWER = 'dmworkspace://call?action=answer&callId=k1&conversationId=c9&video=0&title=Azrah';
+const ANSWER = 'dmworkspace://call?action=answer&callId=k1&conversationId=c9&video=0&title=Sara';
 
 beforeEach(async () => {
   jest.restoreAllMocks();

@@ -6,8 +6,8 @@ import {errorDevice, errorReportUrl} from './errorLog';
 // (messenger_call_events, the monitor's Calls view): when the call screen joined, LiveKit
 // connected or dropped and why, who or what hung up (the button, the notification, a
 // headset, the server), the connection quality, and the person's rating. Without it a call
-// that dropped on someone's phone could not be explained (Arshad, 2026-12-15: the phone's
-// own log was lost when the app was reinstalled).
+// that dropped on someone's phone could not be explained (2026-12-15: a staff phone's own
+// log was lost when the app was reinstalled).
 //
 // It goes to the same signed link as the error log (errorLog.ts), at /call-trail, and is
 // kept on the phone until sent, so a call that ends with the app being killed still reports.

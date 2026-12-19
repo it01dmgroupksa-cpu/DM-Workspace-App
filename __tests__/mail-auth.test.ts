@@ -46,12 +46,12 @@ const whoami = (users: Record<string, string>) => (body: any) =>
 describe("Durar Mail's own ERP session", () => {
   it('signs in as a mobile session, with no cookies, and keeps only the session id in the keychain', async () => {
     answers.login = () => ({body: {message: 'Logged In'}, cookie: 'sid=abc123; path=/; HttpOnly, system_user=yes'});
-    answers['frappe.auth.get_logged_user'] = whoami({abc123: 'sara@dmgroupksa.com'});
-    const signed = await mailSignIn(' sara@dmgroupksa.com ', 'pw');
-    expect(signed).toEqual({sid: 'abc123', user: 'sara@dmgroupksa.com'});
-    expect(calls[0]).toEqual({method: 'login', body: {usr: 'sara@dmgroupksa.com', pwd: 'pw', device: 'mobile'}, credentials: 'omit'});
+    answers['frappe.auth.get_logged_user'] = whoami({abc123: 'sara@dm.sa'});
+    const signed = await mailSignIn(' sara@dm.sa ', 'pw');
+    expect(signed).toEqual({sid: 'abc123', user: 'sara@dm.sa'});
+    expect(calls[0]).toEqual({method: 'login', body: {usr: 'sara@dm.sa', pwd: 'pw', device: 'mobile'}, credentials: 'omit'});
     await keepMailSession(signed, true, NOW);
-    expect(await loadMailSession()).toEqual({sid: 'abc123', user: 'sara@dmgroupksa.com', signedInAt: NOW});
+    expect(await loadMailSession()).toEqual({sid: 'abc123', user: 'sara@dm.sa', signedInAt: NOW});
     expect([...store.values()].join()).not.toContain('pw');
     expect((SecureStore.setItemAsync as jest.Mock).mock.calls.at(-1)[2]).toEqual({keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY});
   });
@@ -66,7 +66,7 @@ describe("Durar Mail's own ERP session", () => {
   });
 
   it('the check: alive, ended (403 or Guest), offline; prime puts the cookie in the WebView store', async () => {
-    answers['frappe.auth.get_logged_user'] = whoami({good: 'sara@dmgroupksa.com'});
+    answers['frappe.auth.get_logged_user'] = whoami({good: 'sara@dm.sa'});
     expect(await checkMailSession('good', true)).toBe('alive');
     expect(calls.at(-1)).toEqual({method: 'frappe.auth.get_logged_user', body: {sid: 'good'}, credentials: 'include'});
     expect(await checkMailSession('gone')).toBe('ended');
@@ -80,9 +80,9 @@ describe("Durar Mail's own ERP session", () => {
   });
 
   it('a sign-in by Face ID keeps the first sign-in time; the old session is ended in ERP', async () => {
-    store.set('mail.session', JSON.stringify({sid: 'old', user: 'sara@dmgroupksa.com', signedInAt: NOW - 10 * DAY}));
+    store.set('mail.session', JSON.stringify({sid: 'old', user: 'sara@dm.sa', signedInAt: NOW - 10 * DAY}));
     answers.logout = () => ({body: {}});
-    const next = await keepMailSession({sid: 'new', user: 'sara@dmgroupksa.com'}, false, NOW);
+    const next = await keepMailSession({sid: 'new', user: 'sara@dm.sa'}, false, NOW);
     expect(next.signedInAt).toBe(NOW - 10 * DAY);
     await new Promise(r => setTimeout(r, 0));
     expect(calls.find(c => c.method === 'logout')?.body).toEqual({sid: 'old'});
@@ -105,12 +105,12 @@ describe("Durar Mail's own ERP session", () => {
 });
 
 describe('opening Mail without waiting for ERP', () => {
-  const saved = (sid: string) => store.set('mail.session', JSON.stringify({sid, user: 'sara@dmgroupksa.com', signedInAt: Date.now()}));
+  const saved = (sid: string) => store.set('mail.session', JSON.stringify({sid, user: 'sara@dm.sa', signedInAt: Date.now()}));
   const checks = () => calls.filter(c => c.method === 'frappe.auth.get_logged_user');
 
   it('warming checks a saved session once, with the cookie, and then counts it as primed for 10 minutes', async () => {
     saved('good');
-    answers['frappe.auth.get_logged_user'] = whoami({good: 'sara@dmgroupksa.com'});
+    answers['frappe.auth.get_logged_user'] = whoami({good: 'sara@dm.sa'});
     expect(recentlyPrimed('good')).toBe(false);
     await warmMailSession();
     expect(checks()).toEqual([{method: 'frappe.auth.get_logged_user', body: {sid: 'good'}, credentials: 'include'}]);
@@ -124,7 +124,7 @@ describe('opening Mail without waiting for ERP', () => {
   it('nothing saved, an expired session, or one that ended: no prompt, nothing primed', async () => {
     await warmMailSession();
     expect(calls).toEqual([]);
-    store.set('mail.session', JSON.stringify({sid: 'old', user: 'sara@dmgroupksa.com', signedInAt: Date.now() - 31 * DAY}));
+    store.set('mail.session', JSON.stringify({sid: 'old', user: 'sara@dm.sa', signedInAt: Date.now() - 31 * DAY}));
     await warmMailSession();
     expect(checks()).toEqual([]);
     saved('gone');
@@ -135,7 +135,7 @@ describe('opening Mail without waiting for ERP', () => {
   });
 
   it('a check without the cookie, or one that ends the session, does not count as primed', async () => {
-    answers['frappe.auth.get_logged_user'] = whoami({good: 'sara@dmgroupksa.com'});
+    answers['frappe.auth.get_logged_user'] = whoami({good: 'sara@dm.sa'});
     await checkMailSession('good');
     expect(recentlyPrimed('good')).toBe(false);
     await checkMailSession('good', true);
@@ -153,42 +153,42 @@ describe("the app's own sign-in signs Mail in too", () => {
   });
 
   it('no Mail session: signs in; a live one of the same person is kept (and the typed password restarts the 30 days)', async () => {
-    answers['frappe.auth.get_logged_user'] = whoami({fresh: 'sara@dmgroupksa.com', live: 'sara@dmgroupksa.com'});
-    expect(await signInMailAtAppLogin('sara@dmgroupksa.com', 'pw', true, null, NOW)).toBe('signed-in');
+    answers['frappe.auth.get_logged_user'] = whoami({fresh: 'sara@dm.sa', live: 'sara@dm.sa'});
+    expect(await signInMailAtAppLogin('sara@dm.sa', 'pw', true, null, NOW)).toBe('signed-in');
     expect((await loadMailSession())?.sid).toBe('fresh');
-    store.set('mail.session', JSON.stringify({sid: 'live', user: 'sara@dmgroupksa.com', signedInAt: NOW - 5 * DAY}));
+    store.set('mail.session', JSON.stringify({sid: 'live', user: 'sara@dm.sa', signedInAt: NOW - 5 * DAY}));
     calls = [];
-    expect(await signInMailAtAppLogin('sara@dmgroupksa.com', 'pw', true, null, NOW)).toBe('kept');
+    expect(await signInMailAtAppLogin('sara@dm.sa', 'pw', true, null, NOW)).toBe('kept');
     expect(calls.map(c => c.method)).toEqual(['frappe.auth.get_logged_user']);
-    expect(await loadMailSession()).toEqual({sid: 'live', user: 'sara@dmgroupksa.com', signedInAt: NOW});
+    expect(await loadMailSession()).toEqual({sid: 'live', user: 'sara@dm.sa', signedInAt: NOW});
     // by Face ID: kept, the time is not restarted
-    store.set('mail.session', JSON.stringify({sid: 'live', user: 'sara@dmgroupksa.com', signedInAt: NOW - 5 * DAY}));
-    await signInMailAtAppLogin('sara@dmgroupksa.com', 'pw', false, null, NOW);
+    store.set('mail.session', JSON.stringify({sid: 'live', user: 'sara@dm.sa', signedInAt: NOW - 5 * DAY}));
+    await signInMailAtAppLogin('sara@dm.sa', 'pw', false, null, NOW);
     expect((await loadMailSession())?.signedInAt).toBe(NOW - 5 * DAY);
   });
 
   it('an ended session or another person: signs in again', async () => {
-    answers['frappe.auth.get_logged_user'] = whoami({fresh: 'sara@dmgroupksa.com'});
-    store.set('mail.session', JSON.stringify({sid: 'dead', user: 'sara@dmgroupksa.com', signedInAt: NOW - DAY}));
-    expect(await signInMailAtAppLogin('sara@dmgroupksa.com', 'pw', true, null, NOW)).toBe('signed-in');
+    answers['frappe.auth.get_logged_user'] = whoami({fresh: 'sara@dm.sa'});
+    store.set('mail.session', JSON.stringify({sid: 'dead', user: 'sara@dm.sa', signedInAt: NOW - DAY}));
+    expect(await signInMailAtAppLogin('sara@dm.sa', 'pw', true, null, NOW)).toBe('signed-in');
     expect((await loadMailSession())?.sid).toBe('fresh');
   });
 
   it("a two-factor user: the code just entered is reused only while it's current; otherwise Mail asks later", async () => {
     answers.login = body =>
       body.tmp_id ? {body: {message: 'Logged In'}, cookie: 'sid=otp-sid'} : {body: {tmp_id: 'tmp-9', verification: {method: 'OTP App'}}};
-    answers['frappe.auth.get_logged_user'] = whoami({'otp-sid': 'sara@dmgroupksa.com'});
-    expect(await signInMailAtAppLogin('sara@dmgroupksa.com', 'pw', true, {code: '123456', step: totpStep()}, NOW)).toBe('signed-in');
+    answers['frappe.auth.get_logged_user'] = whoami({'otp-sid': 'sara@dm.sa'});
+    expect(await signInMailAtAppLogin('sara@dm.sa', 'pw', true, {code: '123456', step: totpStep()}, NOW)).toBe('signed-in');
     expect(calls.find(c => c.body.tmp_id)?.body).toEqual({tmp_id: 'tmp-9', otp: '123456', device: 'mobile'});
     store.clear();
     calls = [];
-    expect(await signInMailAtAppLogin('sara@dmgroupksa.com', 'pw', true, {code: '123456', step: totpStep() - 1}, NOW)).toBe('skipped');
+    expect(await signInMailAtAppLogin('sara@dm.sa', 'pw', true, {code: '123456', step: totpStep() - 1}, NOW)).toBe('skipped');
     expect(calls.some(c => c.body.tmp_id)).toBe(false);
     expect(await loadMailSession()).toBeNull();
   });
 
   it('offline: nothing changes and nothing is thrown', async () => {
     answers.login = () => 'offline';
-    expect(await signInMailAtAppLogin('sara@dmgroupksa.com', 'pw', true, null, NOW)).toBe('skipped');
+    expect(await signInMailAtAppLogin('sara@dm.sa', 'pw', true, null, NOW)).toBe('skipped');
   });
 });

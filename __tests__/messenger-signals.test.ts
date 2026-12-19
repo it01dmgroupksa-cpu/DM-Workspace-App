@@ -17,7 +17,7 @@ beforeEach(() => mockErpCall.mockReset());
 describe('CEO signal cards in Messenger', () => {
   it('only the person it was sent to can answer, while it is open', () => {
     expect(canAnswerSignal(card, 'badr@dm.sa')).toBe(true);
-    expect(canAnswerSignal(card, 'info@dmgroupksa.com')).toBe(false);
+    expect(canAnswerSignal(card, 'info@dm.sa')).toBe(false);
     expect(canAnswerSignal({...card, state: 'done'}, 'badr@dm.sa')).toBe(false);
     expect(canAnswerSignal({...card, state: 'back'}, 'badr@dm.sa')).toBe(false);
   });
