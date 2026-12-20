@@ -3,7 +3,6 @@ import {ActivityIndicator, Alert, Modal, Pressable, StyleSheet, Text, TextInput,
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {language} from '../i18n';
-import {documentText} from '../documents';
 import {boardLine, decidedLine, decideSampleBoard, sampleBoardText, type SampleBoardData} from '../sampleBoards';
 import type {Message} from '../types';
 import {ChatImage} from './ChatImage';
@@ -28,7 +27,7 @@ export function SampleBoardCard({m, onView}: {m: Message; onView: (m: Message) =
         tone={a.state === 'Prepared' ? 'ok' : 'no'}
         line={[boardLine(a, lang), decidedLine(a, lang)].filter(Boolean).join(' · ')}
         rtl={lang === 'ar'}
-        hint={documentText(lang).tapToOpen}
+        hint={t.tapToOpen}
         onOpen={toggle}
       />
     );
@@ -72,7 +71,7 @@ function OpenSampleBoardCard({m, onView, onFold}: {m: Message; onView: (m: Messa
         <Ionicons name="easel-outline" size={16} color={BRAND.accent} />
         <Text style={[styles.title, dir]}>{t.title}</Text>
         <Text style={[styles.badge, a.state === 'Prepared' && styles.ok, a.state === 'Rejected' && styles.no]}>{state}</Text>
-        {onFold ? <FoldButton onPress={onFold} label={documentText(lang).fold} /> : null}
+        {onFold ? <FoldButton onPress={onFold} label={t.fold} /> : null}
       </View>
       <Text style={[styles.ref, dir]}>{a.name}</Text>
       <Text style={[styles.line, dir]}>{boardLine(a, lang)}</Text>
