@@ -50,7 +50,6 @@ const T = {
     fold: 'Fold the card',
     alreadyPrepared: 'Already marked prepared. The card will update.',
     alreadyRejected: 'Already rejected. The card will update.',
-    general: 'General',
     board: (size: string) => `${size} board`,
     count: (n: number) => (n === 1 ? '1 item' : `${n} items`),
     preparedBy: (who: string) => `Prepared by ${who}`,
@@ -77,7 +76,6 @@ const T = {
     fold: 'طي البطاقة',
     alreadyPrepared: 'سبق تعليمها كمجهّزة. ستتحدّث البطاقة.',
     alreadyRejected: 'سبق رفضها. ستتحدّث البطاقة.',
-    general: 'عام',
     board: (size: string) => `لوحة ${size === 'Small' ? 'صغيرة' : size === 'Medium' ? 'متوسطة' : 'كبيرة'}`,
     count: (n: number) => (n === 1 ? 'صنف واحد' : `${n} أصناف`),
     preparedBy: (who: string) => `جهّزها ${who}`,
@@ -86,10 +84,10 @@ const T = {
 };
 export const sampleBoardText = (lang: Lang = 'en') => T[lang];
 
-// "Medium board · 5 items · ACME Contracting · Tower A" (no project: General).
+// "Medium board · 5 items · ACME Contracting · Tower A"; no project (the dashboard stopped asking 2026-12-20): left out.
 export function boardLine(a: SampleBoardData, lang: Lang = 'en') {
   const t = T[lang];
-  return [t.board(a.size), t.count(a.items.length), a.customerName || a.customer, a.project || t.general].join(' · ');
+  return [t.board(a.size), t.count(a.items.length), a.customerName || a.customer, a.project].filter(Boolean).join(' · ');
 }
 
 // "Prepared by Irfan Ali · 20 Dec 16:05"; nothing while it waits.

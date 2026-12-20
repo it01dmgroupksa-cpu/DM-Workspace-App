@@ -40,8 +40,8 @@ describe('sample board cards', () => {
     await expect(decideSampleBoard('SBO-2026-00001', 'Prepared')).rejects.toThrow('Only the sample board maker can do this');
   });
 
-  it('writes the card lines; no project is General', () => {
-    expect(boardLine(board() as any, 'en')).toBe('Medium board · 2 items · ACME Contracting · General');
+  it('writes the card lines; no project is left out', () => {
+    expect(boardLine(board() as any, 'en')).toBe('Medium board · 2 items · ACME Contracting');
     expect(boardLine(board({project: 'Tower A', items: [{code: 'I1', name: 'Tile 1'}]}) as any, 'en')).toBe('Medium board · 1 item · ACME Contracting · Tower A');
     expect(decidedLine(board() as any, 'en')).toBe('');
     expect(decidedLine(board({state: 'Prepared', decidedBy: {user: 'irfanali@dm.sa', name: 'Irfan Ali'}, decidedOn: '2026-12-20 16:05:00'}) as any, 'en')).toMatch(/^Prepared by Irfan Ali · .*16:05$/);
