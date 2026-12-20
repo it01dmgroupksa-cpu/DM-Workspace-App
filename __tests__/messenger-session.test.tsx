@@ -3,6 +3,16 @@ import {afterEach, beforeEach, describe, expect, it, jest} from '@jest/globals';
 import renderer, {act} from 'react-test-renderer';
 import * as SecureStore from 'expo-secure-store';
 import {relay} from '../src/messenger/api';
+
+// These tests are about the relay and the session; the direct path (messenger-direct.test.ts)
+// hands every call back to the relay here, as it does while the panel's flag is off.
+jest.mock('../src/messenger/direct', () => {
+  const relayIt = new Error('use the relay');
+  return {
+    directOperation: () => Promise.reject(relayIt),
+    isUseRelay: (error: unknown) => error === relayIt,
+  };
+});
 import {
   ChatSessionProvider,
   SESSION_DAYS,
