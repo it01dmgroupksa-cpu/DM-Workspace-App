@@ -26,6 +26,8 @@ import {SignalCard} from './SignalCard';
 import {DocumentCard} from './DocumentCard';
 import {DeliveryCard} from './DeliveryCard';
 import {isDeliveryCard} from '../deliveries';
+import {SampleBoardCard} from './SampleBoardCard';
+import {isSampleBoard} from '../sampleBoards';
 import {isDocumentApproval} from '../documents';
 import {isReminder, ReminderCard, reminderItems} from './PendingList';
 import {PollCard} from './Poll';
@@ -239,6 +241,8 @@ const BubbleContent = memo(function BubbleContent({
   if (m.approval?.doctype === 'CEO Signal' && !m.deleted) return <SignalCard m={m} me={me} />;
   // A delivery note's warehouse or driver card (Dispatch and transport groups).
   if (isDeliveryCard(m.approval) && !m.deleted) return <DeliveryCard m={m} />;
+  // A salesman's sample board request, in the board maker's chat: Prepared / Reject.
+  if (isSampleBoard(m.approval) && !m.deleted) return <SampleBoardCard m={m} onView={onView} />;
   // A Sales Order, Quotation, Purchase Order or vehicle expense in its approvals group.
   if (isDocumentApproval(m.approval) && !m.deleted) return <DocumentCard m={m} />;
   // Durar Assistant's reminder of approval cards still waiting for me (its text is the fallback).
