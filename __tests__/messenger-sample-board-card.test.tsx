@@ -50,7 +50,7 @@ describe('sample board card', () => {
   it('a waiting card shows the details and both buttons', () => {
     const all = texts(render(card({})));
     expect(all).toContain('Sample board');
-    expect(all).toContain('Medium board · 2 items · ACME Contracting · General');
+    expect(all).toContain('Medium board · 2 items · ACME Contracting');
     expect(all).toContain('Ahmed Hussain');
     expect(all).toContain('Corner pieces');
     expect(all.some(x => x.includes('Tile 2'))).toBe(true);
