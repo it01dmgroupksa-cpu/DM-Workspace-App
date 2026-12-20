@@ -1,7 +1,7 @@
 import {beforeEach, describe, expect, it, jest} from '@jest/globals';
 import React from 'react';
 import {act, create, type ReactTestRenderer} from 'react-test-renderer';
-import {Text, TextInput} from 'react-native';
+import {Alert, Text, TextInput} from 'react-native';
 
 // Irfan's sample board card: the board picture, the details, Prepared (one tap) and Reject (asks first, optional
 // reason). Decided cards fold to a line. The card never changes by itself: the panel republishes it.
@@ -62,6 +62,21 @@ describe('sample board card', () => {
     const r = render(card({}));
     await press(r, 'Prepared');
     expect(mockErpCall.mock.calls).toEqual([['durar_sample_board_decide', {name: 'SBO-2026-00001', action: 'Prepared', reason: ''}, 's1']]);
+  });
+
+  it('after a decision worked the buttons go (the card redraws when ERP posts it)', async () => {
+    const r = render(card({}));
+    await press(r, 'Prepared');
+    expect(r.root.findAll(n => n.props.accessibilityLabel === 'Reject' && typeof n.props.onPress === 'function')).toHaveLength(0);
+  });
+
+  it('a press on a board already decided says what stands', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockErpCall.mockResolvedValue({message: {status: 'Rejected', decided_by: 'maker2@dm.sa', already: true}});
+    const r = render(card({}));
+    await press(r, 'Prepared');
+    expect(alert).toHaveBeenCalledWith('Sample board', 'Already rejected. The card will update.');
+    alert.mockRestore();
   });
 
   it('Reject asks first; Cancel sends nothing', async () => {

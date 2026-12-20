@@ -45,6 +45,7 @@ function OpenSampleBoardCard({m, onView, onFold}: {m: Message; onView: (m: Messa
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
+  const [done, setDone] = useState(false); // decided here: the buttons go until ERP's update redraws the card
   const waiting = a.state === 'Requested';
   const f = m.file;
   const ratio = f?.width && f?.height ? Math.max(0.6, Math.min(1.8, f.width / f.height)) : 1.45;
@@ -53,7 +54,10 @@ function OpenSampleBoardCard({m, onView, onFold}: {m: Message; onView: (m: Messa
     setAsking(false);
     setBusy(true);
     try {
-      await decideSampleBoard(a.name, action, reason);
+      const got = await decideSampleBoard(a.name, action, reason);
+      setDone(true);
+      // Decided before (another device, a second maker): say what stands; ERP posts the card again.
+      if (got?.already) Alert.alert(t.title, got.status === 'Prepared' ? t.alreadyPrepared : t.alreadyRejected);
     } catch (e: any) {
       Alert.alert(t.notDone, e.message || t.tryAgain);
     } finally {
@@ -96,7 +100,7 @@ function OpenSampleBoardCard({m, onView, onFold}: {m: Message; onView: (m: Messa
 
       {busy ? (
         <ActivityIndicator color={BRAND.accent} style={styles.busy} />
-      ) : waiting ? (
+      ) : waiting && !done ? (
         <View style={styles.actions}>
           <Pressable style={styles.button} onPress={() => decide('Prepared')} accessibilityLabel={t.prepared}>
             <Text style={styles.buttonText}>{t.prepared}</Text>
