@@ -2,6 +2,7 @@ import RNBlobUtil from 'react-native-blob-util';
 import {currentSession, erpCall, sessionEnded} from './session';
 import {t} from './i18n';
 import {withStatus} from './errors';
+import {directOperation, isUseRelay} from './direct';
 import {
   abandonUpload,
   resumableUpload,
@@ -18,6 +19,17 @@ export async function relay<T = any>(
   const session = currentSession();
   if (!session) throw new Error(t('sign.in.to.messenger'));
   try {
+    // The direct path first (direct.ts); it hands back to the relay when the panel was not asked.
+    try {
+      return await directOperation<T>(
+        async (method, body) => (await erpCall(method, body, session.sid)).message,
+        session.sid,
+        operation,
+        data,
+      );
+    } catch (error) {
+      if (!isUseRelay(error)) throw error;
+    }
     const {message} = await erpCall<T>(
       'durar_messenger',
       {operation, data: JSON.stringify(data)},
