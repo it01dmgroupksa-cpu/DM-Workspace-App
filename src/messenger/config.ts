@@ -28,4 +28,6 @@ export const BRAND = {
   theirs: '#FFFFFF',
 };
 export const ASSISTANT = 'durar-assistant';
+// The General requests bot (generalRequests.ts).
+export const REQUESTS_BOT = 'durar-requests';
 export const RING_SECONDS = 45;
