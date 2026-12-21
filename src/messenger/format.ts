@@ -1,5 +1,5 @@
 import type {Conversation, Message, Person} from './types';
-import {ASSISTANT} from './config';
+import {ASSISTANT, REQUESTS_BOT} from './config';
 import {formatDate, formatTime, joinNames, t} from './i18n';
 
 export const clock = (seconds: number) => {
@@ -51,6 +51,7 @@ export const hue = (s: string) =>
 export function personOf(people: Map<string, Person>, user: string): Person {
   if (user === ASSISTANT)
     return {user, name: t('assistant.name'), designation: t('assistant.role')};
+  if (user === REQUESTS_BOT) return {user, name: t('gr.bot.name'), designation: t('gr.bot.role')};
   return people.get(user) || {user, name: nameFromUser(user)};
 }
 // Someone the phone knows nothing about yet: a readable name from their login
@@ -223,7 +224,7 @@ export function preview(
   people: Map<string, Person>,
 ) {
   const l = c.last;
-  if (!l) return c.kind === 'group' ? t('group.created') : '';
+  if (!l) return c.kind === 'group' ? t('group.created') : c.peer === REQUESTS_BOT ? t('gr.bot.status') : '';
   if (l.kind === 'system')
     return systemText({body: l.body || '', sender: l.sender}, me, people);
   if (l.deleted) return t('message.deleted');

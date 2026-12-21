@@ -1,4 +1,5 @@
 import {setErrorReportUrl} from './errorLog';
+import {readGeneralRequests, type GeneralRequests} from './generalRequests';
 import React, {
   createContext,
   useCallback,
@@ -204,6 +205,8 @@ export function createMessenger(me: string, render: () => void) {
     cached: false,
     // The newest Android app (APK) the panel offers (AppUpdatePrompt, appInstaller.ts).
     androidApp: null as AppOffer | null,
+    // The General requests bot (flag messenger.general_requests): its chat shows New request / Request history.
+    generalRequests: null as GeneralRequests | null,
     // The live connection dropped; the next catch-up shows "Syncing messages".
     recovering: false,
   };
@@ -1315,6 +1318,7 @@ export function createMessenger(me: string, render: () => void) {
         canBroadcast: !!boot.canBroadcast,
       };
       state.androidApp = boot.androidApp ?? null;
+      state.generalRequests = readGeneralRequests(boot.generalRequests);
       setErrorReportUrl(boot.errorReport);
       setCompanyStickers(boot.companyStickers);
       people.set(me, {...boot.me});
@@ -2468,6 +2472,12 @@ export function createMessenger(me: string, render: () => void) {
     }
     bump();
   }
+  // ---------- the General requests bot ----------
+  // The panel posts this person's newest General Requests into their chat with the bot.
+  async function requestHistory() {
+    await relay('requests.history', {});
+  }
+
   // ---------- group action buttons ----------
   // A private tap (nothing is posted in the chat): the button I pressed last fills with its time.
   async function tapAction(id: string, button: string) {
@@ -2667,6 +2677,7 @@ export function createMessenger(me: string, render: () => void) {
     groupAction,
     settings,
     tapAction,
+    requestHistory,
     undoTap,
     markRead,
     markChatRead,

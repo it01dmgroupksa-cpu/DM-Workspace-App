@@ -57,6 +57,8 @@ import {ReactionsSheet} from '../components/ReactionsSheet';
 import {EmojiPicker} from '../components/EmojiPicker';
 import {useToast} from '../components/Toast';
 import {ActionBar} from '../components/ActionBar';
+import {RequestsBar} from '../components/RequestsBar';
+import {GeneralRequestSheet} from '../components/GeneralRequestSheet';
 import {TapLogs} from '../components/TapLogs';
 import {
   canDeleteForEveryone,
@@ -125,6 +127,10 @@ export function ChatScreen({
   const [moreOpen, setMoreOpen] = useState(false);
   // Group action buttons: the admin logs.
   const [tapLogsOpen, setTapLogsOpen] = useState(false);
+  const [requestOpen, setRequestOpen] = useState(false);
+  // The General requests bot's own chat: New request and Request history float under the header.
+  const requestsConfig = messenger.state.generalRequests;
+  const requests = !!requestsConfig && requestsConfig.conversationId === id && !c?.left;
   const clearSelection = useCallback(() => {
     setChosen(NONE);
     setStrip(false);
@@ -1092,6 +1098,14 @@ export function ChatScreen({
         {/* Swipe to reply needs this around the list (the app has none at its root). */}
         <GestureHandlerRootView style={styles.chat}>
           <ChatPattern />
+          {requests ? (
+            <RequestsBar
+              onNew={() => setRequestOpen(true)}
+              onHistory={() =>
+                messenger.requestHistory().catch(error => Alert.alert(t('app.name'), error instanceof Error ? error.message : String(error)))
+              }
+            />
+          ) : null}
           {c.buttons?.length ? (
             <ActionBar
               conv={c}
@@ -1141,7 +1155,7 @@ export function ChatScreen({
                   <ActivityIndicator style={{margin: 12}} color={BRAND.navy} />
                 ) : null}
                 {/* Room above the oldest message for the floating action buttons. */}
-                {c.buttons?.length && !c.left ? <View style={{height: 96}} /> : null}
+                {(c.buttons?.length && !c.left) || requests ? <View style={{height: requests ? 64 : 96}} /> : null}
               </>
             }
             renderItem={renderItem}
@@ -1198,6 +1212,9 @@ export function ChatScreen({
                 <Text style={styles.downBadge}>{c.unread}</Text>
               ) : null}
             </Pressable>
+          ) : null}
+          {requests && requestsConfig ? (
+            <GeneralRequestSheet config={requestsConfig} open={requestOpen} onClose={() => setRequestOpen(false)} />
           ) : null}
           {c.buttons?.length && c.role === 'admin' ? (
             <TapLogs
