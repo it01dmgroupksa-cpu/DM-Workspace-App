@@ -23,7 +23,7 @@ const mockMessenger: any = {
   typing: new Map(),
   liveCalls: new Map(),
   threads: new Map<string, any>(),
-  state: {ready: true, error: '', active: null, limits: {callsEnabled: true}, agent: null, connection: 'online'},
+  state: {ready: true, error: '', active: null, limits: {callsEnabled: true}, agent: null, connection: 'online', bots: [], generalRequests: null},
   isBlocked: () => false,
   draftOf: () => '',
   pendingCount: () => 0,

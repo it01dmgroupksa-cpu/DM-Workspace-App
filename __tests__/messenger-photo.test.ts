@@ -18,7 +18,7 @@ describe('photo preview before sending', () => {
   });
 
   it('the editor page crops, draws, undoes and answers the app', () => {
-    for (const piece of ['cropApply', 'penBtn', 'undo', "type:'done'", "type:'cancel'", 'ReactNativeWebView.postMessage'])
+    for (const piece of ['cropApply', 'penBtn', 'cropTurn', 'undo', "type:'done'", "type:'cancel'", 'ReactNativeWebView.postMessage'])
       expect(EDITOR_HTML).toContain(piece);
     expect(EDITOR_HTML).toContain(`MAX=${MAX_SIDE}`);
     // The page's own script must parse: a broken editor would trap the photo.
