@@ -70,6 +70,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {relay} from './api';
 import {BRAND, RING_SECONDS} from './config';
+import {useKeyboardClosed} from './keyboardClosed';
 import {clock, convTitle, groupCaller, personOf} from './format';
 import {useMaybeMessenger} from './store';
 import {dismissCallNotifications} from './notify';
@@ -1283,6 +1284,7 @@ function WaitingPrompt({
 }
 
 function Shell({s, children}: ViewProps & {children: React.ReactNode}) {
+  useKeyboardClosed(!s.minimized); // the chat's keyboard never covers the call's buttons
   return (
     <View
       style={[s.minimized ? styles.barWrap : StyleSheet.absoluteFill, dirStyle()]}
