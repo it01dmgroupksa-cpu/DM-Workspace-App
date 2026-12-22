@@ -1,8 +1,10 @@
-// The photo editor that opens before a photo is sent: crop, draw with a pen, undo. It runs in
+// The photo editor that opens before a photo is sent: crop, rotate, draw with a pen, undo. It runs in
 // a WebView (already in the app, so it ships in a silent update) on an HTML canvas. The app
 // posts {type:'load', src:<data URL>}; the page answers {type:'done', data:<JPEG data URL>,
 // width, height}, {type:'cancel'} or {type:'error'}. Everything is kept in the photo's own
-// pixels (crop rectangle, pen strokes) and drawn once at the end, at most 2048 px a side.
+// pixels (crop rectangle, pen strokes), as turned so far, and drawn once at the end, at most 2048 px
+// a side. Rotate turns the numbers and the drawing, never a second full-size canvas (iPhones refuse
+// a canvas over about 16 million pixels, less than one photo of a new camera).
 import {isRTL, t} from '../i18n';
 
 export const MAX_SIDE = 2048; // the panel's PHOTO_MAX_SIDE: an edited photo is not resized again
@@ -40,9 +42,9 @@ canvas{display:block;touch-action:none}
 <div id="stage"><canvas id="c"></canvas><div id="crop"><i class="h tl" data-h="tl"></i><i class="h tr" data-h="tr"></i><i class="h bl" data-h="bl"></i><i class="h br" data-h="br"></i></div></div>
 <div id="msg">${say('editor.opening')}</div>
 <div id="bottom" class="bar">
-  <span id="tools"><button id="cropBtn">${say('editor.crop')}</button> <button id="penBtn">${say('editor.pen')}</button> <button id="undo" disabled>${say('editor.undo')}</button></span>
+  <span id="tools"><button id="cropBtn">${say('editor.crop')}</button> <button id="turn">${say('editor.rotate')}</button> <button id="penBtn">${say('editor.pen')}</button> <button id="undo" disabled>${say('editor.undo')}</button></span>
   <span id="colors" class="hidden"></span>
-  <span id="cropTools" class="hidden"><button id="cropReset">${say('editor.whole')}</button> <button id="cropApply" class="go">${say('editor.apply.crop')}</button></span>
+  <span id="cropTools" class="hidden"><button id="cropTurn">${say('editor.rotate')}</button> <button id="cropReset">${say('editor.whole')}</button> <button id="cropApply" class="go">${say('editor.apply.crop')}</button></span>
 </div>
 <script>
 (function(){
@@ -50,10 +52,27 @@ canvas{display:block;touch-action:none}
   var c=document.getElementById('c'), g=c.getContext('2d'), stage=document.getElementById('stage');
   var cropEl=document.getElementById('crop'), img=null, crop=null, strokes=[], history=[];
   var mode='', color=COLORS[0], scale=1, box={x:0,y:0,w:0,h:0}, drawing=null, drag=null, rect=null;
+  var turns=0; // quarter turns clockwise, 0 to 3
   function post(m){ if(window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(m)); }
   function $(id){ return document.getElementById(id); }
   function show(id,on){ $(id).classList.toggle('hidden',!on); }
   function penWidth(){ return Math.max(4, Math.round(Math.max(crop.w,crop.h)/160)); }
+  // The whole photo, as turned.
+  function full(){ var w=img.naturalWidth, h=img.naturalHeight; return turns%2?{x:0,y:0,w:h,h:w}:{x:0,y:0,w:w,h:h}; }
+  function turnRect(r,H){ return {x:H-r.y-r.h,y:r.x,w:r.h,h:r.w}; }
+  // A quarter turn clockwise: the crop and the pen strokes turn with the photo.
+  function quarter(){
+    var H=full().h;
+    crop=turnRect(crop,H);
+    strokes.forEach(function(st){ st.points=st.points.map(function(p){ return [H-p[1],p[0]]; }); });
+    turns=(turns+1)%4;
+  }
+  function rotate(){
+    if(!img||drawing) return;
+    var part=mode==='crop'&&rect?{x:rect.x/box.w,y:rect.y/box.h,w:rect.w/box.w,h:rect.h/box.h}:null;
+    quarter(); history.push({kind:'turn'}); layout();
+    if(part){ part=turnRect(part,1); rect={x:part.x*box.w,y:part.y*box.h,w:part.w*box.w,h:part.h*box.h}; place(); }
+  }
   // Fit the current crop into the space between the bars.
   function layout(){
     if(!img) return;
@@ -67,7 +86,12 @@ canvas{display:block;touch-action:none}
     draw();
   }
   function paint(ctx,s,ox,oy){
-    ctx.drawImage(img,crop.x,crop.y,crop.w,crop.h,0,0,crop.w*s,crop.h*s);
+    var W=img.naturalWidth, H=img.naturalHeight;
+    ctx.save(); ctx.scale(s,s); ctx.translate(-ox,-oy);
+    if(turns===1) ctx.transform(0,1,-1,0,H,0);
+    else if(turns===2) ctx.transform(-1,0,0,-1,W,H);
+    else if(turns===3) ctx.transform(0,-1,1,0,0,W);
+    ctx.drawImage(img,0,0); ctx.restore();
     ctx.lineCap='round'; ctx.lineJoin='round';
     strokes.forEach(function(st){
       ctx.strokeStyle=st.color; ctx.lineWidth=st.width*s; ctx.beginPath();
@@ -86,8 +110,8 @@ canvas{display:block;touch-action:none}
     mode=m; $('penBtn').classList.toggle('on',m==='pen'); $('cropBtn').classList.toggle('on',m==='crop');
     show('colors',m==='pen'); show('cropTools',m==='crop'); show('tools',m!=='crop');
     cropEl.style.display=m==='crop'?'block':'none';
+    layout(); // first: the bars may have changed height, and the photo's box with them
     if(m==='crop'){ rect={x:0,y:0,w:box.w,h:box.h}; place(); }
-    layout();
   }
   function place(){
     cropEl.style.left=(box.x-stage.getBoundingClientRect().left+rect.x)+'px'; cropEl.style.top=(box.y-stage.getBoundingClientRect().top+rect.y)+'px';
@@ -129,12 +153,13 @@ canvas{display:block;touch-action:none}
     if(next.w<8||next.h<8) return;
     history.push({kind:'crop',prev:crop}); crop=next; setMode('');
   };
-  $('cropReset').onclick=function(){ rect={x:0,y:0,w:box.w,h:box.h}; if(crop.w!==img.naturalWidth||crop.h!==img.naturalHeight){ history.push({kind:'crop',prev:crop}); crop={x:0,y:0,w:img.naturalWidth,h:img.naturalHeight}; } setMode(''); };
+  $('cropReset').onclick=function(){ rect={x:0,y:0,w:box.w,h:box.h}; var all=full(); if(crop.w!==all.w||crop.h!==all.h){ history.push({kind:'crop',prev:crop}); crop=all; } setMode(''); };
+  $('turn').onclick=rotate; $('cropTurn').onclick=rotate;
   $('cropBtn').onclick=function(){ setMode(mode==='crop'?'':'crop'); };
   $('penBtn').onclick=function(){ setMode(mode==='pen'?'':'pen'); };
   $('undo').onclick=function(){
     var last=history.pop(); if(!last) return;
-    if(last.kind==='stroke') strokes.pop(); else crop=last.prev;
+    if(last.kind==='stroke') strokes.pop(); else if(last.kind==='turn'){ quarter(); quarter(); quarter(); } else crop=last.prev;
     layout();
   };
   $('cancel').onclick=function(){ post({type:'cancel'}); };
@@ -151,7 +176,7 @@ canvas{display:block;touch-action:none}
   };
   function load(src){
     var i=new Image();
-    i.onload=function(){ img=i; crop={x:0,y:0,w:i.naturalWidth,h:i.naturalHeight}; $('msg').classList.add('hidden'); $('done').disabled=false; setMode('pen'); };
+    i.onload=function(){ img=i; turns=0; strokes=[]; history=[]; crop=full(); $('msg').classList.add('hidden'); $('done').disabled=false; setMode('pen'); };
     i.onerror=function(){ post({type:'error',message:${js('photo.cannot.edit')}}); };
     i.src=src;
   }
