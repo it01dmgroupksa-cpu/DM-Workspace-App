@@ -1,3 +1,4 @@
+import {afterEach, beforeEach, describe, expect, it, jest} from '@jest/globals';
 import React from 'react';
 import {Keyboard, Platform} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
@@ -8,14 +9,14 @@ function Call({full}: {full: boolean}) {
   return null;
 }
 
-describe.each([
+describe.each<['ios' | 'android', string]>([
   ['ios', 'keyboardWillShow'],
   ['android', 'keyboardDidShow'],
-] as const)('the keyboard during a call on %s', (os, event) => {
+])('the keyboard during a call on %s', (os, event) => {
   const was = Platform.OS;
   let shown: Record<string, () => void>;
   const remove = jest.fn();
-  let dismiss: jest.SpyInstance;
+  let dismiss: any;
   beforeEach(() => {
     Platform.OS = os;
     shown = {};
