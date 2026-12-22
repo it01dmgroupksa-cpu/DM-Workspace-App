@@ -77,6 +77,7 @@ import NetInfo from '@react-native-community/netinfo';
 import {relay} from './api';
 import {backoff, transient} from './outbox';
 import {setCallActive} from './callActive';
+import {useKeyboardClosed} from './keyboardClosed';
 import {BRAND, RING_SECONDS} from './config';
 import {clock, convTitle, groupCaller, personOf} from './format';
 import {useMaybeMessenger} from './store';
@@ -1603,6 +1604,7 @@ function WaitingPrompt({
 }
 
 function Shell({s, children}: ViewProps & {children: React.ReactNode}) {
+  useKeyboardClosed(!s.minimized); // the chat's keyboard never covers the call's buttons
   return (
     <View
       style={[s.minimized ? styles.barWrap : StyleSheet.absoluteFill, dirStyle()]}
