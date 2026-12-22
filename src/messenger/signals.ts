@@ -24,6 +24,8 @@ export type SignalApproval = {
   sources?: {doctype: string; names: string[]}[] | null;
   cameBack?: number;
   state: 'open' | 'done' | 'back' | 'closed';
+  // when they pressed Acknowledge: still open, they have it and it is not finished
+  ackOn?: string | null;
   doneBy?: string | null;
   doneOn?: string | null;
   doneNote?: string | null;
@@ -47,6 +49,8 @@ const T = {
     times: (n: number) => `${n} time${n > 1 ? 's' : ''}`,
     whatDone: 'What was done',
     justification: 'Justification',
+    acknowledged: 'Acknowledged',
+    ackButton: 'Acknowledge',
     actionedButton: 'Actioned',
     justifyButton: 'Send justification',
     askDone: 'What did you do?',
@@ -72,6 +76,8 @@ const T = {
     times: (n: number) => `${n} مرة`,
     whatDone: 'ما تم',
     justification: 'التبرير',
+    acknowledged: 'تم تأكيد الاطلاع',
+    ackButton: 'تأكيد الاطلاع',
     actionedButton: 'تم التنفيذ',
     justifyButton: 'إرسال التبرير',
     askDone: 'ماذا فعلت؟',
@@ -91,6 +97,7 @@ export function signalState(a: SignalApproval, lang: Lang = 'en'): {label: strin
   if (a.state === 'done') return {label: a.mode === 'justify' ? t.justified : t.actioned, tone: 'ok'};
   if (a.state === 'back') return {label: t.back, tone: 'no'};
   if (a.state === 'closed') return {label: a.closedReason || t.closed, tone: ''};
+  if (a.ackOn) return {label: t.acknowledged, tone: ''};
   return {label: a.mode === 'justify' ? t.toJustify : t.toAction, tone: ''};
 }
 
@@ -108,6 +115,7 @@ export function signalLines(a: SignalApproval, lang: Lang = 'en'): [string, stri
     [t.suggested, a.action],
     [t.documents, signalDocuments(a)],
     [t.cameBack, a.cameBack ? t.times(a.cameBack) : ''],
+    [t.acknowledged, a.ackOn],
     [a.mode === 'justify' ? t.justification : t.whatDone, done],
   ];
   return lines.filter((l): l is [string, string] => !!l[1]);
@@ -119,10 +127,17 @@ export const canAnswerSignal = (a: Pick<SignalApproval, 'to' | 'state'>, me: str
 export async function answerSignal(a: Pick<SignalApproval, 'name' | 'ref'>, note: string) {
   const text = note.trim();
   if (text.length < 10) throw new Error(T.en.tooShort);
+  return callSignals({action: 'done', name: a.name, ref: a.ref, note: text.slice(0, 1500)});
+}
+
+// "I have read this and take it on": the card stays open; ERP's follow-ups count from here.
+export const acknowledgeSignal = (a: Pick<SignalApproval, 'name'>) => callSignals({action: 'ack', name: a.name});
+
+async function callSignals(args: Record<string, string>) {
   const sid = currentSession()?.sid;
   if (!sid) throw new Error(say('sign.in.to.messenger'));
   try {
-    return (await erpCall('ceo_signals', {action: 'done', name: a.name, ref: a.ref, note: text.slice(0, 1500)}, sid)).message;
+    return (await erpCall('ceo_signals', args, sid)).message;
   } catch (error: any) {
     throw withStatus(error.message, error.status ?? 0);
   }

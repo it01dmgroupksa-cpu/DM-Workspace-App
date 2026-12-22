@@ -2,7 +2,7 @@ import React, {useState} from 'react';
 import {ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
-import {answerSignal, canAnswerSignal, signalLines, signalState, signalText, type SignalApproval} from '../signals';
+import {acknowledgeSignal, answerSignal, canAnswerSignal, signalLines, signalState, signalText, type SignalApproval} from '../signals';
 import {language} from '../i18n';
 import type {Message} from '../types';
 
@@ -10,7 +10,10 @@ import type {Message} from '../types';
 // sent to writes what they did (or their justification) and presses Actioned / Send
 // justification; the card updates by itself when ERP saves it (the panel republishes it).
 export function SignalCard({m, me}: {m: Message; me: string}) {
-  const a = m.approval as unknown as SignalApproval;
+  const card = m.approval as unknown as SignalApproval;
+  // shown at once; the panel's own update of the card follows
+  const [acked, setAcked] = useState('');
+  const a = acked && !card.ackOn ? {...card, ackOn: acked} : card;
   const lang = language();
   const t = signalText(lang);
   const ar = lang === 'ar';
@@ -30,6 +33,17 @@ export function SignalCard({m, me}: {m: Message; me: string}) {
     try {
       await answerSignal(a, note);
       setWriting(false);
+    } catch (e: any) {
+      Alert.alert(t.notDone, e.message || t.tryAgain);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function acknowledge() {
+    setBusy(true);
+    try {
+      const saved = await acknowledgeSignal(a);
+      setAcked(saved?.ack_on || ' ');
     } catch (e: any) {
       Alert.alert(t.notDone, e.message || t.tryAgain);
     } finally {
@@ -75,6 +89,11 @@ export function SignalCard({m, me}: {m: Message; me: string}) {
         </View>
       ) : (
         <View style={styles.actions}>
+          {a.ackOn ? null : (
+            <Pressable style={styles.outline} onPress={acknowledge} accessibilityLabel={t.ackButton}>
+              <Text style={styles.outlineText}>{t.ackButton}</Text>
+            </Pressable>
+          )}
           <Pressable style={styles.button} onPress={() => setWriting(true)} accessibilityLabel={justify ? t.justifyButton : t.actionedButton}>
             <Text style={styles.buttonText}>{justify ? t.justifyButton : t.actionedButton}</Text>
           </Pressable>
@@ -110,9 +129,11 @@ const styles = StyleSheet.create({
   row: {flexDirection: 'row', gap: 8, marginTop: 4},
   label: {color: BRAND.muted, width: 84, fontSize: 13},
   value: {flex: 1, color: BRAND.text, fontSize: 13},
-  actions: {flexDirection: 'row', gap: 8, marginTop: 10},
+  actions: {flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10},
   button: {backgroundColor: BRAND.accent, borderRadius: 18, paddingHorizontal: 18, paddingVertical: 8},
   buttonText: {color: '#fff', fontWeight: '600'},
+  outline: {borderWidth: 1, borderColor: BRAND.accent, borderRadius: 18, paddingHorizontal: 18, paddingVertical: 7},
+  outlineText: {color: BRAND.accent, fontWeight: '600'},
   plain: {paddingHorizontal: 12, paddingVertical: 8},
   plainText: {color: BRAND.sub},
   input: {borderWidth: 1, borderColor: BRAND.line, borderRadius: 8, padding: 8, marginTop: 10, minHeight: 60, color: BRAND.text},
