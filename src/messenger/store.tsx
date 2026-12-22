@@ -26,6 +26,7 @@ import {
   loadDrafts,
   loadOutbox,
   loadSeq,
+  relayedServerError,
   saveDirectoryCache,
   saveDrafts,
   saveOutbox,
@@ -127,13 +128,11 @@ const CONV_TRIES = 3;
 const SINCE_RETRY = 30 * 60_000;
 // Every this many 5-minute checks (about hourly), the full catch-up instead of the exact one.
 const FULL_EVERY = 12;
-// The panel failing on its side (a 5xx) reaches the app through the ERP relay as this message
-// (status 417): worth retrying, not a refusal, at first. It covers lasting faults too (a bad row
+// The panel failing on its side (relayedServerError in outbox.ts): worth retrying, not a refusal, at first. It covers lasting faults too (a bad row
 // in the change log the stream's replay can't get past either): this many in a row with a
 // network, or failing this long since the first, and it counts as a refusal.
-const relayedServerError = (error: any) =>
-  /^The ERPNext operation could not be completed\.?$/.test(String(error?.message || '').trim());
 const RELAYED_TRIES = 3;
+const RELAYED_SENDS = 20; // a message: about 15 minutes of retries (backoff)
 const RELAYED_FOR = 15 * 60_000;
 export const stepDelay = (steps: number[], n: number) =>
   steps[Math.max(0, Math.min(n, steps.length - 1))] * (0.5 + Math.random() * 0.5);
@@ -1911,7 +1910,8 @@ export function createMessenger(me: string, render: () => void) {
   function failed(item: OutItem, error: any) {
     progress.delete(item.clientId);
     if (!outbox.includes(item)) return; // cancelled meanwhile
-    if (transient(error)) {
+    // A panel fault that never clears for this message counts as a refusal in the end.
+    if (transient(error) && !(relayedServerError(error) && item.attempts >= RELAYED_SENDS)) {
       // Wait, then try again; reconnecting or reopening the app retries sooner.
       item.attempts += 1;
       retryAt.set(item.clientId, Date.now() + backoff(item.attempts));

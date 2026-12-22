@@ -505,35 +505,21 @@ export const hasCheckedOutToday = async (employeeID, timeCategory = 'Regular Tim
   }
 };
 
-export const uploadImageToImgur = async (base64Image, fileName) => {
-  const IMGUR_CLIENT_ID = 'fe1582d946cf0ee';
-
-  try {
-    const response = await fetch('https://api.imgur.com/3/image', {
-      method: 'POST',
-      headers: {
-        Authorization: `Client-ID ${IMGUR_CLIENT_ID}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        image: base64Image,
-        type: 'base64',
-        name: fileName,
-      }),
-    });
-
-    const data = await response.json();
-
-    if (data.success) {
-
-      return data.data.link;
-    } else {
-      throw new Error(data.data.error);
-    }
-  } catch (error) {
-    console.error("Error uploading image to Imgur:");
-    throw error;
-  }
+// A photo as a private ERP file on its document (never a public image site); docfield is the field that shows it.
+export const attachPrivatePhoto = async (doctype, docname, docfield, base64, fileName) => {
+  await api.post(
+    '/frappe.client.attach_file',
+    {
+      filename: fileName,
+      filedata: base64,
+      doctype,
+      docname,
+      docfield,
+      is_private: 1,
+      decode_base64: 1,
+    },
+    {timeout: 120000},
+  );
 };
 
 
@@ -2160,23 +2146,11 @@ export const getDeliveryStops = async (tripId) => {
   }
 };
 
-export const updateSignedDeliveryNotes = async (tripId, imageUrls) => {
-  try {
-    const response = await api.put('/frappe.client.set_value', {
-      doctype: 'Delivery Trip',
-      name: tripId,
-      fieldname: {
-        custom_signed_delivery_note: imageUrls[0] || '',
-        custom_attach_2: imageUrls[1] || '',
-        custom_attach_3: imageUrls[2] || '',
-        custom_attach_4: imageUrls[3] || '',
-      },
-    });
-    return response.data;
-  } catch (error) {
-    console.error("Error updating signed delivery notes:");
-    throw error;
-  }
+// One after another: each one saves the trip, and two saves at once would refuse each other.
+const SIGNED_NOTE_FIELDS = ['custom_signed_delivery_note', 'custom_attach_2', 'custom_attach_3', 'custom_attach_4'];
+export const attachSignedDeliveryNotes = async (tripId, images) => {
+  for (const [i, image] of images.slice(0, SIGNED_NOTE_FIELDS.length).entries())
+    await attachPrivatePhoto('Delivery Trip', tripId, SIGNED_NOTE_FIELDS[i], image.base64, image.fileName);
 };
 
 export const updateDeliveryTripStatus = async (tripId, status) => {

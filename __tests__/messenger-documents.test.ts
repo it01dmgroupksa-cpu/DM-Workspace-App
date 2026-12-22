@@ -164,10 +164,10 @@ describe('document approval cards', () => {
 
   it('decides through durar_doc_approval_decide, and a reject needs a reason', async () => {
     mockErpCall.mockResolvedValue({message: {state: 'Sent Back by CEO'}});
-    await decideDocument(order(), 'CEO Reject', '  Wrong customer ');
+    await decideDocument({...order(), modified: '2026-12-22 10:05:00.123456'}, 'CEO Reject', '  Wrong customer ');
     expect(mockErpCall.mock.calls[0]).toEqual([
       'durar_doc_approval_decide',
-      {doctype: 'Sales Order', name: 'SO-DM-2026-19483', action: 'CEO Reject', reason: 'Wrong customer'},
+      {doctype: 'Sales Order', name: 'SO-DM-2026-19483', action: 'CEO Reject', reason: 'Wrong customer', modified: '2026-12-22 10:05:00.123456'},
       's1',
     ]);
     await expect(decideDocument(order(), 'Reject', '  ')).rejects.toThrow('Write the reason first.');

@@ -85,6 +85,7 @@ export type QueuedTap = {
   lat?: number;
   lng?: number;
   accuracy?: number;
+  user?: string; // who did it: only they send it (absent: saved by an older app, see owner)
   tries: number;
 };
 export type QueuedPhoto = {
@@ -97,6 +98,7 @@ export type QueuedPhoto = {
   lng?: number;
   path: string;
   proof?: string;
+  user?: string;
   tries: number;
 };
 type Job = QueuedTap | QueuedPhoto;
@@ -124,11 +126,22 @@ async function save() {
   await AsyncStorage.setItem(KEY, JSON.stringify(queue || [])).catch(() => {});
   changed();
 }
+// A phone can change hands with work still waiting: a job is sent only while the person who did it is signed
+// in, or ERP would record it as the next driver's. Older jobs carry the person inside their client id.
+export const owner = (j: Pick<Job, 'user' | 'clientId'>) => {
+  if (j.user) return j.user;
+  const parts = j.clientId.split(':');
+  return parts.length >= 4 ? parts.slice(2, -1).join(':') : 'phone';
+};
+const mine = (j: Job) => {
+  const who = owner(j);
+  return who === 'phone' || who === currentSession()?.user;
+};
 const isPhoto = (j: Job): j is QueuedPhoto => j.type === 'photo';
 export const waitingTaps = (deliveryNote: string) =>
-  (queue || []).filter((t): t is QueuedTap => !isPhoto(t) && t.deliveryNote === deliveryNote);
+  (queue || []).filter((t): t is QueuedTap => !isPhoto(t) && t.deliveryNote === deliveryNote && mine(t));
 export const waitingPhotos = (deliveryNote: string) =>
-  (queue || []).filter((t): t is QueuedPhoto => isPhoto(t) && t.deliveryNote === deliveryNote);
+  (queue || []).filter((t): t is QueuedPhoto => isPhoto(t) && t.deliveryNote === deliveryNote && mine(t));
 const drop = (clientId: string) => {
   queue = (queue || []).filter(t => t.clientId !== clientId);
 };
@@ -172,6 +185,7 @@ export async function tapStep(deliveryNote: string, step: Step) {
     deliveryNote,
     step,
     at: erpTime(at),
+    user,
     ...(place || {}),
     tries: 0,
   });
@@ -188,7 +202,7 @@ export async function uploadProof(deliveryNote: string, kind: ProofKind, base64:
   const path = `${PHOTO_DIR}/${at.getTime()}.jpg`;
   await RNBlobUtil.fs.writeFile(path, base64, 'base64');
   const place = await where();
-  return enqueue({type: 'photo', clientId, deliveryNote, kind, at: erpTime(at), lat: place?.lat, lng: place?.lng, path, tries: 0});
+  return enqueue({type: 'photo', clientId, deliveryNote, kind, at: erpTime(at), lat: place?.lat, lng: place?.lng, path, user, tries: 0});
 }
 
 let flushing: Promise<{ok: boolean; refused: string[]}> | null = null;
@@ -244,9 +258,16 @@ async function sendAll() {
   await load();
   const sid = currentSession()?.sid;
   const refused: string[] = [];
-  if (!sid || !(queue || []).length) return {ok: !(queue || []).length, refused};
+  const waiting = (queue || []).filter(mine);
+  if (!sid || !waiting.length) return {ok: !waiting.length, refused};
   let offline = false;
-  for (const job of [...(queue || [])]) {
+  // One at a time, in order, including what is added while this runs (a step tapped during a photo upload).
+  const tried = new Set<string>();
+  for (;;) {
+    if (currentSession()?.sid !== sid) break; // signed out or changed hands meanwhile
+    const job = (queue || []).find(j => mine(j) && !tried.has(j.clientId));
+    if (!job) break;
+    tried.add(job.clientId);
     try {
       if (isPhoto(job)) {
         const there = await RNBlobUtil.fs.exists(job.path).catch(() => false);
