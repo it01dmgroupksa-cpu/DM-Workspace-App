@@ -63,6 +63,7 @@ class DmCallsModule(private val context: ReactApplicationContext) : ReactContext
     }
     CallTelecom.end(callId, android.telecom.DisconnectCause.LOCAL)
     setProximity(false)
+    (getCurrentActivity() as? MainActivity)?.let { it.runOnUiThread { it.callEnded() } }
   }
 
   // A call seen on the app's live stream (the push may be late or lost): ring it natively,

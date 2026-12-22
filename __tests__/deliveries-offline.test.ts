@@ -1,4 +1,5 @@
 const mockErp = jest.fn();
+let mockSession = {sid: 'sid', user: 'driver@x'};
 const mockFiles: Record<string, string> = {};
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('@react-native-community/netinfo', () => ({addEventListener: jest.fn()}));
@@ -17,7 +18,7 @@ jest.mock('react-native-blob-util', () => ({
     },
   },
 }));
-jest.mock('../src/messenger/session', () => ({currentSession: () => ({sid: 'sid', user: 'driver@x'}), erpCall: (...a: unknown[]) => mockErp(...a)}));
+jest.mock('../src/messenger/session', () => ({currentSession: () => mockSession, erpCall: (...a: unknown[]) => mockErp(...a)}));
 jest.mock('../src/messenger/errorLog', () => ({logError: jest.fn()}));
 
 import {flushTaps, tapStep, uploadProof, waitingPhotos, waitingTaps} from '../src/messenger/deliveries';
@@ -66,5 +67,32 @@ describe('delivery cards offline', () => {
     const r = await uploadProof('DN-4', 'Signed delivery note', 'B');
     expect(r.refused[0]).toMatch(/cancelled/);
     expect(waitingPhotos('DN-4')).toEqual([]);
+  });
+
+  it("the next driver on the same phone never sends or sees the last one's steps", async () => {
+    mockErp.mockRejectedValueOnce(offline);
+    await tapStep('DN-5', 'Warehouse In');
+    mockSession = {sid: 'sid2', user: 'other@x'};
+    mockErp.mockReset().mockResolvedValue({message: {}});
+    expect(waitingTaps('DN-5')).toEqual([]);
+    await flushTaps();
+    expect(mockErp).not.toHaveBeenCalled();
+    mockSession = {sid: 'sid3', user: 'driver@x'};
+    await flushTaps();
+    expect(mockErp.mock.calls[0][1].doc).toMatchObject({delivery_note: 'DN-5', step: 'Warehouse In'});
+    expect(waitingTaps('DN-5')).toEqual([]);
+  });
+
+  it('a step tapped while another is being sent goes in the same run', async () => {
+    let release = (_: unknown) => {};
+    mockErp.mockImplementationOnce(() => new Promise(r => (release = r))).mockResolvedValue({message: {}});
+    const first = tapStep('DN-6', 'Warehouse In');
+    while (!mockErp.mock.calls.length) await new Promise(r => setTimeout(r, 1));
+    const second = tapStep('DN-6', 'Warehouse Out');
+    while (waitingTaps('DN-6').length < 2) await new Promise(r => setTimeout(r, 1));
+    release({message: {}});
+    await Promise.all([first, second]);
+    expect(waitingTaps('DN-6')).toEqual([]);
+    expect(mockErp.mock.calls.map(c => c[1].doc.step)).toEqual(['Warehouse In', 'Warehouse Out']);
   });
 });

@@ -1,11 +1,15 @@
 package com.dmworkspaceapp
 
+import android.app.KeyguardManager
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.util.Rational
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+
+import androidx.lifecycle.Lifecycle
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -47,7 +51,44 @@ class MainActivity : ReactActivity() {
     if (Build.VERSION.SDK_INT >= 27) {
       setShowWhenLocked(true)
       setTurnScreenOn(true)
+      overLockScreen = true
+      shownAt = SystemClock.elapsedRealtime()
     }
+  }
+
+  // The call is over: the app stops showing over the lock screen, and if the phone is still locked it
+  // goes behind it, so the chats can't be read or used without unlocking. The intent forgets the call,
+  // or Android making this screen again would show it over the lock screen once more.
+  private fun leaveLockScreen() {
+    if (!overLockScreen) return
+    overLockScreen = false
+    intent?.removeExtra(EXTRA_CALL)
+    if (Build.VERSION.SDK_INT < 27) return
+    setShowWhenLocked(false)
+    setTurnScreenOn(false)
+    val keyguard = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
+    if (keyguard?.isKeyguardLocked == true) moveTaskToBack(true)
+  }
+
+  private var overLockScreen = false
+  private var shownAt = 0L
+
+  // A moment later, unless another call took over: answered since, or already running.
+  fun callEnded() {
+    val endedAt = SystemClock.elapsedRealtime()
+    window.decorView.postDelayed({
+      if (!OngoingCallService.running && shownAt <= endedAt) leaveLockScreen()
+    }, 3_000)
+  }
+
+  // The screen went dark or another app came up with no call running (one that never connected, say).
+  // A moment later: Android may stop and start this screen again while it opens over the lock screen.
+  override fun onStop() {
+    super.onStop()
+    if (!overLockScreen) return
+    window.decorView.postDelayed({
+      if (!OngoingCallService.running && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) leaveLockScreen()
+    }, 3_000)
   }
 
   // The ring is not stopped when the app comes to the front: it has one owner, the native

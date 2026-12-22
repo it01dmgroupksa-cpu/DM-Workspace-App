@@ -844,13 +844,14 @@ export const receiptUrl = (path?: string | null) =>
 export const paymentHistoryUrl = (acc: NonNullable<DocumentApproval['account']>) =>
   `${ERP_ORIGIN}/app/payment-entry?party_type=${encodeURIComponent(acc.partyType)}&party=${encodeURIComponent(acc.party)}`;
 
-export async function decideDocument(a: Pick<DocumentApproval, 'doctype' | 'name'>, action: DocAction, reason = '') {
+// modified: the version this card shows. ERP refuses a document changed since and sends its card again.
+export async function decideDocument(a: Pick<DocumentApproval, 'doctype' | 'name'> & {modified?: string | null}, action: DocAction, reason = '') {
   const sid = currentSession()?.sid;
   if (!sid) throw new Error('Sign in to Messenger.');
   const why = reason.trim().slice(0, 1000);
   if (action !== 'Approve' && !why) throw new Error('Write the reason first.');
   try {
-    return (await erpCall('durar_doc_approval_decide', {doctype: a.doctype, name: a.name, action, reason: why}, sid)).message;
+    return (await erpCall('durar_doc_approval_decide', {doctype: a.doctype, name: a.name, action, reason: why, modified: a.modified || ''}, sid)).message;
   } catch (error: any) {
     throw withStatus(error.message, error.status ?? 0);
   }

@@ -25,7 +25,7 @@ import {
   checkIn,
   checkOut,
   getBranchLocations,
-  uploadImageToImgur,
+  attachPrivatePhoto,
   hasCheckedInToday,
   hasCheckedOutToday,
   handlePreviousDayCheck
@@ -412,17 +412,11 @@ const AttendanceManagement = () => {
     setShowConfirmModal(false);
     try {
       const deviceID = employeeDetails?.custom_job_location || 'Mobile Device';
-      let imageLink = null;
-
-      if (capturedImage) {
-        imageLink = await uploadImageToImgur(
-          capturedImage.base64,
-          capturedImage.fileName,
-        );
-      }
+      const imageLink = null;
+      let saved;
 
       if (attendanceType === 'checkIn') {
-        await checkIn(
+        saved = await checkIn(
           employeeDetails?.name,
           location,
           deviceID,
@@ -430,7 +424,7 @@ const AttendanceManagement = () => {
           selectedTimeCategory,
         );
       } else {
-        await checkOut(
+        saved = await checkOut(
           employeeDetails?.name,
           location,
           deviceID,
@@ -439,11 +433,21 @@ const AttendanceManagement = () => {
         );
       }
 
+      // The time is recorded first: a photo that can't be sent never costs someone their check-in.
+      let photoNote = '';
+      if (capturedImage && saved?.message?.name) {
+        try {
+          await attachPrivatePhoto('Employee Checkin', saved.message.name, 'image', capturedImage.base64, capturedImage.fileName);
+        } catch {
+          photoNote = ' The photo could not be saved.';
+        }
+      }
+
       setCapturedImage(null);
       setAttendanceType(null);
 
       setStatusMessage(
-        `${attendanceType === 'checkIn' ? 'Check-in' : 'Check-out'} successful for ${selectedTimeCategory.toLowerCase()}!`,
+        `${attendanceType === 'checkIn' ? 'Check-in' : 'Check-out'} successful for ${selectedTimeCategory.toLowerCase()}!${photoNote}`,
       );
       setIsStatusSuccess(true);
       setShowStatusModal(true);

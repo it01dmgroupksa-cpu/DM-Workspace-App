@@ -377,6 +377,8 @@ describe('what counts as worth retrying', () => {
     expect(transient({status: 0})).toBe(true);
     expect(transient({status: 503})).toBe(true);
     expect(transient({status: 429})).toBe(true);
+    // The panel's own fault, as the ERP relay passes it on.
+    expect(transient({status: 417, message: 'The ERPNext operation could not be completed.'})).toBe(true);
     expect(
       transient({
         status: 417,
