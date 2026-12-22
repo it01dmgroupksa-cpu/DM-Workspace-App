@@ -239,6 +239,13 @@ const S = {
   // ---- chat list (ChatsScreen) ----
   chats: ['Chats', 'الدردشات'],
   calls: ['Calls', 'المكالمات'],
+  services: ['Services', 'الخدمات'],
+  'services.unread': ['Services, {n} unread', 'الخدمات، {n} غير مقروءة'],
+  'services.requests.about': ['Materials, repairs, vehicle work, IT and more', 'مواد وصيانة وأعمال المركبات وتقنية المعلومات وغيرها'],
+  'services.requests.mine': ['My requests', 'طلباتي'],
+  'services.assistant.about': ['Reports and commands. Type /help to see them.', 'التقارير والأوامر. اكتب /help لعرضها.'],
+  'services.open': ['Open', 'فتح'],
+  'services.none': ['No services yet.', 'لا توجد خدمات بعد.'],
   archived: ['Archived', 'المؤرشفة'],
   contacts: ['Contacts', 'جهات الاتصال'],
   'messages.title': ['Messages', 'الرسائل'],
@@ -1162,7 +1169,7 @@ const S = {
 
   // ---- sending photos (PhotoReview, its editor, files.ts) ----
   'photo.cannot.edit': ['This photo cannot be edited.', 'لا يمكن تعديل هذه الصورة.'],
-  'photo.crop.pen': ['Crop / Pen', 'قص / قلم'],
+  'photo.crop.pen': ['Crop / Rotate / Pen', 'قص / تدوير / قلم'],
   'photo.remove.one': ['Remove this one', 'إزالة هذا العنصر'],
   'photo.add.caption': ['Add a caption', 'أضف تعليقاً'],
   'photo.caption.for': ['Caption for item {n}', 'تعليق العنصر {n}'],
@@ -1172,6 +1179,7 @@ const S = {
   'photo.edited.save.failed': ['The edited photo could not be saved.', 'تعذّر حفظ الصورة المعدّلة.'],
   'editor.opening': ['Opening the photo…', 'جارٍ فتح الصورة…'],
   'editor.crop': ['Crop', 'قص'],
+  'editor.rotate': ['Rotate', 'تدوير'],
   'editor.pen': ['Pen', 'قلم'],
   'editor.undo': ['Undo', 'تراجع'],
   'editor.whole': ['Whole photo', 'الصورة كاملة'],
@@ -1303,7 +1311,7 @@ const S = {
   'gr.need.items': ['Every item needs a name and a quantity.', 'كل صنف يحتاج اسماً وكمية.'],
   'gr.send': ['Send request', 'إرسال الطلب'],
   'gr.sent': ['Request sent', 'تم إرسال الطلب'],
-  'gr.sent.body': ['{name} is in ERP. Its card follows in this chat.', '{name} في النظام. ستظهر بطاقته في هذه المحادثة.'],
+  'gr.sent.body': ['{name} is in ERP. Its card follows in your General requests chat.', '{name} في النظام. ستظهر بطاقته في محادثة الطلبات العامة.'],
   'gr.failed': ['Not sent. Try again.', 'لم يُرسل. حاول مرة أخرى.'],
 } satisfies Record<string, readonly [Text, Text]>;
 

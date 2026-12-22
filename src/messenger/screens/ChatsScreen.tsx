@@ -53,6 +53,8 @@ import {Sheet, type SheetItem} from '../components/Sheet';
 import {ConnectionBar} from '../components/ConnectionBar';
 import {useCallHistory} from '../callHistory';
 import {CallsList} from './CallsList';
+import {ServicesList} from './ServicesList';
+import {serviceChats, servicesUnread} from '../services';
 import {NowPlaying} from '../components/NowPlaying';
 import {useStatusPill} from '../components/StatusPill';
 import {askCallCheck} from '../callCheck';
@@ -103,10 +105,12 @@ export function ChatsScreen({
   // The panel couldn't be asked (offline, an error): the messages found are this phone's.
   const [phoneOnly, setPhoneOnly] = useState(false);
   const list = useRef<FlatList<Conversation>>(null);
-  // Chats | Calls, as in WhatsApp. The call history loads with the list, for the badge.
-  const [tab, setTab] = useState<'chats' | 'calls'>('chats');
+  // Chats | Calls | Services (the bots), as in WhatsApp. The call history loads with the list, for the badge.
+  const [tab, setTab] = useState<Tab>('chats');
   const history = useCallHistory(messenger);
   const {markSeen, missed} = history;
+  const botsUnread = servicesUnread(serviceChats(messenger.convs.values(), messenger.state.bots));
+  const tabCount = (key: Tab) => (key === 'calls' ? missed : key === 'services' ? botsUnread : 0);
   // Looking at the Calls tab clears its badge (and keeps it clear while it shows).
   useEffect(() => {
     if (tab === 'calls' && missed) markSeen();
@@ -559,13 +563,15 @@ export function ChatsScreen({
               accessibilityLabel={
                 x.key === 'calls' && missed
                   ? t('calls.missed.label', {n: missed})
+                  : x.key === 'services' && botsUnread
+                  ? t('services.unread', {n: botsUnread})
                   : t(x.label)
               }>
               <Text style={[styles.tabText, tab === x.key && styles.tabTextOn]}>
                 {t(x.label)}
               </Text>
-              {x.key === 'calls' && missed ? (
-                <Text style={styles.tabBadge}>{missed > 99 ? '99+' : missed}</Text>
+              {tabCount(x.key) ? (
+                <Text style={styles.tabBadge}>{tabCount(x.key) > 99 ? '99+' : tabCount(x.key)}</Text>
               ) : null}
             </Pressable>
           ))}
@@ -576,6 +582,8 @@ export function ChatsScreen({
       <NowPlaying />
       {tab === 'calls' && !archived ? (
         <CallsList messenger={messenger} history={history} onOpen={openCallChat} />
+      ) : tab === 'services' && !archived ? (
+        <ServicesList messenger={messenger} onOpen={openChat} />
       ) : (
         <GestureHandlerRootView style={styles.list}>
           <View style={styles.search}>
@@ -836,9 +844,11 @@ export function ChatsScreen({
   );
 }
 
-const TABS: {key: 'chats' | 'calls'; label: StringKey}[] = [
+type Tab = 'chats' | 'calls' | 'services';
+const TABS: {key: Tab; label: StringKey}[] = [
   {key: 'chats', label: 'chats'},
   {key: 'calls', label: 'calls'},
+  {key: 'services', label: 'services'},
 ];
 const FILTERS: {key: ChatFilter; label: StringKey}[] = [
   {key: 'all', label: 'filter.all'},

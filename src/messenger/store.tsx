@@ -1,5 +1,6 @@
 import {setErrorReportUrl} from './errorLog';
 import {readGeneralRequests, type GeneralRequests} from './generalRequests';
+import {DEFAULT_BOTS, readBots} from './services';
 import React, {
   createContext,
   useCallback,
@@ -207,6 +208,8 @@ export function createMessenger(me: string, render: () => void) {
     androidApp: null as AppOffer | null,
     // The General requests bot (flag messenger.general_requests): its chat shows New request / Request history.
     generalRequests: null as GeneralRequests | null,
+    // Who the bots are (their chats make the Services tab), from the panel.
+    bots: DEFAULT_BOTS,
     // The live connection dropped; the next catch-up shows "Syncing messages".
     recovering: false,
   };
@@ -1319,6 +1322,7 @@ export function createMessenger(me: string, render: () => void) {
       };
       state.androidApp = boot.androidApp ?? null;
       state.generalRequests = readGeneralRequests(boot.generalRequests);
+      state.bots = readBots(boot.bots);
       setErrorReportUrl(boot.errorReport);
       setCompanyStickers(boot.companyStickers);
       people.set(me, {...boot.me});

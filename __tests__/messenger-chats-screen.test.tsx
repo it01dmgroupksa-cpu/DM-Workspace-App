@@ -28,7 +28,7 @@ const mockMessenger: any = {
   liveCalls: new Map(),
   // The messages on this phone, searched before the panel answers.
   threads: new Map<string, any>(),
-  state: {ready: true, error: '', active: null, limits: {callsEnabled: true}, agent: null, connection: 'online'},
+  state: {ready: true, error: '', active: null, limits: {callsEnabled: true}, agent: null, connection: 'online', bots: ['durar-requests', 'durar-assistant'], generalRequests: null},
   isBlocked: () => false,
   // Messages saved on this phone (read from disk), newest first.
   searchSaved: jest.fn(async (_query: string, _id?: string, _cancelled?: () => boolean) => [] as any[]),
@@ -38,6 +38,7 @@ const mockMessenger: any = {
   markChatRead: jest.fn(),
   resync: jest.fn(async () => {}),
   refreshListPresence: jest.fn(async () => {}),
+  requestHistory: jest.fn(async () => {}),
   openDirect: jest.fn(async () => 'new1'),
   onCalls: jest.fn(() => () => {}),
 };
@@ -347,5 +348,43 @@ describe('chat list screen', () => {
     });
     expect(navigation.navigate).toHaveBeenCalledWith('Chat', {id: 'd1'});
     alert.mockRestore();
+  });
+
+  it('Services: the bots with a chat, their unread count, New request and My requests', async () => {
+    const bot = (id: string, peer: string, unread: number) => ({id, kind: 'direct', peer, role: 'member', pinned: false, archived: false, unread, memberCount: 2, createdAt: '2026-11-01T00:00:00Z'});
+    mockConvs.set('b1', bot('b1', 'durar-assistant', 1));
+    mockConvs.set('b2', bot('b2', 'durar-requests', 2));
+    mockMessenger.state.generalRequests = {conversationId: 'b2', types: ['General Requests'], units: ['Nos']};
+    try {
+      const navigation = nav();
+      let r!: ReactTestRenderer;
+      await act(async () => {
+        r = draw(navigation);
+      });
+      const press = (label: string) =>
+        act(async () => {
+          let node: any = r.root.findAll(n => n.type === (Text as any) && n.props.children === label)[0];
+          while (!node.props.onPress) node = node.parent;
+          await node.props.onPress();
+        });
+      // 1 + 2 unread; the colleagues' and groups' messages are not counted here.
+      expect(r.root.findAll(n => n.props.accessibilityLabel === 'Services, 3 unread').length).toBeGreaterThan(0);
+      await press('Services');
+      const all = shown(r);
+      expect(all.indexOf('General requests')).toBeLessThan(all.indexOf('Durar Assistant'));
+      expect(all.indexOf('General requests')).toBeGreaterThan(-1);
+      expect(all).not.toContain('Sara Ali');
+      await press('My requests');
+      expect(mockMessenger.requestHistory).toHaveBeenCalledTimes(1);
+      expect(navigation.navigate).toHaveBeenCalledWith('Chat', {id: 'b2'});
+      await press('Open');
+      expect(navigation.navigate).toHaveBeenLastCalledWith('Chat', {id: 'b1'});
+      await press('New request');
+      expect(shown(r)).toContain('New general request');
+    } finally {
+      mockConvs.delete('b1');
+      mockConvs.delete('b2');
+      mockMessenger.state.generalRequests = null;
+    }
   });
 });
