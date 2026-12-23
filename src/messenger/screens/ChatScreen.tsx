@@ -55,6 +55,7 @@ import {NowPlaying} from '../components/NowPlaying';
 import {useNotesOnScreen} from '../voice';
 import {ReportModal, type ReportTarget} from '../components/ReportModal';
 import {ReactionsSheet} from '../components/ReactionsSheet';
+import {SelectTextSheet} from '../components/SelectTextSheet';
 import {EmojiPicker} from '../components/EmojiPicker';
 import {useToast} from '../components/Toast';
 import {ActionBar} from '../components/ActionBar';
@@ -127,6 +128,8 @@ export function ChatScreen({
   const [chosen, setChosen] = useState<ReadonlySet<string>>(NONE);
   const [strip, setStrip] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  // The message text open to pick a part of (⋮ › Select text).
+  const [picking, setPicking] = useState<string | null>(null);
   // Group action buttons: the admin logs.
   const [tapLogsOpen, setTapLogsOpen] = useState(false);
   const [requestOpen, setRequestOpen] = useState(false);
@@ -820,6 +823,13 @@ export function ChatScreen({
     if (!m) return [];
     const mine = m.sender === me;
     const items: SheetItem[] = [];
+    // Copy takes the whole message; this opens its text to pick a part, such as a number.
+    if (hasText(m))
+      items.push({
+        label: t('select.text'),
+        icon: 'text-outline',
+        onPress: () => setPicking(m.body),
+      });
     // Not on the server yet: it can be retried (Copy and Delete are in the bar).
     if (unsent(m)) {
       if (m.failed)
@@ -1332,6 +1342,14 @@ export function ChatScreen({
         }
       />
       <Sheet visible={moreOpen && !!more.length} onClose={() => setMoreOpen(false)} items={more} />
+      <SelectTextSheet
+        text={picking}
+        onClose={() => setPicking(null)}
+        onCopyAll={text => {
+          Clipboard.setStringAsync(text);
+          if (Platform.OS === 'android') ToastAndroid.show(t('message.copied'), ToastAndroid.SHORT);
+        }}
+      />
       <EmojiPicker
         visible={!!emojiFor}
         me={me}
