@@ -212,6 +212,37 @@ describe('selecting messages in a chat', () => {
     );
   });
 
+  it('opens one message to select a part of its text, or copy all of it', async () => {
+    const {Platform, Text} = require('react-native');
+    const row = (label: string) => {
+      let n: any = r.root.findAll(x => x.type === Text && x.props.children === label)[0];
+      while (n && typeof n.props.onPress !== 'function') n = n.parent;
+      return n;
+    };
+    const field = () => r.root.findAll(n => n.props.testID === 'select-text')[0];
+    const os = Platform.OS;
+    try {
+      for (Platform.OS of ['android', 'ios']) {
+        await hold('m1');
+        await press(button('More options'));
+        await press(row('Select text'));
+        expect(count()).toBeNull();
+        // Android: selectable text. iPhone: a read-only field, where a part can be picked.
+        if (Platform.OS === 'android') expect(field().props).toMatchObject({selectable: true, children: 'Hello'});
+        else expect(field().props).toMatchObject({value: 'Hello', editable: false, multiline: true});
+        await press(row('Copy all'));
+        expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith('Hello');
+        expect(field()).toBeUndefined();
+      }
+    } finally {
+      Platform.OS = os;
+    }
+    // Several messages: no ⋮, so no Select text.
+    await hold('m1');
+    await tap('m2');
+    expect(button('More options')).toBeUndefined();
+  });
+
   it('offers Delete for everyone only when every selected message is mine and recent', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     const labels = () => ((alert.mock.calls.at(-1)![2] as any[]) || []).map(b => b.text);
@@ -322,11 +353,11 @@ describe('selecting messages in a chat', () => {
     await press(button('More options'));
     const labels = () =>
       r.root.findAll(n => n.props.items && Array.isArray(n.props.items) && n.props.visible)[0]?.props.items.map((i: any) => i.label);
-    expect(labels()).toEqual(['Pin message', 'Edit', 'Message info']);
+    expect(labels()).toEqual(['Select text', 'Pin message', 'Edit', 'Message info']);
     await press(button('Cancel selection'));
     await hold('m4');
     await press(button('More options'));
-    expect(labels()).toEqual(['Pin message', 'Report']);
+    expect(labels()).toEqual(['Select text', 'Pin message', 'Report']);
   });
 
   it("an edit that couldn't be saved keeps the new text in the box, still editing, to retry", async () => {

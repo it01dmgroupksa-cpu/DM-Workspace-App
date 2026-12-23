@@ -42,6 +42,10 @@ export function requestProblem(r: Pick<NewRequest, 'description' | 'items'>): 'g
 // Rows the person left empty don't count; a row with only a price still asks for its name.
 export const filledItems = (items: RequestItem[]) => items.filter(i => i.name.trim() || i.price > 0);
 
+// What the request comes to, from the prices typed: shown in the form, not sent (ERP adds up its own).
+export const requestTotal = (items: RequestItem[]) => items.reduce((sum, i) => sum + i.qty * i.price, 0);
+export const riyals = (n: number) => n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
 export function requestArgs(r: NewRequest) {
   return {
     action: 'submit',
