@@ -1148,7 +1148,11 @@ export function createMessenger(me: string, render: () => void) {
         seen.add(c.id);
         mergeConv(c);
       }
-      for (const id of [...convs.keys()]) if (!seen.has(id)) convs.delete(id);
+      for (const id of [...convs.keys()])
+        if (!seen.has(id)) {
+          convs.delete(id);
+          threads.delete(id); // and its messages
+        }
       // Chats not open load again when opened. After a verified catch-up (every change was
       // applied) a chat whose newest message is the one its row names is whole as it is: it
       // stays saved as messages come (a busy chat reopened later then still overlaps them).
@@ -1395,7 +1399,11 @@ export function createMessenger(me: string, render: () => void) {
         mergeConv(c);
       }
       // Chats the phone remembered that are gone (left, removed) leave the list.
-      for (const id of [...convs.keys()]) if (!seen.has(id)) convs.delete(id);
+      for (const id of [...convs.keys()])
+        if (!seen.has(id)) {
+          convs.delete(id);
+          threads.delete(id); // and its messages
+        }
       for (const [id, th] of threads) if (id !== state.active) th.stale = true;
       if (state.active) loadMessages(state.active);
       for (const call of boot.calls || []) onCall(call);

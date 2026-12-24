@@ -21,6 +21,8 @@ import {
   costSheetUrl,
   customerOf,
   decideDocument,
+  lineKg,
+  type CostTotals,
   docCostSheets,
   docItems,
   docPayments,
@@ -426,7 +428,7 @@ function SnapshotLines({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
             <Text style={styles.perKg}>{l.perKg != null ? `${num(l.perKg, 3)}/kg` : '—'}</Text>
           </View>
           <Text style={[styles.lineMeta, dir]}>
-            {[`${num(l.qty)} ${l.uom || ''}`.trim(), l.kg != null ? `${num(l.kg)} kg` : t.noWeight, `${t.rate} ${num(l.rate)}`, `${t.net} ${num(l.net)}`].join(' · ')}
+            {[`${num(l.qty)} ${l.uom || ''}`.trim(), l.kg != null ? `${num(lineKg(l, (l.uom || '').toUpperCase() === 'SET' || !l.net))} kg` : t.noWeight, `${t.rate} ${num(l.rate)}`, `${t.net} ${num(l.net)}`].join(' · ')}
           </Text>
         </View>
       ))}
@@ -488,7 +490,7 @@ function LinesTable({v, po, lang}: {v: Items; po: boolean; lang: 'en' | 'ar'}) {
         const own = set && l.isSet ? set.perKg : l.perKg;
         const partOf = at != null ? (l.isSet ? t.setWithParts(at + 1) : t.partOf(at + 1)) : '';
         const tail = po ? [n0(l.lastBuy)] : [n0(l.cost), l.profit != null ? `${num(l.profit)}${l.margin != null ? ` ${num(l.margin, 1)}%` : ''}` : '—'];
-        const cells = [`${num(l.qty)} ${l.uom}`.trim(), num(l.rate), num(l.amount), n0(l.kg), n0(own, 3), ...tail];
+        const cells = [`${num(l.qty)} ${l.uom}`.trim(), num(l.rate), num(l.amount), n0(lineKg(l, at != null)), n0(own, 3), ...tail];
         return (
           <View key={i} style={styles.tableRow}>
             <View style={styles.cellItem}>
@@ -604,7 +606,7 @@ function RequestHistorySheet({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}
 function CostSheets({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
   const t = documentText(lang);
   const dir = lang === 'ar' ? styles.rtlText : null;
-  const [found, setFound] = useState<{quotations: string[]; sheets: CostSheet[]; rows: CostRow[]} | null>(null);
+  const [found, setFound] = useState<{quotations: string[]; sheets: CostSheet[]; rows: CostRow[]; totals: CostTotals} | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     let live = true;
@@ -644,7 +646,7 @@ function CostSheets({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
             <View key={i} style={styles.tableRow}>
               <View style={styles.cellItem}>
                 <Text style={styles.cellName}>{`${i + 1}. ${r.name}`}</Text>
-                <Text style={styles.cellSub}>{r.code}</Text>
+                <Text style={styles.cellSub}>{[r.code, r.kg ? `${num(r.kg)} kg` : '', r.costPerKg ? `${t.costCol} ${num(r.costPerKg, 3)}/kg` : ''].filter(Boolean).join(' · ')}</Text>
               </View>
               {[num(r.qty), num(r.rate), num(r.amount), num(r.valuation), num(r.cost)].map((c, k) => cell(c, k))}
               {cell(num(r.profit), 5, r.profit < 0 ? styles.red : undefined)}
@@ -663,6 +665,8 @@ function CostSheets({a, lang}: {a: DocumentApproval; lang: 'en' | 'ar'}) {
           {[
             [t.totalSelling, num(total.amount), false],
             [t.totalCost, num(total.cost), false],
+            [t.totalWeight, found.totals.kg ? `${num(found.totals.kg)} kg` : '—', false],
+            [t.costPerKg, found.totals.costPerKg ? num(found.totals.costPerKg, 3) : '—', false],
             [t.totalProfit, num(total.profit), total.profit < 0],
             [t.profitPctCol, pct(total.profit, total.amount), total.profit < 0],
           ].map(([label, value, red]) => (

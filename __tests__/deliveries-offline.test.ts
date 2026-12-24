@@ -61,6 +61,16 @@ describe('delivery cards offline', () => {
     expect(Object.keys(mockFiles)).toEqual([]);
   });
 
+  it('loaded and unloaded photos are saved as their own kind, under their own file name', async () => {
+    for (const [kind, slug] of [['Loaded photo', 'loaded'], ['Unloaded photo', 'unloaded']] as const) {
+      mockErp.mockReset();
+      mockErp.mockResolvedValueOnce({message: {name: 'DNP-1'}}).mockResolvedValue({message: {}});
+      expect((await uploadProof('DN-5', kind, 'B')).sent).toBe(true);
+      expect(mockErp.mock.calls[0][1].doc).toMatchObject({doctype: 'Delivery Note Proof', delivery_note: 'DN-5', kind});
+      expect(mockErp.mock.calls[1][1].filename).toMatch(new RegExp(`^DN-5-${slug}-\\d+\\.jpg$`));
+    }
+  });
+
   it('a photo ERP refuses (cancelled note) is dropped and reported', async () => {
     mockErp.mockRejectedValueOnce(Object.assign(new Error('Delivery note DN-4 is not submitted (or was cancelled).'), {status: 417}));
     const r = await uploadProof('DN-4', 'Signed delivery note', 'B');
