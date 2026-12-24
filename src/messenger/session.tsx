@@ -115,15 +115,43 @@ export async function erpCall<T = any>(
   }
   return {message: json.message as T, response, body: json};
 }
-export function errorText(body: any, status: number) {
-  let detail = '';
+// ERP's own words from an error: every message, not only the first. A refused approval often comes as
+// two, what is wrong ("Credit limit has been crossed…") and who can solve it.
+export function serverText(raw: unknown) {
+  let list: unknown = [];
   try {
-    detail =
-      JSON.parse(JSON.parse(body._server_messages || '[]')[0] || '{}')
-        .message || '';
+    list = JSON.parse(String(raw || '[]'));
   } catch {
-    /* no readable message */
+    return '';
   }
+  const texts = (Array.isArray(list) ? list : []).map(item => {
+    let message: unknown = item;
+    try {
+      const parsed = typeof item === 'string' ? JSON.parse(item) : item;
+      message = parsed?.message ?? parsed;
+    } catch {
+      /* plain text */
+    }
+    if (typeof message !== 'string') return '';
+    return message
+      .replace(/<li[^>]*>/gi, '\n• ')
+      .replace(/<br[^>]*>|<\/(p|div|ul|ol|tr|h\d)>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, '&')
+      .replace(/[ \t]*\n\s*/g, '\n')
+      .trim();
+  });
+  return [...new Set(texts.filter(Boolean))].join('\n').slice(0, 1200);
+}
+export function errorText(body: any, status: number) {
+  const words = serverText(body._server_messages);
+  if (words) return words;
+  let detail = '';
   if (
     !detail &&
     body.message &&

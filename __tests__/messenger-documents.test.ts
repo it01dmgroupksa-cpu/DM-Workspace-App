@@ -13,6 +13,7 @@ import {
   docActions,
   docFace,
   docItems,
+  lineKg,
   itemsView,
   docPdfUrl,
   docPayments,
@@ -183,12 +184,14 @@ describe('document approval cards', () => {
         message: {
           sheets: [{name: 'QCC-26-1', quotation_name: 'Q-1', modified: '2026-12-05 15:31:23'}],
           rows: [{name: 'Tower', code: '41003686', qty: 200, rate: 2800, amount: 560000, valuation: 2880, cost: 576000, profit: -16000, markup: 102.857}],
+          totals: {kg: 40000, costPerKg: 14.4},
         },
       });
     await expect(docCostSheets(order())).resolves.toEqual({
       quotations: ['Q-1', 'Q-2'],
       sheets: [{name: 'QCC-26-1', quotation_name: 'Q-1', modified: '2026-12-05 15:31:23'}],
       rows: [{name: 'Tower', code: '41003686', qty: 200, rate: 2800, amount: 560000, valuation: 2880, cost: 576000, profit: -16000, markup: 102.857}],
+      totals: {kg: 40000, costPerKg: 14.4},
     });
     expect(mockErpCall.mock.calls).toEqual([
       ['frappe.client.get_list', {doctype: 'Sales Order Item', parent: 'Sales Order', filters: {parent: 'SO-DM-2026-19483'}, fields: ['prevdoc_docname'], limit_page_length: 0}, 's1'],
@@ -198,11 +201,11 @@ describe('document approval cards', () => {
     mockErpCall.mockReset();
     mockErpCall.mockResolvedValueOnce({message: [{amended_from: 'Q-DM-2026-32000'}]}).mockResolvedValueOnce({message: []}).mockResolvedValueOnce({message: []});
     // An amended quotation also finds the calculator made for the one it replaced.
-    await expect(docCostSheets({doctype: 'Quotation', name: 'Q-DM-2026-32322-1'})).resolves.toEqual({quotations: ['Q-DM-2026-32322-1', 'Q-DM-2026-32000'], sheets: [], rows: []});
+    await expect(docCostSheets({doctype: 'Quotation', name: 'Q-DM-2026-32322-1'})).resolves.toEqual({quotations: ['Q-DM-2026-32322-1', 'Q-DM-2026-32000'], sheets: [], rows: [], totals: {}});
     expect(mockErpCall).toHaveBeenCalledTimes(3);
     mockErpCall.mockReset();
     mockErpCall.mockResolvedValueOnce({message: [{prevdoc_docname: ''}]});
-    await expect(docCostSheets(order())).resolves.toEqual({quotations: [], sheets: [], rows: []});
+    await expect(docCostSheets(order())).resolves.toEqual({quotations: [], sheets: [], rows: [], totals: {}});
     expect(mockErpCall).toHaveBeenCalledTimes(1); // no quotation: nothing more to ask
     expect(costSheetUrl('QCC-26-00286')).toBe('https://dmgroup.frappe.cloud/app/quotation-cost-calculator/QCC-26-00286');
   });
@@ -265,6 +268,21 @@ describe('document approval cards', () => {
     const plain = itemsView([{item_code: 'T', brand: 'Cuplock Scaffolding', qty: 2, uom: 'PCS', net_amount: 64, total_weight: 13, weight_uom: 'Kg'}], 'Quotation');
     expect(plain.totals).toBeNull();
     expect(plain.brands[0]).toMatchObject({brand: 'Cuplock Scaffolding', perKg: 4.923});
+  });
+
+  it('the Kg column is one piece; a set and its parts keep the full weight', () => {
+    expect(lineKg({kg: 4924, qty: 200}, false)).toBe(24.62);
+    expect(lineKg({kg: 26, qty: 4}, true)).toBe(26);
+    expect(lineKg({kg: null, qty: 4}, false)).toBeNull();
+    expect(lineKg({kg: 26, qty: 0}, false)).toBe(26);
+  });
+
+  it('a quotation approved by the price list says so', () => {
+    const a = order({
+      doctype: 'Quotation', state: 'Approved', approvals: {}, autoApproved: 'Riyadh: SCH40-GPE 4.75/kg (minimum 4.75)',
+      history: [{state: 'Approved automatically', by: null, at: '2026-12-24 10:00:00'}],
+    });
+    expect(docFace(a).find(r => r[0] === 'Approved')?.[1]).toBe('Automatically, by the CSD price list. Riyadh: SCH40-GPE 4.75/kg (minimum 4.75)');
   });
 
   it('offers the cost calculator, receivable and payments on sales orders and quotations only', () => {

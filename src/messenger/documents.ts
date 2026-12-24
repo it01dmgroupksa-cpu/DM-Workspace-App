@@ -62,6 +62,8 @@ export type DocumentApproval = {
   // The CEO sent it back: on the cancelled document its amended copy, on the copy the old one.
   sentBackAs?: string | null;
   amendedFrom?: string | null;
+  // A DM - CSD quotation ERP approved by itself: the prices it passed on.
+  autoApproved?: string | null;
   owner?: Person;
   history?: {state: string; by?: Person; at?: string | null}[];
   lines?: DocLine[];
@@ -135,8 +137,8 @@ const T = {
     total: 'Total', withVat: 'with VAT', salesPerson: 'Salesperson',
     earlier: (plate: string) => `${plate}: earlier expenses`, last12: (m: string) => `last 12 months ${m}`,
     noEarlier: (plate: string) => `No earlier expenses for ${plate}.`, noPlate: 'No plate found on this request, so no vehicle history.',
-    compactHint: 'Before VAT. /kg = amount ÷ weight; a set counts with its parts.',
-    thisRequest: 'This request', kg: 'Kg', perKgCol: '/kg', valuationCol: 'Valuation', netRateCol: 'Net rate', costCol: 'Cost', markupCol: 'Markup', profitCol: 'Profit', lastBuyCol: 'Last buy', weight: 'Weight', noWeights: 'No weights in ERP',
+    compactHint: 'Before VAT. Unit kg = one piece; a set, its parts and the total show the full weight. /kg = amount ÷ full weight; a set counts with its parts.',
+    thisRequest: 'This request', kg: 'Unit kg', costPerKg: 'Cost per kg', totalWeight: 'Total weight', autoLabel: 'Approved', autoText: 'Automatically, by the CSD price list.', autoWho: 'the CSD price list', perKgCol: '/kg', valuationCol: 'Valuation', netRateCol: 'Net rate', costCol: 'Cost', markupCol: 'Markup', profitCol: 'Profit', lastBuyCol: 'Last buy', weight: 'Weight', noWeights: 'No weights in ERP',
     weighed: (n: number, of: number) => `${n} of ${of} lines weighed`,
     terms: 'Terms', due: 'due', overdue: 'Overdue', checkedBy: 'Checked by', approvedBy: 'Approved by',
     ceo: 'CEO', rejectedBy: 'Rejected by', reason: 'Reason', reject: 'Reject',
@@ -145,7 +147,7 @@ const T = {
     popups: {items: 'Items', account: 'Account', receivable: 'Receivable', pdf: 'PDF', cost: 'Cost calculator', payments: 'Collection', history: 'History', details: 'Details', receipt: 'Receipt', expenses: 'Expenses', requests: 'Request history'} as Record<DocPopup, string>,
     openErp: 'Open in ERP',
     profitPctCol: 'Profit %', totalSelling: 'Total selling (before VAT)', totalCost: 'Total cost', totalProfit: 'Total profit',
-    profitPctHint: 'Profit % = total profit ÷ total selling price × 100.',
+    profitPctHint: 'Cost per kg = cost ÷ weight; a set counts with its parts, and items without a weight are left out. Profit % = total profit ÷ total selling price × 100.',
     ytd: (y: string) => `Year to date (${y})`, lastMonth: (m: string) => `Last month (${m})`, requests: (n: number) => `${n} request${n === 1 ? '' : 's'}`,
     vehicleHint: (plate: string) => `${plate}: submitted requests, without rejected ones and this one.`, noPlateShort: 'No plate found on this request.',
     noRequester: 'No requester on this card.', noEarlierRequests: (who: string) => `No earlier requests from ${who}.`,
@@ -222,8 +224,8 @@ const T = {
     total: 'الإجمالي', withVat: 'شامل الضريبة', salesPerson: 'المندوب',
     earlier: (plate: string) => `${plate}: المصاريف السابقة`, last12: (m: string) => `آخر 12 شهراً ${m}`,
     noEarlier: (plate: string) => `لا مصاريف سابقة للمركبة ${plate}.`, noPlate: 'لا توجد لوحة في هذا الطلب، فلا سجل للمركبة.',
-    compactHint: 'قبل الضريبة. /كغ = المبلغ ÷ الوزن؛ الطقم يُحسب مع قطعه.',
-    thisRequest: 'هذا الطلب', kg: 'كغ', perKgCol: '/كغ', valuationCol: 'التقييم', netRateCol: 'السعر الصافي', costCol: 'التكلفة', markupCol: 'الهامش', profitCol: 'الربح', lastBuyCol: 'آخر شراء', weight: 'الوزن', noWeights: 'لا أوزان في ERP',
+    compactHint: 'قبل الضريبة. كغ/قطعة = وزن القطعة الواحدة؛ والطقم وقطعه والإجمالي بالوزن الكامل. /كغ = المبلغ ÷ الوزن الكامل؛ الطقم يُحسب مع قطعه.',
+    thisRequest: 'هذا الطلب', kg: 'كغ/قطعة', costPerKg: 'التكلفة للكيلو', totalWeight: 'إجمالي الوزن', autoLabel: 'تمت الموافقة', autoText: 'تلقائياً حسب قائمة أسعار CSD.', autoWho: 'قائمة أسعار CSD', perKgCol: '/كغ', valuationCol: 'التقييم', netRateCol: 'السعر الصافي', costCol: 'التكلفة', markupCol: 'الهامش', profitCol: 'الربح', lastBuyCol: 'آخر شراء', weight: 'الوزن', noWeights: 'لا أوزان في ERP',
     weighed: (n: number, of: number) => `${n} من ${of} بنود موزونة`,
     terms: 'الشروط', due: 'الاستحقاق', overdue: 'متأخر', checkedBy: 'دققه', approvedBy: 'وافق',
     ceo: 'الرئيس التنفيذي', rejectedBy: 'رفضه', reason: 'السبب', reject: 'الرفض',
@@ -232,7 +234,7 @@ const T = {
     popups: {items: 'البنود', account: 'الحساب', receivable: 'الذمم المدينة', pdf: 'PDF', cost: 'حاسبة التكلفة', payments: 'التحصيل', history: 'السجل', details: 'التفاصيل', receipt: 'الإيصال', expenses: 'المصاريف', requests: 'سجل الطلبات'} as Record<DocPopup, string>,
     openErp: 'فتح في ERP',
     profitPctCol: 'الربح %', totalSelling: 'إجمالي البيع (قبل الضريبة)', totalCost: 'إجمالي التكلفة', totalProfit: 'إجمالي الربح',
-    profitPctHint: 'الربح % = إجمالي الربح ÷ إجمالي سعر البيع × 100.',
+    profitPctHint: 'التكلفة للكيلو = التكلفة ÷ الوزن؛ الطقم يُحسب مع قطعه، والأصناف بلا وزن لا تُحسب. الربح % = إجمالي الربح ÷ إجمالي سعر البيع × 100.',
     ytd: (y: string) => `منذ بداية السنة (${y})`, lastMonth: (m: string) => `الشهر الماضي (${m})`, requests: (n: number) => `${n} طلب`,
     vehicleHint: (plate: string) => `${plate}: الطلبات المقدمة، دون المرفوضة وهذا الطلب.`, noPlateShort: 'لا توجد لوحة في هذا الطلب.',
     noRequester: 'لا يوجد مقدم طلب في هذه البطاقة.', noEarlierRequests: (who: string) => `لا طلبات سابقة من ${who}.`,
@@ -394,7 +396,8 @@ export async function requesterHistory(a: DocumentApproval): Promise<EarlierRequ
 // sent shows too). A Sales Order finds its quotation(s) on its item rows; a quotation can have several.
 const COST_DOCTYPES: DocumentApproval['doctype'][] = ['Sales Order', 'Quotation'];
 export type CostSheet = {name: string; quotation_name: string; modified?: string | null};
-export type CostRow = {name: string; code: string; qty: number; rate: number; amount: number; valuation: number; cost: number; profit: number; markup: number | null};
+export type CostRow = {name: string; code: string; qty: number; rate: number; amount: number; valuation: number; cost: number; profit: number; markup: number | null; kg?: number | null; costPerKg?: number | null};
+export type CostTotals = {kg?: number | null; costPerKg?: number | null};
 export async function docCostSheets(a: Pick<DocumentApproval, 'doctype' | 'name'>) {
   const sid = currentSession()?.sid;
   if (!sid) throw new Error('Sign in to Messenger.');
@@ -409,7 +412,7 @@ export async function docCostSheets(a: Pick<DocumentApproval, 'doctype' | 'name'
     ).message as {prevdoc_docname?: string | null}[] | undefined;
     quotations = [...new Set((rows || []).map(r => r.prevdoc_docname).filter((q): q is string => !!q))];
   }
-  if (!quotations.length) return {quotations, sheets: [] as CostSheet[], rows: [] as CostRow[]};
+  if (!quotations.length) return {quotations, sheets: [] as CostSheet[], rows: [] as CostRow[], totals: {} as CostTotals};
   // An amended quotation (Q-…-1) keeps the calculator made for the one it replaced.
   let look = quotations;
   for (let i = 0; i < 3 && look.length; i++) {
@@ -426,9 +429,9 @@ export async function docCostSheets(a: Pick<DocumentApproval, 'doctype' | 'name'
   // ERP returns the newest calculator with its costing table, and makes one (as its QCC form does)
   // when the quotation has none: durar_cost_calculator.
   const found = (await erpCall('durar_cost_calculator', {quotations: JSON.stringify(quotations)}, sid)).message as
-    | {sheets?: CostSheet[]; rows?: CostRow[]}
+    | {sheets?: CostSheet[]; rows?: CostRow[]; totals?: CostTotals}
     | undefined;
-  return {quotations, sheets: found?.sheets || [], rows: found?.rows || []};
+  return {quotations, sheets: found?.sheets || [], rows: found?.rows || [], totals: found?.totals || {}};
 }
 // A document's page in ERP: the desk route is the DocType in lower case with dashes.
 export const erpDocUrl = (doctype: string, name: string) =>
@@ -638,6 +641,9 @@ export function kilograms(weight: unknown, unit: unknown) {
   if (['g', 'gm', 'gram', 'grams'].includes(u)) return w / 1000;
   return null;
 }
+// The Kg column: one piece's weight; a set and its parts keep the line's full weight.
+export const lineKg = (l: {kg?: number | null; qty: number}, inSet: boolean) =>
+  l.kg == null ? null : inSet || !(l.qty > 0) ? l.kg : round(l.kg / l.qty);
 export function itemLine(row: Row, doctype: DocumentApproval['doctype']): ItemLine {
   const amount = n(row.net_amount) || n(row.amount);
   const kg = kilograms(row.total_weight, row.weight_uom);
@@ -802,6 +808,7 @@ export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string
   }
   const ap = a.approvals || {};
   if (ap.checked) rows.push([t.checkedBy, `${ap.checked.name} · ${when(ap.checkedOn)}`]);
+  if (a.autoApproved) rows.push([t.autoLabel, `${t.autoText} ${a.autoApproved}`]);
   if (ap.division) rows.push([t.approvedBy, `${ap.division.name} · ${when(ap.divisionOn)}`]);
   if (ap.ceo) rows.push([t.ceo, `${ap.ceo.name} · ${when(ap.ceoOn)}`]);
   if (ap.rejected) rows.push([t.rejectedBy, `${ap.rejected.name} · ${when(ap.rejectedOn)}`]);
