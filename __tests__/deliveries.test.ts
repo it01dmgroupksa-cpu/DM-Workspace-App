@@ -1,4 +1,4 @@
-import {invoiceLine, isDeliveryCard, needsDriver, kg, nextStep, safeMaps, stamp, tel, type DeliveryCardData} from '../src/messenger/deliveries';
+import {invoiceLine, isDeliveryCard, kg, nextStep, safeMaps, stamp, tel, type DeliveryCardData} from '../src/messenger/deliveries';
 
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('@react-native-community/netinfo', () => ({addEventListener: jest.fn()}));
@@ -27,14 +27,6 @@ describe('delivery cards', () => {
     expect(invoiceLine({...base, payment: {mode: 'Cash', terms: '100% Advance'}, invoices: [{name: 'SINV-3', status: 'Paid', submitted: true}]})).toBeNull();
     expect(invoiceLine({...base, payment: cash, invoices: [{name: 'SINV-1', status: 'Paid', submitted: true}]})).toEqual({text: 'Invoice SINV-1 · Paid', warn: false});
     expect(invoiceLine({...base, payment: cash, invoices: [{name: 'SINV-2', status: 'Draft', submitted: false}]})?.warn).toBe(true);
-  });
-  it('a DM vehicle with no driver can be assigned one on the warehouse card only', () => {
-    const dm = {...base, deliveryBy: 'DM Vehicle'};
-    expect(needsDriver(dm)).toBe(true);
-    expect(needsDriver({...dm, driver: {name: 'Hamza', user: 'h@x'}})).toBe(false);
-    expect(needsDriver({...dm, card: 'driver'})).toBe(false);
-    expect(needsDriver({...dm, deliveryBy: 'Customer Pickup'})).toBe(false);
-    expect(needsDriver({...dm, state: 'Cancelled', docstatus: 2})).toBe(false);
   });
   it('formats times, weights, phones and map links', () => {
     const now = new Date(2026, 11, 15, 12, 0);

@@ -14,11 +14,13 @@ import {logError} from './errorLog';
 //   tapped and where. It is saved on this phone first and sent when there is a network, so a tap
 //   with no signal is never lost; ERP refuses a resend of the same tap (client_id) as a repeat.
 // - a photo (signed delivery note, delivered goods) is a "Delivery Note Proof" with the photo attached.
-//   "Delivered photo" marks the delivery done.
+//   "Delivered photo" marks the delivery done; the loaded and unloaded photos are only kept with the note.
 
 export const STEPS = ['Warehouse In', 'Warehouse Out', 'Site In', 'Site Out'] as const;
 export type Step = (typeof STEPS)[number];
-export type ProofKind = 'Signed delivery note' | 'Delivered photo';
+export type ProofKind = 'Signed delivery note' | 'Delivered photo' | 'Loaded photo' | 'Unloaded photo';
+// A photo's short name, in its file name and its queue id.
+const PROOF_SLUG: Record<ProofKind, string> = {'Signed delivery note': 'signed', 'Delivered photo': 'delivered', 'Loaded photo': 'loaded', 'Unloaded photo': 'unloaded'};
 export type DeliveryState = 'Submitted' | 'On the way' | 'At site' | 'Delivered' | 'Cancelled';
 export type DeliveryCardData = {
   doctype: 'Delivery Note';
@@ -183,7 +185,7 @@ const PHOTO_DIR = `${RNBlobUtil.fs.dirs.DocumentDir}/delivery-photos`;
 export async function uploadProof(deliveryNote: string, kind: ProofKind, base64: string) {
   const user = currentSession()?.user || 'phone';
   const at = new Date();
-  const clientId = `${deliveryNote}:${kind === 'Delivered photo' ? 'delivered' : 'signed'}:${user}:${at.getTime()}`.slice(0, 140);
+  const clientId = `${deliveryNote}:${PROOF_SLUG[kind]}:${user}:${at.getTime()}`.slice(0, 140);
   await RNBlobUtil.fs.mkdir(PHOTO_DIR).catch(() => {});
   const path = `${PHOTO_DIR}/${at.getTime()}.jpg`;
   await RNBlobUtil.fs.writeFile(path, base64, 'base64');
@@ -231,7 +233,7 @@ async function sendPhoto(job: QueuedPhoto, sid: string) {
     await save(); // a retry now only attaches the file
   }
   const base64 = await RNBlobUtil.fs.readFile(job.path, 'base64');
-  const file = `${job.deliveryNote}-${job.kind === 'Delivered photo' ? 'delivered' : 'signed'}-${job.at.replace(/\D/g, '')}.jpg`;
+  const file = `${job.deliveryNote}-${PROOF_SLUG[job.kind]}-${job.at.replace(/\D/g, '')}.jpg`;
   await erpCall(
     'frappe.client.attach_file',
     {filename: file, filedata: base64, doctype: 'Delivery Note Proof', docname: job.proof, docfield: 'image', is_private: 1, decode_base64: 1},
@@ -312,29 +314,6 @@ export const deliveryPdfUrl = (name: string) =>
   );
 export const invoicePdfUrl = (name: string) =>
   withSid(`${ERP_ORIGIN}/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Invoice&name=${encodeURIComponent(name)}&no_letterhead=0`);
-
-// ---- Assign a driver (warehouse card, DM vehicle with no driver yet) ---------------------------------
-// The driver is set on the submitted delivery note in ERP as the person pressing (ERP checks they may
-// change delivery notes); ERP then posts the driver card in that driver's transport group.
-export type DriverOption = {name: string; fullName: string};
-export const needsDriver = (a: DeliveryCardData) =>
-  a.card === 'warehouse' && a.deliveryBy === 'DM Vehicle' && !a.driver?.name && a.state !== 'Cancelled' && a.docstatus === 1;
-// Only drivers linked to an employee: the others have no Messenger account, so no group to post to.
-export async function listDrivers(): Promise<DriverOption[]> {
-  const r = await erpCall(
-    'frappe.client.get_list',
-    {doctype: 'Driver', fields: ['name', 'full_name'], filters: [['status', '=', 'Active'], ['employee', 'is', 'set']], order_by: 'full_name asc', limit_page_length: 500},
-    currentSession()?.sid,
-  );
-  return ((r.message || []) as {name: string; full_name?: string}[]).map(d => ({name: d.name, fullName: d.full_name || d.name}));
-}
-export async function assignDriver(deliveryNote: string, driver: DriverOption) {
-  await erpCall(
-    'frappe.client.set_value',
-    {doctype: 'Delivery Note', name: deliveryNote, fieldname: {driver: driver.name, driver_name: driver.fullName}},
-    currentSession()?.sid,
-  );
-}
 
 // ---- What the card says ----------------------------------------------------------------------------
 // The invoice is on the card only when the customer pays at the warehouse (payment terms "Cash in
