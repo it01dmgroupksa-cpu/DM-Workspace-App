@@ -74,6 +74,8 @@ type Props = {
   onReactions?: (m: Message) => void;
   // Swiping the message right replies to it (not given in a chat I've left).
   onReply?: (m: Message) => void;
+  // Forward on an approval card (other messages are held, then forwarded from the bar at the top).
+  onForward?: (m: Message) => void;
   // The chat's search, given only to the messages it matches: marked in the text and file name.
   match?: string;
 };
@@ -227,6 +229,7 @@ const BubbleContent = memo(function BubbleContent({
   onSticker,
   onReactions,
   onReply,
+  onForward,
   match,
 }: Omit<Props, 'selected'>) {
   // Links expire: a download asks for a working one first.
@@ -244,7 +247,7 @@ const BubbleContent = memo(function BubbleContent({
   // A salesman's sample board request, in the board maker's chat: Prepared / Reject.
   if (isSampleBoard(m.approval) && !m.deleted) return <SampleBoardCard m={m} onView={onView} />;
   // A Sales Order, Quotation, Purchase Order or vehicle expense in its approvals group.
-  if (isDocumentApproval(m.approval) && !m.deleted) return <DocumentCard m={m} />;
+  if (isDocumentApproval(m.approval) && !m.deleted) return <DocumentCard m={m} onForward={onForward} />;
   // Durar Assistant's reminder of approval cards still waiting for me (its text is the fallback).
   if (isReminder(m.approval) && !m.deleted && reminderItems(m.approval).length) return <ReminderCard m={m} />;
   if (m.kind === 'system') {
