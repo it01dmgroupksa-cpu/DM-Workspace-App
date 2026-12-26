@@ -50,6 +50,9 @@ export type DocumentApproval = {
   paymentTerms?: string | null;
   schedule?: {due?: string | null}[];
   note?: string | null;
+  // What the approvers wrote with their approval, and whether Approve offers a note (quotations).
+  approverNote?: string | null;
+  canNote?: boolean | null;
   rejectBlocked?: string | null;
   actors?: Partial<Record<DocAction, string[]>>;
   approvals?: {
@@ -189,6 +192,7 @@ const T = {
     invoice: 'Invoice', requestedBy: 'Requested by', noAccount: 'No account to show.',
     approve: 'Approve', sendBack: 'Reject', cancel: 'Cancel', close: 'Close',
     reasonPlaceholder: 'Reason (required)', needReason: 'Write the reason first.',
+    forward: 'Forward', note: 'Note', notePlaceholder: 'Note for the sales staff (optional)',
     confirm: (name: string) => `Approve ${name}?`, confirmBody: 'ERP records the approval under your name.',
     notDone: 'Not done', tryAgain: 'Try again.',
     pdfFailed: "The PDF didn't open. Try again.",
@@ -276,6 +280,7 @@ const T = {
     invoice: 'الفاتورة', requestedBy: 'الطالب', noAccount: 'لا يوجد حساب لعرضه.',
     approve: 'موافقة', sendBack: 'رفض', cancel: 'إلغاء', close: 'إغلاق',
     reasonPlaceholder: 'السبب (مطلوب)', needReason: 'اكتب السبب أولاً.',
+    forward: 'إعادة توجيه', note: 'ملاحظة', notePlaceholder: 'ملاحظة لموظفي المبيعات (اختياري)',
     confirm: (name: string) => `الموافقة على ${name}؟`, confirmBody: 'يسجّل ERP الموافقة باسمك.',
     notDone: 'لم يتم', tryAgain: 'حاول مرة أخرى.',
     pdfFailed: 'لم يُفتح ملف PDF. حاول مرة أخرى.',
@@ -813,6 +818,7 @@ export function docFace(a: DocumentApproval, lang: Lang = 'en'): [string, string
   if (ap.ceo) rows.push([t.ceo, `${ap.ceo.name} · ${when(ap.ceoOn)}`]);
   if (ap.rejected) rows.push([t.rejectedBy, `${ap.rejected.name} · ${when(ap.rejectedOn)}`]);
   if (ap.sentBack) rows.push([t.sentBackBy, `${ap.sentBack.name} · ${when(ap.sentBackOn)}`]);
+  if (a.approverNote) rows.push([t.note, a.approverNote]);
   if (a.note && (a.state === 'Rejected' || ap.sentBack)) rows.push([t.reason, a.note]);
   if (a.sentBackAs) rows.push([t.now, t.waitingAgain(a.sentBackAs)]);
   if (a.amendedFrom) rows.push([t.replaces, a.amendedFrom]);

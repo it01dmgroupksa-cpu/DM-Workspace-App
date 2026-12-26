@@ -62,7 +62,8 @@ import {logError} from '../errorLog';
 // Everyone in the group sees the face and can open the popups; only the people ERP names get
 // buttons (the CEO: Approve / Reject while it waits, "Reject approval" on an approved card).
 // The card updates by itself when ERP saves a decision (the panel republishes the message).
-export function DocumentCard({m}: {m: Message}) {
+// Forward (onForward) sends the card's text, never its buttons, to other chats with a message of one's own.
+export function DocumentCard({m, onForward}: {m: Message; onForward?: (m: Message) => void}) {
   const a = m.approval as unknown as DocumentApproval;
   const [lang] = useState(deviceLang);
   const t = documentText(lang);
@@ -125,14 +126,20 @@ export function DocumentCard({m}: {m: Message}) {
       setPdfBusy(false);
     }
   }
+  // Opens the box empty: a reason typed for Reject and then cancelled never goes along as an approval's note.
+  const ask = (action: DocAction) => {
+    setReason('');
+    setRejecting(action);
+  };
   const closePopup = () => {
     setPopup(null);
     setPdfPage(null);
   };
-  // Reject, Send back (Reject on an approved document) or Hold: each asks for a reason first.
-  const actionLabel = (action: DocAction) => (action === 'CEO Reject' ? t.sendBack : action === 'Hold' ? t.hold : t.reject);
+  // Reject, Send back (Reject on an approved document) or Hold: each asks for a reason first. Approve asks
+  // for an optional note where ERP keeps one (canNote: quotations), else only to confirm.
+  const actionLabel = (action: DocAction) => (action === 'Approve' ? t.approve : action === 'CEO Reject' ? t.sendBack : action === 'Hold' ? t.hold : t.reject);
   const approve = () =>
-    Alert.alert(t.confirm(a.name), t.confirmBody, [
+    a.canNote ? ask('Approve') : Alert.alert(t.confirm(a.name), t.confirmBody, [
       {text: t.cancel, style: 'cancel'},
       {text: t.approve, onPress: () => decide('Approve')},
     ]);
@@ -168,25 +175,32 @@ export function DocumentCard({m}: {m: Message}) {
         <Pressable style={styles.chip} onPress={() => Linking.openURL(erpDocUrl(a.doctype, a.name)).catch(() => {})} accessibilityRole="link">
           <Text style={styles.chipText}>{t.openErp}</Text>
         </Pressable>
+        {onForward && a.doctype !== 'Salary Change' ? (
+          <Pressable style={styles.chip} onPress={() => onForward(m)} accessibilityRole="button" testID="approval-forward">
+            <Text style={styles.chipText}>{t.forward}</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {busy ? (
         <ActivityIndicator color={BRAND.accent} style={styles.busy} />
       ) : rejecting ? (
         <View>
+          {rejecting === 'Approve' ? <Text style={[styles.hint, dir]}>{`${t.confirm(a.name)} ${t.confirmBody}`}</Text> : null}
           <TextInput
             style={[styles.input, dir]}
-            placeholder={rejecting === 'Hold' ? t.holdPlaceholder : t.reasonPlaceholder}
+            placeholder={rejecting === 'Approve' ? t.notePlaceholder : rejecting === 'Hold' ? t.holdPlaceholder : t.reasonPlaceholder}
             value={reason}
             onChangeText={setReason}
             multiline
             maxLength={1000}
-            autoFocus
+            // Most approvals have no note: the keyboard waits until the box is tapped.
+            autoFocus={rejecting !== 'Approve'}
           />
           {rejecting === 'CEO Reject' ? <Text style={[styles.hint, dir]}>{t.rejectApprovedHint}</Text> : null}
           <View style={styles.actions}>
-            <Pressable style={[styles.button, rejecting === 'Hold' ? styles.hold : styles.reject]} onPress={() => decide(rejecting)}>
-              <Text style={[styles.buttonText, rejecting === 'Hold' ? styles.holdText : styles.rejectText]}>{actionLabel(rejecting)}</Text>
+            <Pressable style={[styles.button, rejecting === 'Hold' ? styles.hold : rejecting !== 'Approve' && styles.reject]} onPress={() => decide(rejecting)}>
+              <Text style={[styles.buttonText, rejecting === 'Hold' ? styles.holdText : rejecting !== 'Approve' && styles.rejectText]}>{actionLabel(rejecting)}</Text>
             </Pressable>
             <Pressable style={styles.plain} onPress={() => setRejecting(null)}>
               <Text style={styles.plainText}>{t.cancel}</Text>
@@ -202,7 +216,7 @@ export function DocumentCard({m}: {m: Message}) {
                   <Text style={styles.buttonText}>{t.approve}</Text>
                 </Pressable>
               ) : (
-                <Pressable key={action} style={[styles.button, action === 'Hold' ? styles.hold : styles.reject]} onPress={() => setRejecting(action)}>
+                <Pressable key={action} style={[styles.button, action === 'Hold' ? styles.hold : styles.reject]} onPress={() => ask(action)}>
                   <Text style={[styles.buttonText, action === 'Hold' ? styles.holdText : styles.rejectText]}>{actionLabel(action)}</Text>
                 </Pressable>
               ),
