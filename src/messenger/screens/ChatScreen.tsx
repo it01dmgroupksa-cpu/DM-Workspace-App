@@ -154,6 +154,7 @@ export function ChatScreen({
   }, []);
   const [viewing, setViewing] = useState<Message | null>(null);
   const [forwarding, setForwarding] = useState<Message[] | null>(null);
+  const forwardOne = useCallback((m: Message) => setForwarding([m]), []);
   const [reporting, setReporting] = useState<ReportTarget | null>(null);
   const [info, setInfo] = useState<{m: Message; members: any[]} | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -508,6 +509,7 @@ export function ChatScreen({
           onSticker={setStickerFor}
           onReactions={setReactionsFor}
           onReply={canVote ? startReply : undefined}
+          onForward={forwardOne}
           progress={item.progress}
           // Only the matching bubbles get the search, so typing doesn't redraw the others.
           match={search.matched.has(item.m!.id) ? search.query : undefined}
@@ -522,6 +524,7 @@ export function ChatScreen({
       travelApprover,
       canVote,
       startReply,
+      forwardOne,
       selecting,
       chosen,
       search.matched,
