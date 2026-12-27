@@ -1,4 +1,4 @@
-import {ASSISTANT, REQUESTS_BOT} from './config';
+import {ASSISTANT, REQUESTS_BOT, TICKETS_BOT} from './config';
 import type {Conversation} from './types';
 
 // The Services tab (ServicesList): this person's chats with the bots, so nobody has to search for them. The
@@ -11,10 +11,10 @@ export function readBots(raw: unknown): string[] {
   return bots.length ? bots : DEFAULT_BOTS;
 }
 
-// General requests first, then Durar Assistant, then the others in the panel's order. Archived ones too:
+// General requests first, then IT support, then Durar Assistant, then the others in the panel's order. Archived ones too:
 // archiving a chat tidies the Chats list, not this one.
 export function serviceChats(convs: Iterable<Conversation>, bots: string[]): Conversation[] {
-  const order = [...new Set([...DEFAULT_BOTS, ...bots])];
+  const order = [...new Set([REQUESTS_BOT, TICKETS_BOT, ASSISTANT, ...bots])];
   return [...convs]
     .filter(c => c.kind === 'direct' && !!c.peer && bots.includes(c.peer))
     .sort((a, b) => order.indexOf(a.peer!) - order.indexOf(b.peer!));

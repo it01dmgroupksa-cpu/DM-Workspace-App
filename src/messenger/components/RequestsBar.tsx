@@ -2,11 +2,20 @@ import React, {useState} from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
-import {dirStyle, t} from '../i18n';
+import {dirStyle, t, type StringKey} from '../i18n';
 
 // The General requests bot's two buttons, floating under the chat's header like the group action buttons:
-// New request (the form) and Request history (the panel posts the newest requests into the chat).
-export function RequestsBar({onNew, onHistory}: {onNew: () => void; onHistory: () => Promise<void>}) {
+// New request (the form) and Request history (the panel posts the newest requests into the chat). The IT support
+// bot has the same bar with its own words.
+export function RequestsBar({
+  onNew,
+  onHistory,
+  labels = ['gr.new', 'gr.history'],
+}: {
+  onNew: () => void;
+  onHistory: () => Promise<void>;
+  labels?: [StringKey, StringKey];
+}) {
   const [loading, setLoading] = useState(false);
   async function history() {
     if (loading) return;
@@ -22,11 +31,11 @@ export function RequestsBar({onNew, onHistory}: {onNew: () => void; onHistory: (
       <View style={styles.card}>
         <Pressable style={styles.btn} onPress={onNew} accessibilityRole="button">
           <Ionicons name="add-circle-outline" size={20} color={BRAND.accent} />
-          <Text style={styles.label}>{t('gr.new')}</Text>
+          <Text style={styles.label}>{t(labels[0])}</Text>
         </Pressable>
         <Pressable style={styles.btn} onPress={history} accessibilityRole="button" disabled={loading}>
           {loading ? <ActivityIndicator size="small" color={BRAND.accent} /> : <Ionicons name="time-outline" size={20} color={BRAND.accent} />}
-          <Text style={styles.label}>{t('gr.history')}</Text>
+          <Text style={styles.label}>{t(labels[1])}</Text>
         </Pressable>
       </View>
     </View>

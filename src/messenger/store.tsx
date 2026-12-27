@@ -1,5 +1,6 @@
 import {setErrorReportUrl} from './errorLog';
 import {readGeneralRequests, type GeneralRequests} from './generalRequests';
+import {readItTickets, type ItTickets} from './itTickets';
 import {DEFAULT_BOTS, readBots} from './services';
 import React, {
   createContext,
@@ -208,6 +209,8 @@ export function createMessenger(me: string, render: () => void) {
     androidApp: null as AppOffer | null,
     // The General requests bot (flag messenger.general_requests): its chat shows New request / Request history.
     generalRequests: null as GeneralRequests | null,
+    // The IT support bot (flag messenger.it_tickets): its chat shows New ticket / My tickets.
+    itTickets: null as ItTickets | null,
     // Who the bots are (their chats make the Services tab), from the panel.
     bots: DEFAULT_BOTS,
     // The live connection dropped; the next catch-up shows "Syncing messages".
@@ -1326,6 +1329,7 @@ export function createMessenger(me: string, render: () => void) {
       };
       state.androidApp = boot.androidApp ?? null;
       state.generalRequests = readGeneralRequests(boot.generalRequests);
+      state.itTickets = readItTickets(boot.itTickets);
       state.bots = readBots(boot.bots);
       setErrorReportUrl(boot.errorReport);
       setCompanyStickers(boot.companyStickers);
