@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
 import {ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
-import {ASSISTANT, BRAND, REQUESTS_BOT} from '../config';
+import {ASSISTANT, BRAND, REQUESTS_BOT, TICKETS_BOT} from '../config';
 import {personOf} from '../format';
 import {t} from '../i18n';
 import {serviceChats} from '../services';
@@ -9,6 +9,7 @@ import type {useMessenger} from '../store';
 import type {Conversation} from '../types';
 import {Avatar} from '../components/Avatar';
 import {GeneralRequestSheet} from '../components/GeneralRequestSheet';
+import {NewTicketSheet, TicketsSheet} from '../components/TicketSheets';
 
 // The Services tab: a card for each bot this person has a chat with. General requests starts a request or
 // shows the latest ones straight from here; the others open their chat. The chats stay in Chats as well.
@@ -22,6 +23,8 @@ export function ServicesList({
   const [requestOpen, setRequestOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const config = messenger.state.generalRequests;
+  const ticketsConfig = messenger.state.itTickets;
+  const [ticketSheet, setTicketSheet] = useState<'new' | 'list' | null>(null);
   const chats = serviceChats(messenger.convs.values(), messenger.state.bots);
 
   // The panel posts the newest requests into the bot's chat, which then opens on them.
@@ -39,7 +42,9 @@ export function ServicesList({
   }
   const about = (c: Conversation) =>
     c.peer === REQUESTS_BOT
-      ? t('services.requests.about')
+      ? t(ticketsConfig ? 'services.requests.about.noit' : 'services.requests.about')
+      : c.peer === TICKETS_BOT
+      ? t('tk.bot.role')
       : c.peer === ASSISTANT
       ? t('services.assistant.about')
       : personOf(messenger.people, c.peer!).designation || '';
@@ -50,6 +55,7 @@ export function ServicesList({
         {chats.map(c => {
           const p = personOf(messenger.people, c.peer!);
           const requests = !!config && c.id === config.conversationId;
+          const tickets = !!ticketsConfig && c.id === ticketsConfig.conversationId;
           return (
             <View key={c.id} style={styles.card}>
               <Pressable
@@ -80,6 +86,17 @@ export function ServicesList({
                       <Text style={styles.label}>{t('services.requests.mine')}</Text>
                     </Pressable>
                   </>
+                ) : tickets ? (
+                  <>
+                    <Pressable style={[styles.btn, styles.main]} onPress={() => setTicketSheet('new')} accessibilityRole="button">
+                      <Ionicons name="add-circle-outline" size={20} color="#fff" />
+                      <Text style={[styles.label, styles.mainLabel]}>{t('tk.new')}</Text>
+                    </Pressable>
+                    <Pressable style={styles.btn} onPress={() => setTicketSheet('list')} accessibilityRole="button">
+                      <Ionicons name="time-outline" size={20} color={BRAND.accent} />
+                      <Text style={styles.label}>{t('tk.mine')}</Text>
+                    </Pressable>
+                  </>
                 ) : (
                   <Pressable style={styles.btn} onPress={() => onOpen(c.id)} accessibilityRole="button">
                     <Text style={styles.label}>{t('services.open')}</Text>
@@ -92,6 +109,8 @@ export function ServicesList({
         {!chats.length ? <Text style={styles.empty}>{t('services.none')}</Text> : null}
       </ScrollView>
       {config ? <GeneralRequestSheet config={config} open={requestOpen} onClose={() => setRequestOpen(false)} /> : null}
+      {ticketsConfig && ticketSheet === 'new' ? <NewTicketSheet config={ticketsConfig} onClose={() => setTicketSheet(null)} /> : null}
+      {ticketsConfig && ticketSheet === 'list' ? <TicketsSheet me={messenger.state.me} onClose={() => setTicketSheet(null)} /> : null}
     </>
   );
 }
