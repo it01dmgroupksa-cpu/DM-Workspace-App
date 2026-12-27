@@ -22,8 +22,8 @@ describe('isLoginUrl', () => {
 
 describe('ceoInjection', () => {
   const code = ceoInjection();
-  it('keeps exactly the six tabs and hides the rest', () => {
-    expect(KEEP_TABS).toEqual(['overview', 'approvals', 'signals', 'insights', 'fin', 'reports']);
+  it('keeps exactly the seven tabs and hides the rest', () => {
+    expect(KEEP_TABS).toEqual(['overview', 'approvals', 'signals', 'insights', 'fin', 'reports', 'csdprices']);
     for (const tab of KEEP_TABS) expect(code).toContain(`:not([data-tab=\\"${tab}\\"])`);
     expect(code).toContain('#ceo-command-center');
   });

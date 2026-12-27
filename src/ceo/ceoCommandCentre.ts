@@ -11,7 +11,7 @@ const CEO_PATH = '/app/ceo-command-centre';
 // the data: the flag only keeps the sidebar tidy.
 
 // The tabs kept on the phone; every other tab (the departments) is hidden.
-export const KEEP_TABS = ['overview', 'approvals', 'signals', 'insights', 'fin', 'reports'] as const;
+export const KEEP_TABS = ['overview', 'approvals', 'signals', 'insights', 'fin', 'reports', 'csdprices'] as const;
 
 // ERP shows its sign-in page when the session has ended (it returns to the dashboard after).
 export const isLoginUrl = (url: string) => /^https?:\/\/[^/]+\/login(?:[?#/]|$)/i.test(url || '');
