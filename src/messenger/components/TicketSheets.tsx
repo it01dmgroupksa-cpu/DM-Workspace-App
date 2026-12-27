@@ -41,7 +41,8 @@ function Pill({state}: {state: string}) {
   return <Text style={[styles.pill, {backgroundColor: back, color: text}]}>{say(state)}</Text>;
 }
 
-function Sheet({title, onClose, onBack, children, foot}: {title: string; onClose: () => void; onBack?: () => void; children: React.ReactNode; foot?: React.ReactNode}) {
+// Also the Statements bot's sheets (StatementSheets).
+export function Sheet({title, onClose, onBack, children, foot}: {title: string; onClose: () => void; onBack?: () => void; children: React.ReactNode; foot?: React.ReactNode}) {
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onBack || onClose}>
       <KeyboardAvoidingView style={[styles.backdrop, dirStyle()]} behavior="padding">
@@ -447,7 +448,7 @@ export function TicketsSheet({me, onClose}: {me: string; onClose: () => void}) {
   );
 }
 
-const styles = StyleSheet.create({
+export const styles = StyleSheet.create({
   backdrop: {flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end', paddingTop: 48},
   card: {backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18, flexShrink: 1, minHeight: '60%'},
   head: {
