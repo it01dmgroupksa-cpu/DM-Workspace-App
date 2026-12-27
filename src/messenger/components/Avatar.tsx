@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {Image, StyleSheet, Text, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
-import {ASSISTANT, BRAND, ERP_ORIGIN, REQUESTS_BOT} from '../config';
+import {ASSISTANT, BRAND, ERP_ORIGIN, REQUESTS_BOT, TICKETS_BOT} from '../config';
 import {hue, initials} from '../format';
 import {avatarFile, avatarKey, forgetAvatar, keepAvatar} from '../avatarCache';
 import type {Person} from '../types';
@@ -75,10 +75,10 @@ export function Avatar({
         {img}
       </View>
     );
-  if (person?.user === REQUESTS_BOT)
+  if (person?.user === REQUESTS_BOT || person?.user === TICKETS_BOT)
     return (
       <View style={[styles.base, box, {backgroundColor: BRAND.accent}]}>
-        <Ionicons name="document-text" size={size * 0.46} color="#fff" />
+        <Ionicons name={person.user === TICKETS_BOT ? 'headset' : 'document-text'} size={size * 0.46} color="#fff" />
       </View>
     );
   if (person?.user === ASSISTANT)

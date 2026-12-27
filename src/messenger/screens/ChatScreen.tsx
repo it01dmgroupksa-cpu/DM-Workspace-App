@@ -60,6 +60,7 @@ import {EmojiPicker} from '../components/EmojiPicker';
 import {useToast} from '../components/Toast';
 import {ActionBar} from '../components/ActionBar';
 import {RequestsBar} from '../components/RequestsBar';
+import {NewTicketSheet, TicketsSheet} from '../components/TicketSheets';
 import {GeneralRequestSheet} from '../components/GeneralRequestSheet';
 import {TapLogs} from '../components/TapLogs';
 import {BubblesSkeleton} from '../components/Skeleton';
@@ -136,6 +137,10 @@ export function ChatScreen({
   // The General requests bot's own chat: New request and Request history float under the header.
   const requestsConfig = messenger.state.generalRequests;
   const requests = !!requestsConfig && requestsConfig.conversationId === id && !c?.left;
+  // The IT support bot's own chat: New ticket and My tickets.
+  const ticketsConfig = messenger.state.itTickets;
+  const tickets = !!ticketsConfig && ticketsConfig.conversationId === id && !c?.left;
+  const [ticketSheet, setTicketSheet] = useState<'new' | 'list' | null>(null);
   const clearSelection = useCallback(() => {
     setChosen(NONE);
     setStrip(false);
@@ -1146,6 +1151,9 @@ export function ChatScreen({
               }
             />
           ) : null}
+          {tickets ? (
+            <RequestsBar labels={['tk.new', 'tk.mine']} onNew={() => setTicketSheet('new')} onHistory={async () => setTicketSheet('list')} />
+          ) : null}
           {c.buttons?.length ? (
             <ActionBar
               conv={c}
@@ -1282,6 +1290,8 @@ export function ChatScreen({
           {requests && requestsConfig ? (
             <GeneralRequestSheet config={requestsConfig} open={requestOpen} onClose={() => setRequestOpen(false)} />
           ) : null}
+          {tickets && ticketsConfig && ticketSheet === 'new' ? <NewTicketSheet config={ticketsConfig} onClose={() => setTicketSheet(null)} /> : null}
+          {tickets && ticketSheet === 'list' ? <TicketsSheet me={messenger.state.me?.user ?? ''} onClose={() => setTicketSheet(null)} /> : null}
           {c.buttons?.length && c.role === 'admin' ? (
             <TapLogs
               visible={tapLogsOpen}

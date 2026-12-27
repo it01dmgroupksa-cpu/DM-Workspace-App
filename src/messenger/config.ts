@@ -30,4 +30,6 @@ export const BRAND = {
 export const ASSISTANT = 'durar-assistant';
 // The General requests bot (generalRequests.ts).
 export const REQUESTS_BOT = 'durar-requests';
+// The IT support bot (itTickets.ts).
+export const TICKETS_BOT = 'durar-it-support';
 export const RING_SECONDS = 45;
