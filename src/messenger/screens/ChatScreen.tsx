@@ -59,6 +59,7 @@ import {useToast} from '../components/Toast';
 import {ActionBar} from '../components/ActionBar';
 import {RequestsBar} from '../components/RequestsBar';
 import {NewTicketSheet, TicketsSheet} from '../components/TicketSheets';
+import {NewStatementSheet, StatementsSheet} from '../components/StatementSheets';
 import {GeneralRequestSheet} from '../components/GeneralRequestSheet';
 import {TapLogs} from '../components/TapLogs';
 import {
@@ -136,6 +137,8 @@ export function ChatScreen({
   const ticketsConfig = messenger.state.itTickets;
   const tickets = !!ticketsConfig && ticketsConfig.conversationId === id && !c?.left;
   const [ticketSheet, setTicketSheet] = useState<'new' | 'list' | null>(null);
+  const soaChat = !!messenger.state.statements && messenger.state.statements.conversationId === id && !c?.left;
+  const [soaSheet, setSoaSheet] = useState<'new' | 'list' | null>(null);
   const clearSelection = useCallback(() => {
     setChosen(NONE);
     setStrip(false);
@@ -1117,6 +1120,9 @@ export function ChatScreen({
           {tickets ? (
             <RequestsBar labels={['tk.new', 'tk.mine']} onNew={() => setTicketSheet('new')} onHistory={async () => setTicketSheet('list')} />
           ) : null}
+          {soaChat ? (
+            <RequestsBar labels={['soa.new', 'soa.mine']} onNew={() => setSoaSheet('new')} onHistory={async () => setSoaSheet('list')} />
+          ) : null}
           {c.buttons?.length ? (
             <ActionBar
               conv={c}
@@ -1228,6 +1234,8 @@ export function ChatScreen({
             <GeneralRequestSheet config={requestsConfig} open={requestOpen} onClose={() => setRequestOpen(false)} />
           ) : null}
           {tickets && ticketsConfig && ticketSheet === 'new' ? <NewTicketSheet config={ticketsConfig} onClose={() => setTicketSheet(null)} /> : null}
+          {soaChat && soaSheet === 'new' ? <NewStatementSheet onClose={() => setSoaSheet(null)} /> : null}
+          {soaChat && soaSheet === 'list' ? <StatementsSheet onClose={() => setSoaSheet(null)} /> : null}
           {tickets && ticketSheet === 'list' ? <TicketsSheet me={messenger.state.me?.user ?? ''} onClose={() => setTicketSheet(null)} /> : null}
           {c.buttons?.length && c.role === 'admin' ? (
             <TapLogs

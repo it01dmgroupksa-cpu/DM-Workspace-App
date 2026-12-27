@@ -32,4 +32,6 @@ export const ASSISTANT = 'durar-assistant';
 export const REQUESTS_BOT = 'durar-requests';
 // The IT support bot (itTickets.ts).
 export const TICKETS_BOT = 'durar-it-support';
+// The Statements bot (statements.ts).
+export const STATEMENTS_BOT = 'durar-statements';
 export const RING_SECONDS = 45;

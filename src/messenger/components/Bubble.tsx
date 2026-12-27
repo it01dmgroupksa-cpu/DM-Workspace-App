@@ -28,6 +28,8 @@ import {DeliveryCard} from './DeliveryCard';
 import {isDeliveryCard} from '../deliveries';
 import {SampleBoardCard} from './SampleBoardCard';
 import {isSampleBoard} from '../sampleBoards';
+import {StatementCard} from './StatementCard';
+import {isStatementCard} from '../statements';
 import {isDocumentApproval} from '../documents';
 import {PollCard} from './Poll';
 import {LocationCard} from './LocationCard';
@@ -244,6 +246,8 @@ const BubbleContent = memo(function BubbleContent({
   if (isDeliveryCard(m.approval) && !m.deleted) return <DeliveryCard m={m} />;
   // A salesman's sample board request, in the board maker's chat: Prepared / Reject.
   if (isSampleBoard(m.approval) && !m.deleted) return <SampleBoardCard m={m} onView={onView} />;
+  // A statement (SOA) request, in the reviewer's chat with the Statements bot.
+  if (isStatementCard(m.approval) && !m.deleted) return <StatementCard m={m} />;
   // A Sales Order, Quotation, Purchase Order or vehicle expense in its approvals group.
   if (isDocumentApproval(m.approval) && !m.deleted) return <DocumentCard m={m} onForward={onForward} />;
   if (m.kind === 'system') {
