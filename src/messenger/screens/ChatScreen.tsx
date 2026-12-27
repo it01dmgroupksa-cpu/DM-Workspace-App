@@ -1291,7 +1291,7 @@ export function ChatScreen({
             <GeneralRequestSheet config={requestsConfig} open={requestOpen} onClose={() => setRequestOpen(false)} />
           ) : null}
           {tickets && ticketsConfig && ticketSheet === 'new' ? <NewTicketSheet config={ticketsConfig} onClose={() => setTicketSheet(null)} /> : null}
-          {tickets && ticketSheet === 'list' ? <TicketsSheet me={messenger.state.me} onClose={() => setTicketSheet(null)} /> : null}
+          {tickets && ticketSheet === 'list' ? <TicketsSheet me={messenger.state.me?.user ?? ''} onClose={() => setTicketSheet(null)} /> : null}
           {c.buttons?.length && c.role === 'admin' ? (
             <TapLogs
               visible={tapLogsOpen}
