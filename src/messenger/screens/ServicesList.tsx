@@ -110,7 +110,7 @@ export function ServicesList({
       </ScrollView>
       {config ? <GeneralRequestSheet config={config} open={requestOpen} onClose={() => setRequestOpen(false)} /> : null}
       {ticketsConfig && ticketSheet === 'new' ? <NewTicketSheet config={ticketsConfig} onClose={() => setTicketSheet(null)} /> : null}
-      {ticketsConfig && ticketSheet === 'list' ? <TicketsSheet me={messenger.state.me} onClose={() => setTicketSheet(null)} /> : null}
+      {ticketsConfig && ticketSheet === 'list' ? <TicketsSheet me={messenger.state.me?.user ?? ''} onClose={() => setTicketSheet(null)} /> : null}
     </>
   );
 }
