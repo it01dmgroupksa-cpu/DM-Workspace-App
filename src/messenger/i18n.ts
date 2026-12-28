@@ -1316,6 +1316,10 @@ const S = {
   'gr.failed': ['Not sent. Try again.', 'لم يُرسل. حاول مرة أخرى.'],
 
   // ---- the IT support bot (RequestsBar, TicketSheets) ----
+  'gr.discard.body': ['What you typed will be lost.', 'سيُفقد ما كتبته.'],
+  'gr.discard.keep': ['Keep writing', 'متابعة الكتابة'],
+  'gr.discard.yes': ['Discard', 'تجاهل'],
+  'gr.photo.remove': ['Remove the photo', 'حذف الصورة'],
   'tk.bot.name': ['IT support', 'الدعم التقني'],
   'tk.bot.role': ['Computer, printer, email, ERP or password problems', 'مشاكل الكمبيوتر والطابعة والبريد والنظام وكلمات المرور'],
   'tk.bot.status': ['Tap New ticket to get help', 'اضغط تذكرة جديدة لطلب المساعدة'],
