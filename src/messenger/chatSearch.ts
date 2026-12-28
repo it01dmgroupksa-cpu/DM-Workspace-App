@@ -1,12 +1,14 @@
 // Searching inside a chat, as in WhatsApp: the header becomes a search bar (ChatSearchBar),
 // the chat goes to the newest match with the words marked, and ▲ / ▼ step to older and newer
 // matches. The messages on this phone are searched at once (also offline); the panel's
-// search of the whole history (messages.find) is added when it answers.
+// search of the whole history (messages.find) is added when it answers. The calendar in the bar
+// goes to a date instead: the first message of that day, or of the next day that has any.
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {BackHandler} from 'react-native';
 import {relay} from './api';
 import type {Messenger} from './store';
 import type {Message} from './types';
+import {formatDate, t} from './i18n';
 import {
   keepPlace,
   localHits,
@@ -28,6 +30,9 @@ export type ServerHit = Hit & {
 };
 // How long typing pauses before the chat's saved messages are read.
 const SCAN_WAIT = 250;
+// The chat's rows show the loaded day before the chat goes to it.
+const SHOW_WAIT = 60;
+const fullDate = (d: Date) => formatDate(d, {day: 'numeric', month: 'short', year: 'numeric'});
 const NO_HITS: Hit[] = [];
 const NO_IDS: ReadonlySet<string> = new Set();
 
@@ -144,6 +149,29 @@ export function useChatSearch({
     jump.current(current, hitsRef.current.find(h => h.id === current)?.createdAt);
   }, [current, loading]);
 
+  // Going to a date. The note under the bar says when that day has no messages.
+  const [dateNote, setDateNote] = useState<string | null>(null);
+  const [dating, setDating] = useState(false);
+  const dateSeq = useRef(0);
+  const goToDate = useCallback(
+    async (picked: Date) => {
+      const day = new Date(picked.getFullYear(), picked.getMonth(), picked.getDate());
+      const seq = ++dateSeq.current;
+      setDateNote(null);
+      setDating(true);
+      const hit = await messenger.loadDay(id, +day);
+      if (seq !== dateSeq.current) return; // closed, another chat or another date meanwhile
+      setDating(false);
+      if (!hit) return setDateNote(t('search.date.failed'));
+      if (hit === 'none') return setDateNote(t('search.date.none', {date: fullDate(day)}));
+      const at = new Date(hit.createdAt);
+      if (at.toDateString() !== day.toDateString())
+        setDateNote(t('search.date.next', {date: fullDate(day), next: fullDate(at)}));
+      setTimeout(() => seq === dateSeq.current && jump.current(hit.id, hit.createdAt), SHOW_WAIT);
+    },
+    [messenger, id],
+  );
+
   const step = useCallback(
     (to: 'older' | 'newer') => {
       if (index < 0) return;
@@ -161,6 +189,9 @@ export function useChatSearch({
     setServer(null);
     setFailed(null);
     setCurrent(null);
+    dateSeq.current++;
+    setDateNote(null);
+    setDating(false);
   }, []);
   // Another chat: the search closes. Android's Back closes it first.
   useEffect(close, [id, close]);
@@ -190,6 +221,9 @@ export function useChatSearch({
     index,
     total: ids.length,
     step,
+    goToDate,
+    dateNote,
+    dating,
     // Waiting for the panel, with nothing found on the phone yet.
     searching: !!query && online && !answered && failed !== query,
     // Only this phone's messages are searched: offline, or the panel didn't answer.
