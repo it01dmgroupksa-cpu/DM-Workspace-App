@@ -60,6 +60,7 @@ import {ActionBar} from '../components/ActionBar';
 import {RequestsBar} from '../components/RequestsBar';
 import {NewTicketSheet, TicketsSheet} from '../components/TicketSheets';
 import {NewStatementSheet, StatementsSheet} from '../components/StatementSheets';
+import {FormsSheet, NewFormSheet} from '../components/DmFormSheets';
 import {GeneralRequestSheet} from '../components/GeneralRequestSheet';
 import {TapLogs} from '../components/TapLogs';
 import {
@@ -139,6 +140,8 @@ export function ChatScreen({
   const [ticketSheet, setTicketSheet] = useState<'new' | 'list' | null>(null);
   const soaChat = !!messenger.state.statements && messenger.state.statements.conversationId === id && !c?.left;
   const [soaSheet, setSoaSheet] = useState<'new' | 'list' | null>(null);
+  const formsChat = !!messenger.state.dmForms && messenger.state.dmForms.conversationId === id && !c?.left;
+  const [formSheet, setFormSheet] = useState<'new' | 'list' | null>(null);
   const clearSelection = useCallback(() => {
     setChosen(NONE);
     setStrip(false);
@@ -1123,6 +1126,9 @@ export function ChatScreen({
           {soaChat ? (
             <RequestsBar labels={['soa.new', 'soa.mine']} onNew={() => setSoaSheet('new')} onHistory={async () => setSoaSheet('list')} />
           ) : null}
+          {formsChat ? (
+            <RequestsBar labels={['df.new', 'df.mine']} onNew={() => setFormSheet('new')} onHistory={async () => setFormSheet('list')} />
+          ) : null}
           {c.buttons?.length ? (
             <ActionBar
               conv={c}
@@ -1234,6 +1240,8 @@ export function ChatScreen({
             <GeneralRequestSheet config={requestsConfig} open={requestOpen} onClose={() => setRequestOpen(false)} />
           ) : null}
           {tickets && ticketsConfig && ticketSheet === 'new' ? <NewTicketSheet config={ticketsConfig} onClose={() => setTicketSheet(null)} /> : null}
+          {formsChat && formSheet === 'new' ? <NewFormSheet onClose={() => setFormSheet(null)} /> : null}
+          {formsChat && formSheet === 'list' ? <FormsSheet onClose={() => setFormSheet(null)} /> : null}
           {soaChat && soaSheet === 'new' ? <NewStatementSheet onClose={() => setSoaSheet(null)} /> : null}
           {soaChat && soaSheet === 'list' ? <StatementsSheet onClose={() => setSoaSheet(null)} /> : null}
           {tickets && ticketSheet === 'list' ? <TicketsSheet me={messenger.state.me?.user ?? ''} onClose={() => setTicketSheet(null)} /> : null}

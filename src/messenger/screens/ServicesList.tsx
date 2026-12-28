@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
 import {ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
-import {ASSISTANT, BRAND, REQUESTS_BOT, STATEMENTS_BOT, TICKETS_BOT} from '../config';
+import {ASSISTANT, BRAND, FORMS_BOT, REQUESTS_BOT, STATEMENTS_BOT, TICKETS_BOT} from '../config';
 import {personOf} from '../format';
 import {t} from '../i18n';
 import {serviceChats} from '../services';
@@ -11,6 +11,7 @@ import {Avatar} from '../components/Avatar';
 import {GeneralRequestSheet} from '../components/GeneralRequestSheet';
 import {NewTicketSheet, TicketsSheet} from '../components/TicketSheets';
 import {NewStatementSheet, StatementsSheet} from '../components/StatementSheets';
+import {FormsSheet, NewFormSheet} from '../components/DmFormSheets';
 
 // The Services tab: a card for each bot this person has a chat with. General requests starts a request or
 // shows the latest ones straight from here; the others open their chat. The chats stay in Chats as well.
@@ -28,6 +29,8 @@ export function ServicesList({
   const [ticketSheet, setTicketSheet] = useState<'new' | 'list' | null>(null);
   const statementsConfig = messenger.state.statements;
   const [soaSheet, setSoaSheet] = useState<'new' | 'list' | null>(null);
+  const formsConfig = messenger.state.dmForms;
+  const [formSheet, setFormSheet] = useState<'new' | 'list' | null>(null);
   const chats = serviceChats(messenger.convs.values(), messenger.state.bots);
 
   // The panel posts the newest requests into the bot's chat, which then opens on them.
@@ -50,6 +53,8 @@ export function ServicesList({
       ? t('tk.bot.role')
       : c.peer === STATEMENTS_BOT
       ? t('soa.bot.role')
+      : c.peer === FORMS_BOT
+      ? t('df.bot.role')
       : c.peer === ASSISTANT
       ? t('services.assistant.about')
       : personOf(messenger.people, c.peer!).designation || '';
@@ -62,6 +67,7 @@ export function ServicesList({
           const requests = !!config && c.id === config.conversationId;
           const tickets = !!ticketsConfig && c.id === ticketsConfig.conversationId;
           const soa = !!statementsConfig && c.id === statementsConfig.conversationId;
+          const forms = !!formsConfig && c.id === formsConfig.conversationId;
           return (
             <View key={c.id} style={styles.card}>
               <Pressable
@@ -114,6 +120,17 @@ export function ServicesList({
                       <Text style={styles.label}>{t('soa.mine')}</Text>
                     </Pressable>
                   </>
+                ) : forms ? (
+                  <>
+                    <Pressable style={[styles.btn, styles.main]} onPress={() => setFormSheet('new')} accessibilityRole="button">
+                      <Ionicons name="add-circle-outline" size={20} color="#fff" />
+                      <Text style={[styles.label, styles.mainLabel]}>{t('df.new')}</Text>
+                    </Pressable>
+                    <Pressable style={styles.btn} onPress={() => setFormSheet('list')} accessibilityRole="button">
+                      <Ionicons name="time-outline" size={20} color={BRAND.accent} />
+                      <Text style={styles.label}>{t('df.mine')}</Text>
+                    </Pressable>
+                  </>
                 ) : (
                   <Pressable style={styles.btn} onPress={() => onOpen(c.id)} accessibilityRole="button">
                     <Text style={styles.label}>{t('services.open')}</Text>
@@ -126,6 +143,8 @@ export function ServicesList({
         {!chats.length ? <Text style={styles.empty}>{t('services.none')}</Text> : null}
       </ScrollView>
       {config ? <GeneralRequestSheet config={config} open={requestOpen} onClose={() => setRequestOpen(false)} /> : null}
+      {formsConfig && formSheet === 'new' ? <NewFormSheet onClose={() => setFormSheet(null)} /> : null}
+      {formsConfig && formSheet === 'list' ? <FormsSheet onClose={() => setFormSheet(null)} /> : null}
       {statementsConfig && soaSheet === 'new' ? <NewStatementSheet onClose={() => setSoaSheet(null)} /> : null}
       {statementsConfig && soaSheet === 'list' ? <StatementsSheet onClose={() => setSoaSheet(null)} /> : null}
       {ticketsConfig && ticketSheet === 'new' ? <NewTicketSheet config={ticketsConfig} onClose={() => setTicketSheet(null)} /> : null}
