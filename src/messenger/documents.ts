@@ -34,7 +34,8 @@ export type DocumentApproval = {
     | 'Material Request'
     | 'DM Letters'
     | 'DM Official Memo'
-    | 'Salary Change';
+    | 'Salary Change'
+    | 'Leave Application';
   name: string;
   state: string;
   // ERP's last change (Riyadh time): when a card's step started, if its history doesn't say.
@@ -111,14 +112,16 @@ export const isDocumentApproval = (a: unknown): a is DocumentApproval =>
 
 const T = {
   en: {
-    titles: {'Sales Order': 'Sales order', Quotation: 'Quotation', 'Purchase Order': 'Purchase order', 'Vehicle Expense Request': 'Vehicle expense', 'Materials Service General Request Form': 'Vehicle request', 'Credit Note Request - Sales Return': 'Credit note request', 'Material Request': 'Material request', 'DM Letters': 'Letter', 'DM Official Memo': 'Official memo', 'Salary Change': 'Salary change'} as Record<string, string>,
+    titles: {'Sales Order': 'Sales order', Quotation: 'Quotation', 'Purchase Order': 'Purchase order', 'Vehicle Expense Request': 'Vehicle expense', 'Materials Service General Request Form': 'Vehicle request', 'Credit Note Request - Sales Return': 'Credit note request', 'Material Request': 'Material request', 'DM Letters': 'Letter', 'DM Official Memo': 'Official memo', 'Salary Change': 'Salary change', 'Leave Application': 'Leave request'} as Record<string, string>,
     // A letter, memo or salary change names its own rows.
     requestLabels: {
       'DM Letters': {type: 'Company', subject: 'Subject', reasons: 'Why', reference: 'Asked by', noAmount: true},
       'DM Official Memo': {type: 'Kind', subject: 'Subject', reasons: 'Category', reference: 'To', noAmount: true},
       'Salary Change': {type: 'Change', subject: 'Employee', reasons: 'Why', reference: 'Salary'},
+      'Leave Application': {type: 'Leave', subject: 'Employee', reasons: 'Why', reference: 'Days', noAmount: true},
     } as Record<string, RequestLabels>,
     newSalary: 'New salary',
+    attachment: 'Attachment',
     generalRequest: 'General request',
     states: {
       'Pending Check': 'Waiting for the check',
@@ -207,13 +210,15 @@ const T = {
     otherReason: 'Other…',
   },
   ar: {
-    titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة', 'Materials Service General Request Form': 'طلب مركبة', 'Credit Note Request - Sales Return': 'طلب إشعار دائن', 'Material Request': 'طلب مواد', 'DM Letters': 'خطاب', 'DM Official Memo': 'تعميم رسمي', 'Salary Change': 'تعديل راتب'} as Record<string, string>,
+    titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة', 'Materials Service General Request Form': 'طلب مركبة', 'Credit Note Request - Sales Return': 'طلب إشعار دائن', 'Material Request': 'طلب مواد', 'DM Letters': 'خطاب', 'DM Official Memo': 'تعميم رسمي', 'Salary Change': 'تعديل راتب', 'Leave Application': 'طلب إجازة'} as Record<string, string>,
     requestLabels: {
       'DM Letters': {type: 'الشركة', subject: 'الموضوع', reasons: 'السبب', reference: 'بطلب من', noAmount: true},
       'DM Official Memo': {type: 'النوع', subject: 'الموضوع', reasons: 'الفئة', reference: 'إلى', noAmount: true},
       'Salary Change': {type: 'التعديل', subject: 'الموظف', reasons: 'السبب', reference: 'الراتب'},
+      'Leave Application': {type: 'الإجازة', subject: 'الموظف', reasons: 'السبب', reference: 'الأيام', noAmount: true},
     } as Record<string, RequestLabels>,
     newSalary: 'الراتب الجديد',
+    attachment: 'المرفق',
     generalRequest: 'طلب عام',
     states: {
       'Pending Check': 'بانتظار التدقيق',
