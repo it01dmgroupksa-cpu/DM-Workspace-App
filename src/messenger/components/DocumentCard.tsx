@@ -181,16 +181,20 @@ function OpenDocumentCard({
     }
   }
   async function openPopup(kind: DocPopup) {
-    if (kind !== 'pdf') return setPopup(kind);
+    // A receipt that is a PDF (a medical report with a leave) opens in the same viewer.
+    const file = a.vehicle?.receipt || a.request?.attachment || '';
+    const attached = kind === 'receipt' && /\.pdf$/i.test(file);
+    if (kind !== 'pdf' && !attached) return setPopup(kind);
+    const url = attached ? receiptUrl(file) : docPdfUrl(a);
     if (pdfBusy) return;
     setPdfBusy(true);
     try {
       // ERP now and then fails to make the PDF (it fetches the letterhead images over the network):
       // up to 3 tries before saying it couldn't.
-      let page = await loadErpPdfViewer(docPdfUrl(a), a.name, lang);
+      let page = await loadErpPdfViewer(url, a.name, lang);
       for (let i = 1; i < 3 && !page; i++) {
         await new Promise(r => setTimeout(r, 800 * i));
-        page = await loadErpPdfViewer(docPdfUrl(a), a.name, lang);
+        page = await loadErpPdfViewer(url, a.name, lang);
       }
       if (!page) {
         logError('pdf', 'PDF could not open after 3 tries', {doctype: a.doctype, name: a.name});
@@ -249,7 +253,7 @@ function OpenDocumentCard({
             {kind === 'pdf' && pdfBusy ? (
               <ActivityIndicator size="small" color={BRAND.accent} />
             ) : (
-              <Text style={styles.chipText}>{t.popups[kind]}</Text>
+              <Text style={styles.chipText}>{kind === 'receipt' && a.doctype === 'Leave Application' ? t.attachment : t.popups[kind]}</Text>
             )}
           </Pressable>
         ))}

@@ -34,4 +34,6 @@ export const REQUESTS_BOT = 'durar-requests';
 export const TICKETS_BOT = 'durar-it-support';
 // The Statements bot (statements.ts).
 export const STATEMENTS_BOT = 'durar-statements';
+// The DM Forms bot (dmForms.ts).
+export const FORMS_BOT = 'durar-dm-forms';
 export const RING_SECONDS = 45;
