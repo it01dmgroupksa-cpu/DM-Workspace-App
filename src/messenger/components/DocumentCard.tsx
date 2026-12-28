@@ -244,8 +244,11 @@ export function DocumentCard({m, onForward}: {m: Message; onForward?: (m: Messag
             {pdfPage ? <Pdf page={pdfPage} /> : null}
           </SafeAreaView>
         ) : (
-          <Pressable style={styles.backdrop} onPress={() => setPopup(null)}>
-            <Pressable style={styles.sheet} onPress={() => {}}>
+          <View style={styles.backdrop}>
+            {/* Tap outside closes. It sits behind the sheet, not around it: a Pressable around the
+                ScrollView sometimes kept the finger, so long popups (Cost calculator) didn't scroll. */}
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setPopup(null)} />
+            <View style={styles.sheet}>
               <View style={styles.sheetHead}>
                 <Text style={[styles.sheetTitle, dir]}>{popup ? `${t.popups[popup]} · ${a.name}` : ''}</Text>
                 <Pressable onPress={() => setPopup(null)} accessibilityLabel={t.close} hitSlop={10}>
@@ -253,8 +256,8 @@ export function DocumentCard({m, onForward}: {m: Message; onForward?: (m: Messag
                 </Pressable>
               </View>
               <ScrollView contentContainerStyle={styles.sheetBody}>{popup ? <PopupBody kind={popup} a={a} lang={lang} /> : null}</ScrollView>
-            </Pressable>
-          </Pressable>
+            </View>
+          </View>
         )}
       </Modal>
     </View>
