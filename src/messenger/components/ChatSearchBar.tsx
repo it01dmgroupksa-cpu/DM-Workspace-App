@@ -1,6 +1,16 @@
 import React, {useEffect, useState} from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {
+  ActivityIndicator,
+  Keyboard,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
+import DateTimePickerModal from 'react-native-modal-datetime-picker';
 import {BRAND} from '../config';
 import type {ChatSearch} from '../chatSearch';
 import {counter} from '../search';
@@ -10,9 +20,13 @@ import {fieldAlign, t} from '../i18n';
 export const SEARCH_WAIT = 300;
 
 // The chat's header while searching it, as in WhatsApp: the words, "3 of 17", ▲ (an older
-// match), ▼ (a newer one) and ✕. It searches as you type; Enter isn't needed.
+// match), ▼ (a newer one) and ✕. It searches as you type; Enter isn't needed. The calendar
+// goes to a date in the chat.
 export function ChatSearchBar({search}: {search: ChatSearch}) {
   const [text, setText] = useState(search.typed);
+  const [picking, setPicking] = useState(false);
+  // The day picked last: the calendar opens there again.
+  const [day, setDay] = useState<Date | null>(null);
   const {setQuery} = search;
   useEffect(() => {
     const timer = setTimeout(() => setQuery(text.trim()), SEARCH_WAIT);
@@ -49,6 +63,20 @@ export function ChatSearchBar({search}: {search: ChatSearch}) {
           )
         ) : null}
         <Pressable
+          onPress={() => {
+            Keyboard.dismiss();
+            setPicking(true);
+          }}
+          disabled={search.dating}
+          style={styles.btn}
+          accessibilityLabel={t('search.date')}>
+          {search.dating ? (
+            <ActivityIndicator size="small" color="#c7d2e0" />
+          ) : (
+            <Ionicons name="calendar-outline" size={21} color="#fff" />
+          )}
+        </Pressable>
+        <Pressable
           onPress={() => search.step('older')}
           disabled={!canOlder}
           style={styles.btn}
@@ -65,6 +93,31 @@ export function ChatSearchBar({search}: {search: ChatSearch}) {
           <Ionicons name="chevron-down" size={22} color={canNewer ? '#fff' : DIM} />
         </Pressable>
       </View>
+      {picking ? (
+        <DateTimePickerModal
+          isVisible
+          mode="date"
+          display={Platform.OS === 'ios' ? 'inline' : 'default'}
+          date={day || new Date()}
+          maximumDate={new Date()}
+          isDarkModeEnabled={false}
+          themeVariant="light"
+          confirmTextIOS={t('search.date.go')}
+          cancelTextIOS={t('cancel')}
+          onConfirm={picked => {
+            setPicking(false);
+            setDay(picked);
+            search.goToDate(picked);
+          }}
+          onCancel={() => setPicking(false)}
+        />
+      ) : null}
+      {search.dateNote ? (
+        <View style={styles.note} accessibilityLiveRegion="polite">
+          <Ionicons name="calendar-outline" size={14} color={BRAND.sub} />
+          <Text style={styles.noteText}>{search.dateNote}</Text>
+        </View>
+      ) : null}
       {search.phoneOnly ? (
         <View style={styles.note}>
           <Ionicons name="phone-portrait-outline" size={14} color={BRAND.sub} />

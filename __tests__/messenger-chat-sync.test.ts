@@ -201,6 +201,45 @@ describe('opening a chat', () => {
     m.stop();
   });
 
+  it('goes to a date: asks from just before midnight, then for the page before it', async () => {
+    const m = await open();
+    await m.loadMessages('c1'); // a5 a6 a7
+    mockRelay.mockClear();
+    const hit = await m.loadDay('c1', Date.parse(at(3)));
+    expect(hit).toMatchObject({id: 'a3'}); // sent at that very moment: included
+    const lists = calls('messages.list');
+    expect(lists[0].after.at).toBe(new Date(Date.parse(at(3)) - 1).toISOString());
+    expect(lists[1].before).toMatchObject({id: 'a3'});
+    expect(m.thread('c1').list.map(x => x.id)).toEqual(['a1', 'a2', 'a3', 'a4', 'a5']);
+    expect(m.thread('c1').newer).toBe(true);
+    m.stop();
+  });
+
+  it('goes to a loaded date without the panel, and not from the first message loaded', async () => {
+    const m = await open();
+    await m.loadMessages('c1'); // a5 a6 a7
+    mockRelay.mockClear();
+    mockRelay.mockImplementation(async () => {
+      throw offline();
+    });
+    expect(await m.loadDay('c1', Date.parse(at(6)))).toMatchObject({id: 'a6'});
+    expect(await m.loadDay('c1', Date.parse(at(8)))).toBe('none');
+    expect(calls('messages.list')).toEqual([]);
+    // a5 is the first one loaded: earlier ones of that day may exist, and the panel is away.
+    expect(await m.loadDay('c1', Date.parse(at(5)))).toBeNull();
+    expect(m.thread('c1').list.map(x => x.id)).toEqual(['a5', 'a6', 'a7']);
+    m.stop();
+  });
+
+  it('keeps the chat as it is when nothing was sent since that date', async () => {
+    const m = await open();
+    await m.loadMessages('c1');
+    m.thread('c1').stale = true; // the phone's copy may miss newer ones: the panel is asked
+    expect(await m.loadDay('c1', Date.parse(at(30)))).toBe('none');
+    expect(m.thread('c1').list.map(x => x.id)).toEqual(['a5', 'a6', 'a7']);
+    m.stop();
+  });
+
   it('remembers where I read up to, for the next "unread" line', async () => {
     chats = [conv('c1', {last: {id: 'a7', sender: OMAR, kind: 'text', at: at(7)}, unread: 2})];
     const m = await open();

@@ -51,6 +51,7 @@ const mockMessenger: any = {
   setActive: jest.fn(),
   leave: jest.fn(),
   loadMessages: jest.fn(async () => true),
+  loadDay: jest.fn(async (_id: string, _from: number) => null as any),
   refreshPresence: jest.fn(),
   setNearBottom: jest.fn(),
   markRead: jest.fn(),
@@ -79,10 +80,12 @@ jest.mock('../src/messenger/components/ReportModal', () => ({ReportModal: () => 
 jest.mock('../src/messenger/components/ReactionsSheet', () => ({ReactionsSheet: () => null}));
 jest.mock('../src/messenger/components/EmojiPicker', () => ({EmojiPicker: () => null}));
 jest.mock('../src/messenger/components/Picker', () => ({Picker: () => null}));
+jest.mock('react-native-modal-datetime-picker', () => ({__esModule: true, default: () => null}));
 
 import {ChatScreen} from '../src/messenger/screens/ChatScreen';
 import {relay} from '../src/messenger/api';
 import {hitStyle} from '../src/messenger/components/Highlight';
+import DateTimePickerModal from 'react-native-modal-datetime-picker';
 
 const navigation: any = {
   navigate: jest.fn(),
@@ -152,6 +155,49 @@ const marks = (id: string) =>
       return `${[t.props.children].flat().join('')}${style.fontWeight === '700' ? ' (bold)' : ''}`;
     });
 const finds = () => (relay as jest.Mock).mock.calls.filter(c => c[0] === 'messages.find');
+
+describe('going to a date', () => {
+  // The calendar in the search bar, then a day chosen in it (with a time of day, as phones give).
+  const pick = async (day: Date) => {
+    await press(label('Go to a date'));
+    const picker = r.root.findByType(DateTimePickerModal as any);
+    expect(+picker.props.maximumDate).toBeLessThanOrEqual(Date.now());
+    await act(async () => picker.props.onConfirm(day));
+    await act(() => new Promise(done => setTimeout(done, 100)));
+  };
+  it('opens the calendar, asks from midnight of that day and marks the message it goes to', async () => {
+    mockMessenger.loadDay.mockImplementation(async () => mockThread.list[1]);
+    await press(label('Search this chat'));
+    await pick(new Date(2026, 11, 1, 17, 45));
+    expect(mockMessenger.loadDay).toHaveBeenCalledWith('d1', +new Date(2026, 11, 1));
+    expect(r.root.findAllByType(DateTimePickerModal as any)).toHaveLength(0);
+    expect(bubble('m2').props.highlight).toBe(true);
+    expect(mockMessenger.loadMessages).not.toHaveBeenCalledWith('d1', expect.objectContaining({around: 'm2'}));
+    expect(texts().join('|')).not.toContain('No messages');
+  });
+  it('says so when the day has no messages, when nothing came after it, and when offline', async () => {
+    await press(label('Search this chat'));
+    mockMessenger.loadDay.mockImplementation(async () => mockThread.list[0]);
+    await pick(new Date(2026, 10, 20));
+    expect(texts().join('|')).toMatch(/No messages on .*20.*Showing /);
+    mockMessenger.loadDay.mockImplementation(async () => 'none');
+    await pick(new Date(2026, 11, 20));
+    expect(texts().join('|')).toContain('No messages on or after');
+    mockMessenger.loadDay.mockImplementation(async () => null);
+    await pick(new Date(2026, 11, 1));
+    expect(texts().join('|')).toContain("Couldn't open that date");
+  });
+  it('does nothing once the search is closed', async () => {
+    let answer: (m: any) => void = () => {};
+    mockMessenger.loadDay.mockImplementation(() => new Promise(done => (answer = done)));
+    await press(label('Search this chat'));
+    await pick(new Date(2026, 11, 1));
+    await press(label('Close search'));
+    await act(async () => answer(mockThread.list[1]));
+    await act(() => new Promise(done => setTimeout(done, 100)));
+    expect(bubble('m2').props.highlight).toBeFalsy();
+  });
+});
 
 describe('searching a chat', () => {
   it('searches as you type, goes to the newest match and marks the words in the bubbles', async () => {
