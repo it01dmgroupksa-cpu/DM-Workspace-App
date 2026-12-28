@@ -199,6 +199,8 @@ const T = {
     confirm: (name: string) => `Approve ${name}?`, confirmBody: 'ERP records the approval under your name.',
     notDone: 'Not done', tryAgain: 'Try again.',
     pdfFailed: "The PDF didn't open. Try again.",
+    tapToOpen: 'Tap to open the card',
+    fold: 'Fold the card',
   },
   ar: {
     titles: {'Sales Order': 'أمر بيع', Quotation: 'عرض سعر', 'Purchase Order': 'أمر شراء', 'Vehicle Expense Request': 'مصروف مركبة', 'Materials Service General Request Form': 'طلب مركبة', 'Credit Note Request - Sales Return': 'طلب إشعار دائن', 'Material Request': 'طلب مواد', 'DM Letters': 'خطاب', 'DM Official Memo': 'تعميم رسمي', 'Salary Change': 'تعديل راتب', 'Leave Application': 'طلب إجازة'} as Record<string, string>,
@@ -289,6 +291,8 @@ const T = {
     confirm: (name: string) => `الموافقة على ${name}؟`, confirmBody: 'يسجّل ERP الموافقة باسمك.',
     notDone: 'لم يتم', tryAgain: 'حاول مرة أخرى.',
     pdfFailed: 'لم يُفتح ملف PDF. حاول مرة أخرى.',
+    tapToOpen: 'اضغط لفتح البطاقة',
+    fold: 'طي البطاقة',
   },
 };
 export const documentText = (lang: Lang = 'en') => T[lang];

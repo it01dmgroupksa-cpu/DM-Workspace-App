@@ -168,6 +168,9 @@ export async function loadErpPdfViewer(url: string, name: string, lang: 'en' | '
 }
 
 
+// Removes the viewer's PDF when its viewer closes.
+export const dropErpPdf = () => RNBlobUtil.fs.unlink(DOC_DIR).catch(() => {});
+
 // The viewer page with the PDF handed over: its fetch of a Messenger file answers with these bytes
 // (no X-Durar-Can-Print header, so no Print button, as in any phone WebView). '' if the page isn't
 // the viewer (no <head>) or the PDF isn't base64.
