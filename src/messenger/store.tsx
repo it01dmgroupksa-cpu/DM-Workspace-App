@@ -1582,6 +1582,9 @@ export function createMessenger(me: string, render: () => void) {
       });
       mergePeople(result.people);
       if (result.conversation) mergeConv(result.conversation);
+      // Nothing was sent after that moment: what is loaded stays, not an empty chat.
+      if (typeof mode === 'object' && 'after' in mode && !result.messages.length && th.list.length)
+        return true;
       if (fromPhone) {
         result.messages.forEach(upsert);
         // The phone may hold older chunks than its window: scrolling back reaches them.
@@ -1627,6 +1630,27 @@ export function createMessenger(me: string, render: () => void) {
   // page that starts right after the read position, then one page before it to read into.
   async function loadUnread(id: string, readAt: string) {
     if (await loadMessages(id, {after: readAt})) await loadMessages(id, 'older');
+  }
+  // "Go to a date": the first message from a moment (a day's midnight) on, with the history
+  // around it loaded. 'none': nothing was sent since; null: it couldn't be loaded (offline).
+  // What is loaded is enough when it reaches back past that moment, so it also works offline.
+  async function loadDay(id: string, from: number): Promise<Message | 'none' | null> {
+    const settled = () => thread(id).list.filter(m => !m.pending && !m.failed);
+    const first = () => settled().find(m => +new Date(m.createdAt) >= from);
+    const th = thread(id);
+    const start = settled()[0];
+    if (start && (!th.more || +new Date(start.createdAt) < from)) {
+      const hit = first();
+      if (hit) return hit;
+      if (!th.newer && !th.stale) return 'none';
+    }
+    // A page may be loading (scrolling): this waits for it.
+    for (let i = 0; th.loading && i < 50; i++) await new Promise(done => setTimeout(done, 100));
+    if (!(await loadMessages(id, {after: new Date(from - 1).toISOString()}))) return null;
+    const hit = first();
+    if (!hit) return 'none';
+    await loadMessages(id, 'older'); // what came just before it, to read up into
+    return hit;
   }
   // Puts a page fresh from the server into the loaded thread by id: changed messages are
   // replaced, new ones added, and loaded ones strictly inside the page's time range that the
@@ -2736,6 +2760,7 @@ export function createMessenger(me: string, render: () => void) {
     loadDirectory,
     loadMessages,
     loadUnread,
+    loadDay,
     // Whether the open chat could need a fresh look at names (see people above).
     peopleVersion: () => peopleVersion,
     blockedCount: () => blocked.size,

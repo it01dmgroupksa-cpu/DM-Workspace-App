@@ -1254,6 +1254,14 @@ const S = {
   'search.close': ['Close search', 'إغلاق البحث'],
   'search.older': ['Older match', 'النتيجة الأقدم'],
   'search.newer': ['Newer match', 'النتيجة الأحدث'],
+  'search.date': ['Go to a date', 'الانتقال إلى تاريخ'],
+  'search.date.go': ['Go to date', 'انتقال'],
+  'search.date.none': ['No messages on or after {date}.', 'لا توجد رسائل في {date} أو بعده.'],
+  'search.date.next': ['No messages on {date}. Showing {next}.', 'لا توجد رسائل في {date}. تُعرض رسائل {next}.'],
+  'search.date.failed': [
+    "Couldn't open that date. Check your connection and try again.",
+    'تعذر فتح هذا التاريخ. تحقق من الاتصال وحاول مرة أخرى.',
+  ],
   'search.no.results': ['No results', 'لا توجد نتائج'],
 
   // ---- the photo and file viewer (MediaViewer) ----
