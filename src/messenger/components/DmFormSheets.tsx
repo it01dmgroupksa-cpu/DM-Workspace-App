@@ -114,8 +114,10 @@ function OneForm({form, onClose, onBack}: {form: DmForm; onClose: () => void; on
     setProblem('');
   };
 
-  // The line ERP works out (a leave's days and balance). Typing a reason doesn't ask again.
+  // The line ERP works out (a leave's days and balance), shown right under the choices and dates it is about. Typing a reason doesn't ask again.
   const facts = JSON.stringify(form.fields.filter(f => ['choice', 'date', 'check'].includes(f.type)).map(f => values[f.key] ?? ''));
+  const shown = form.fields.filter(f => fieldShown(f, values));
+  const at = shown.reduce((n, f, i) => (['choice', 'date', 'check'].includes(f.type) ? i + 1 : n), 0);
   const latest = useRef(values);
   latest.current = values;
   useEffect(() => {
@@ -257,28 +259,27 @@ function OneForm({form, onClose, onBack}: {form: DmForm; onClose: () => void; on
         </>
       }>
       {word(form, 'hint') ? <Text style={[styles.small, own.top]}>{word(form, 'hint')}</Text> : null}
-      {form.fields
-        .filter(f => fieldShown(f, values))
-        .map(f =>
-          f.type === 'check' ? (
-            <Pressable
-              key={f.key}
-              style={own.check}
-              onPress={() => set(f.key, values[f.key] ? 0 : 1)}
-              accessibilityRole="checkbox"
-              accessibilityState={{checked: !!values[f.key]}}>
-              <Ionicons name={values[f.key] ? 'checkbox' : 'square-outline'} size={24} color={values[f.key] ? BRAND.accent : BRAND.muted} />
-              <Text style={[styles.value, own.grow]}>{word(f, 'label')}</Text>
-            </Pressable>
-          ) : (
-            <View key={f.key}>
-              <Text style={styles.label}>{f.required ? word(f, 'label') : t('df.optional', {field: word(f, 'label')})}</Text>
-              {input(f)}
-              {word(f, 'help') ? <Text style={[styles.small, own.help]}>{word(f, 'help')}</Text> : null}
-            </View>
-          ),
-        )}
-      {line ? <Text style={[own.line, line.ok ? own.ok : own.bad]}>{line.text}</Text> : null}
+      {[...shown.slice(0, at), null, ...shown.slice(at)].map(f =>
+        !f ? (
+          line && <Text key="line" style={[own.line, line.ok ? own.ok : own.bad]}>{line.text}</Text>
+        ) : f.type === 'check' ? (
+          <Pressable
+            key={f.key}
+            style={own.check}
+            onPress={() => set(f.key, values[f.key] ? 0 : 1)}
+            accessibilityRole="checkbox"
+            accessibilityState={{checked: !!values[f.key]}}>
+            <Ionicons name={values[f.key] ? 'checkbox' : 'square-outline'} size={24} color={values[f.key] ? BRAND.accent : BRAND.muted} />
+            <Text style={[styles.value, own.grow]}>{word(f, 'label')}</Text>
+          </Pressable>
+        ) : (
+          <View key={f.key}>
+            <Text style={styles.label}>{f.required ? word(f, 'label') : t('df.optional', {field: word(f, 'label')})}</Text>
+            {input(f)}
+            {word(f, 'help') ? <Text style={[styles.small, own.help]}>{word(f, 'help')}</Text> : null}
+          </View>
+        ),
+      )}
     </Sheet>
   );
 }
