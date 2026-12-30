@@ -1337,7 +1337,11 @@ export function dropFile(item: OutItem) {
 
 // Worth retrying by itself: no network, a timeout, the server busy or restarting.
 // Not worth it: the server refused this message (too long, not a member, too big).
+// The panel failing on its side (a 5xx) reaches the app through the ERP relay as this message (status 417).
+export const relayedServerError = (error: any) =>
+  /^The ERPNext operation could not be completed\.?$/.test(String(error?.message || '').trim());
 export function transient(error: any) {
+  if (relayedServerError(error)) return true;
   const status = Number(error?.status ?? 0);
   if (status === 0 || status === 408 || status === 429 || status >= 500)
     return true;

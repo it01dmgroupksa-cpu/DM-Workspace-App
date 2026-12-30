@@ -25,8 +25,7 @@ import {
   getDeliveryStops,
   updateDeliveryTripStatus,
   updateCustomDeliveredTime,
-  uploadImageToImgur,
-  updateSignedDeliveryNotes,
+  attachSignedDeliveryNotes,
 } from '../../api';
 import moment from 'moment';
 
@@ -155,13 +154,7 @@ const DeliveryTrip = () => {
       setIsUploading(true);
 
       if (status === 'Delivered') {
-        const uploadedImageUrls = await Promise.all(
-          capturedImages.map(image =>
-            uploadImageToImgur(image.base64, image.fileName),
-          ),
-        );
-
-        await updateSignedDeliveryNotes(selectedTrip.name, uploadedImageUrls);
+        await attachSignedDeliveryNotes(selectedTrip.name, capturedImages);
         const currentTime = moment().format('YYYY-MM-DD HH:mm:ss');
         await updateCustomDeliveredTime(selectedTrip.name, currentTime);
       }
