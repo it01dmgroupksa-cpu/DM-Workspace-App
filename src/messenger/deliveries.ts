@@ -4,6 +4,7 @@ import {AppState} from 'react-native';
 import RNBlobUtil from 'react-native-blob-util';
 import * as Location from 'expo-location';
 import {ERP_ORIGIN} from './config';
+import {relay} from './api';
 import {currentSession, erpCall} from './session';
 import {logError} from './errorLog';
 
@@ -18,9 +19,13 @@ import {logError} from './errorLog';
 
 export const STEPS = ['Warehouse In', 'Warehouse Out', 'Site In', 'Site Out'] as const;
 export type Step = (typeof STEPS)[number];
-export type ProofKind = 'Signed delivery note' | 'Delivered photo' | 'Loaded photo' | 'Unloaded photo';
+// Every trip step is saved with its own photo (2026-12-30); a step recorded by an older app has none.
+export type StepPhoto = `${Step} photo`;
+export const stepPhoto = (step: Step): StepPhoto => `${step} photo`;
+export type ProofKind = 'Signed delivery note' | 'Delivered photo' | 'Loaded photo' | 'Unloaded photo' | StepPhoto;
 // A photo's short name, in its file name and its queue id.
-const PROOF_SLUG: Record<ProofKind, string> = {'Signed delivery note': 'signed', 'Delivered photo': 'delivered', 'Loaded photo': 'loaded', 'Unloaded photo': 'unloaded'};
+const PROOF_SLUG: Record<ProofKind, string> = {'Signed delivery note': 'signed', 'Delivered photo': 'delivered', 'Loaded photo': 'loaded', 'Unloaded photo': 'unloaded',
+  'Warehouse In photo': 'warehouse-in', 'Warehouse Out photo': 'warehouse-out', 'Site In photo': 'site-in', 'Site Out photo': 'site-out'};
 export type DeliveryState = 'Submitted' | 'On the way' | 'At site' | 'Delivered' | 'Cancelled';
 export type DeliveryCardData = {
   doctype: 'Delivery Note';
@@ -157,38 +162,48 @@ export function nextStep(done: Step[]): Step | null {
   return STEPS.find(s => !done.includes(s)) ?? null;
 }
 
-async function enqueue(job: Job) {
+// Jobs given together are kept together: one write puts them all on the phone.
+async function enqueue(...jobs: Job[]) {
   await load();
-  queue = [...(queue || []), job];
+  queue = [...(queue || []), ...jobs];
   await save();
   const r = await flushTaps();
-  return {sent: !(queue || []).some(t => t.clientId === job.clientId) && r.ok, refused: r.refused};
+  return {sent: !(queue || []).some(t => jobs.some(j => j.clientId === t.clientId)) && r.ok, refused: r.refused};
 }
 
-export async function tapStep(deliveryNote: string, step: Step) {
+export async function tapStep(deliveryNote: string, step: Step, base64: string) {
+  if (!base64) throw new Error('Take a photo to record this step.');
   const user = currentSession()?.user || 'phone';
   const at = new Date();
+  const path = await keepPhoto(at, base64);
   const place = await where();
-  const r = await enqueue({
+  const kind = stepPhoto(step);
+  const tap: QueuedTap = {
     clientId: `${deliveryNote}:${step}:${user}:${at.getTime()}`.slice(0, 140),
     deliveryNote,
     step,
     at: erpTime(at),
     ...(place || {}),
     tries: 0,
-  });
+  };
+  const r = await enqueue(tap, {type: 'photo', clientId: photoId(deliveryNote, kind, user, at), deliveryNote, kind, at: erpTime(at), lat: place?.lat, lng: place?.lng, path, tries: 0});
   return {place: !!place, ...r};
 }
 
 const PHOTO_DIR = `${RNBlobUtil.fs.dirs.DocumentDir}/delivery-photos`;
 // The photo is kept as a file on this phone until ERP has it.
+const photoId = (deliveryNote: string, kind: ProofKind, user: string, at: Date) => `${deliveryNote}:${PROOF_SLUG[kind]}:${user}:${at.getTime()}`.slice(0, 140);
+async function keepPhoto(at: Date, base64: string) {
+  await RNBlobUtil.fs.mkdir(PHOTO_DIR).catch(() => {}); // already there
+  const path = `${PHOTO_DIR}/${at.getTime()}.jpg`;
+  await RNBlobUtil.fs.writeFile(path, base64, 'base64');
+  return path;
+}
 export async function uploadProof(deliveryNote: string, kind: ProofKind, base64: string) {
   const user = currentSession()?.user || 'phone';
   const at = new Date();
-  const clientId = `${deliveryNote}:${PROOF_SLUG[kind]}:${user}:${at.getTime()}`.slice(0, 140);
-  await RNBlobUtil.fs.mkdir(PHOTO_DIR).catch(() => {});
-  const path = `${PHOTO_DIR}/${at.getTime()}.jpg`;
-  await RNBlobUtil.fs.writeFile(path, base64, 'base64');
+  const clientId = photoId(deliveryNote, kind, user, at);
+  const path = await keepPhoto(at, base64);
   const place = await where();
   return enqueue({type: 'photo', clientId, deliveryNote, kind, at: erpTime(at), lat: place?.lat, lng: place?.lng, path, tries: 0});
 }
@@ -308,10 +323,10 @@ const withSid = (url: string) => {
   return sid ? `${url}&sid=${encodeURIComponent(sid)}` : url;
 };
 // The delivery note's own print (DM-Delivery note: no prices), or an invoice's default print.
-export const deliveryPdfUrl = (name: string) =>
-  withSid(
-    `${ERP_ORIGIN}/api/method/frappe.utils.print_format.download_pdf?doctype=Delivery%20Note&name=${encodeURIComponent(name)}&format=${encodeURIComponent('DM-Delivery note')}&no_letterhead=0`,
-  );
+// The card's PDF, or one of its photos: the panel opens it for anyone in the group, since warehouse staff and
+// drivers have no access to Delivery Notes in ERP. The link is this person's, for 10 minutes.
+export const deliveryFileUrl = async (messageId: string, proof?: string) =>
+  (await relay<{url: string}>('deliveries.file', proof ? {messageId, proof} : {messageId})).url;
 export const invoicePdfUrl = (name: string) =>
   withSid(`${ERP_ORIGIN}/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Invoice&name=${encodeURIComponent(name)}&no_letterhead=0`);
 
