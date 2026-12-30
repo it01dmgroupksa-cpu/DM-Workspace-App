@@ -48,12 +48,14 @@ export function ActionBar({
   onTap,
   onUndo,
   onLogs,
+  onBiometric,
   onError,
 }: {
   conv: Conversation;
   onTap: (button: string) => Promise<{id: string; at: string}>;
   onUndo: (tapId: string, before: Conversation['lastTap']) => Promise<void>;
   onLogs: () => void;
+  onBiometric?: () => void;
   onError: (error: unknown) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -176,6 +178,18 @@ export function ActionBar({
                 />
                 <Text style={styles.logsText}>{t('acts.logs')}</Text>
               </Pressable>
+              {conv.biometric && onBiometric ? (
+                <Pressable
+                  onPress={onBiometric}
+                  style={styles.logs}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('bio.read')}>
+                  <Ionicons name="finger-print" size={21} color={BRAND.sub} />
+                  <Text style={styles.logsText} numberOfLines={1}>
+                    {t('bio.title')}
+                  </Text>
+                </Pressable>
+              ) : null}
             </>
           ) : null}
         </View>
@@ -252,7 +266,7 @@ const styles = StyleSheet.create({
     backgroundColor: BRAND.line,
     marginVertical: 6,
   },
-  logs: {width: 46, alignItems: 'center', justifyContent: 'center', gap: 1},
+  logs: {width: 48, alignItems: 'center', justifyContent: 'center', gap: 1},
   logsText: {fontSize: 10, fontWeight: '600', color: BRAND.sub},
   toast: {
     marginTop: 8,
