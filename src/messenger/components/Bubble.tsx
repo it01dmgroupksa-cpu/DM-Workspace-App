@@ -30,6 +30,8 @@ import {SampleBoardCard} from './SampleBoardCard';
 import {isSampleBoard} from '../sampleBoards';
 import {StatementCard} from './StatementCard';
 import {isStatementCard} from '../statements';
+import {TicketCard} from './TicketCard';
+import {isTicketCard} from '../itTickets';
 import {isDocumentApproval} from '../documents';
 import {isReminder, ReminderCard, reminderItems} from './PendingList';
 import {PollCard} from './Poll';
@@ -250,6 +252,8 @@ const BubbleContent = memo(function BubbleContent({
   if (isSampleBoard(m.approval) && !m.deleted) return <SampleBoardCard m={m} onView={onView} />;
   // A statement (SOA) request, in the reviewer's chat with the Statements bot.
   if (isStatementCard(m.approval) && !m.deleted) return <StatementCard m={m} />;
+  // An IT support ticket: one card that follows it.
+  if (isTicketCard(m.approval) && !m.deleted) return <TicketCard m={m} me={me} onView={onView} />;
   // A Sales Order, Quotation, Purchase Order or vehicle expense in its approvals group.
   if (isDocumentApproval(m.approval) && !m.deleted) return <DocumentCard m={m} onForward={onForward} />;
   // Durar Assistant's reminder of approval cards still waiting for me (its text is the fallback).
