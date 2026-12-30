@@ -38,6 +38,7 @@ import {
   type OutItem,
   type SavedList,
 } from './outbox';
+import {createReadReceipts} from './readReceipts';
 import {onBeforeSignOut} from './session';
 import {loadAvatars} from './avatarCache';
 import {ASSISTANT} from './config';
@@ -144,7 +145,7 @@ export const stepDelay = (steps: number[], n: number) =>
 
 const DEFAULT_LIMITS: Limits = {
   body: 10000, // the panel's LIMITS.body; bootstrap sends the one in force
-  fileBytes: 200 * 1048576,
+  fileBytes: 100 * 1048576,
   editMinutes: 15,
   deleteForAllHours: 48,
   translation: false,
@@ -400,7 +401,8 @@ export function createMessenger(me: string, render: () => void) {
   // clear made here (settings does that itself).
   function mergeConv(c: Conversation, cleared = true) {
     const before = convs.get(c.id)?.clearedAt;
-    convs.set(c.id, {...convs.get(c.id), ...c});
+    const old = convs.get(c.id);
+    convs.set(c.id, {...old, ...receipts.keepRead(old, c)});
     if (cleared && c.clearedAt && (!before || new Date(c.clearedAt) > new Date(before)))
       clearedElsewhere(c.id, c.clearedAt);
   }
@@ -418,6 +420,12 @@ export function createMessenger(me: string, render: () => void) {
     if (id === state.active) loadMessages(id);
     bump();
   }
+  const receipts = createReadReceipts({
+    send: id => relay('messages.read', {conversationId: id}),
+    chat: id => convs.get(id),
+    retryable: transient,
+    backoff,
+  });
   function mergePeople(list?: Record<string, Person> | Person[]) {
     for (const p of Array.isArray(list) ? list : Object.values(list || {}))
       if (!people.has(p.user) || !people.get(p.user)!.employee)
@@ -733,9 +741,6 @@ export function createMessenger(me: string, render: () => void) {
       relay('messages.delivered').catch(() => {});
     }, 1500);
   }
-  // One short wait per chat before telling the server: reading chats quickly one after
-  // another must send every one of them, not only the last.
-  const readTimers = new Map<string, ReturnType<typeof setTimeout>>();
   function markRead(id: string) {
     const c = convs.get(id);
     if (!c || !state.foreground || thread(id).newer) return;
@@ -745,14 +750,7 @@ export function createMessenger(me: string, render: () => void) {
     // Read up to the newest message (the server's time): the next "unread" starts after it.
     if (c.last?.at && (!c.readAt || new Date(c.last.at) > new Date(c.readAt)))
       c.readAt = c.last.at;
-    clearTimeout(readTimers.get(id));
-    readTimers.set(
-      id,
-      setTimeout(() => {
-        readTimers.delete(id);
-        relay('messages.read', {conversationId: id}).catch(() => {});
-      }, 400),
-    );
+    receipts.read(id);
     bump();
   }
 
@@ -2724,6 +2722,7 @@ export function createMessenger(me: string, render: () => void) {
     clearInterval(reconcile);
     clearInterval(linkTimer);
     offSignOut();
+    receipts.stop();
     if (bootTimer) clearTimeout(bootTimer);
     if (flushTimer) clearTimeout(flushTimer);
     if (outboxTimer) clearTimeout(outboxTimer);

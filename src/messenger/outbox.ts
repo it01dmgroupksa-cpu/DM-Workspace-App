@@ -153,7 +153,7 @@ type SavedChat = {
 // bytes), the quietest chats losing their oldest chunks first. Builds with Messenger's own SQLite
 // file (kvStore.ts) have no such cap, but keep the same 30 MB budget, so the phone's copy (and
 // how long a start takes to read it) stays as it was. iPhone has no cap: the counts only.
-// Files waiting to be sent (up to the 200 MB file limit) are never in the store: they are copied
+// Files waiting to be sent (up to the 100 MB file limit) are never in the store: they are copied
 // to the app's documents (keepFile) and the queue keeps only their path.
 export function androidSmallStore() {
   if (Platform.OS !== 'android') return false;
