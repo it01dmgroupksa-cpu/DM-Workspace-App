@@ -2,8 +2,8 @@ import {currentSession, erpCall} from './session';
 
 // The IT support bot (panel: lib/messenger/it-tickets.ts, flag messenger.it_tickets). Its chat shows New ticket and
 // My tickets. Both talk to ERP from the phone, as the signed-in person (ERP API durar_it_ticket): ERP says who sees a
-// ticket and what they can do with it (`can`); the screens only follow that. The bot's messages about each step come
-// back into the chat.
+// ticket and what they can do with it (`can`); the screens only follow that. The ticket's card and the bot's messages
+// about it come back into the chat.
 
 export type ItTickets = {conversationId: string; categories: string[]; priorities: string[]};
 export type TicketAction = 'assign' | 'start' | 'wait' | 'solve' | 'reply' | 'reopen' | 'cancel';
@@ -31,6 +31,24 @@ export type NewTicket = {
   employee?: string;
   photo?: {base64: string; name: string} | null;
 };
+
+// A ticket's card in the chat (panel: ticketCard). One per ticket and person; the panel rewrites it with every step.
+export type TicketCardData = {
+  doctype: 'IT Help Desk Request';
+  name: string;
+  subject: string;
+  details: string;
+  category: string;
+  priority: string;
+  state: string;
+  requester: string;
+  assignee: string;
+  last: {kind: string; by: string; who: string; text: string; at: string} | null; // null: no longer theirs to read
+  buttons: string[]; // open, assign, start, solve
+  seq: number;
+};
+export const isTicketCard = (a: unknown): a is TicketCardData =>
+  !!a && typeof a === 'object' && (a as any).doctype === 'IT Help Desk Request' && Array.isArray((a as any).buttons);
 
 export const newTicketId = () => `tk${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 

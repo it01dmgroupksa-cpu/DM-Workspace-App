@@ -1493,6 +1493,15 @@ const S = {
   'tk.do.solve': ['Solved', 'تم الحل'],
   'tk.do.reopen': ['Reopen', 'إعادة الفتح'],
   'tk.do.cancel': ['Cancel ticket', 'إلغاء التذكرة'],
+  'tk.card': ['IT ticket', 'تذكرة دعم تقني'],
+  'tk.card.photo': ['Photo of the problem', 'صورة المشكلة'],
+  'tk.card.open': ['Open ticket', 'فتح التذكرة'],
+  'tk.card.assign': ['Assign', 'إسناد'],
+  'tk.card.who': ['Who will do it?', 'من سيتولاها؟'],
+  'tk.card.taken': ['{who} has this ticket already.', 'هذه التذكرة لدى {who} بالفعل.'],
+  'tk.card.solve': ['Mark this ticket as solved?', 'هل تم حل هذه التذكرة؟'],
+  'tk.card.solve.note': ['What was done? (optional) {who} reads it.', 'ماذا تم؟ (اختياري) سيقرؤه {who}.'],
+  'tk.card.failed': ['Not done', 'لم يتم'],
 } satisfies Record<string, readonly [Text, Text]>;
 
 export type StringKey = keyof typeof S;
