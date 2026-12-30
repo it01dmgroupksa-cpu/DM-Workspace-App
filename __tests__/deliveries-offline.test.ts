@@ -18,6 +18,7 @@ jest.mock('react-native-blob-util', () => ({
   },
 }));
 jest.mock('../src/messenger/session', () => ({currentSession: () => ({sid: 'sid', user: 'driver@x'}), erpCall: (...a: unknown[]) => mockErp(...a)}));
+jest.mock('../src/messenger/api', () => ({relay: jest.fn()}));
 jest.mock('../src/messenger/errorLog', () => ({logError: jest.fn()}));
 
 import {flushTaps, tapStep, uploadProof, waitingPhotos, waitingTaps} from '../src/messenger/deliveries';
@@ -29,20 +30,34 @@ describe('delivery cards offline', () => {
 
   it('keeps a tap made with no network and sends it once the network is back', async () => {
     mockErp.mockRejectedValueOnce(offline);
-    const r = await tapStep('DN-1', 'Warehouse In');
+    const r = await tapStep('DN-1', 'Warehouse In', 'PIC');
     expect(r.sent).toBe(false);
     expect(waitingTaps('DN-1').map(t => t.step)).toEqual(['Warehouse In']);
     mockErp.mockResolvedValue({message: {name: 'DTL-1'}});
     expect((await flushTaps()).ok).toBe(true);
     expect(waitingTaps('DN-1')).toEqual([]);
-    expect(mockErp.mock.calls.at(-1)![1].doc).toMatchObject({doctype: 'Delivery Trip Log', delivery_note: 'DN-1', step: 'Warehouse In'});
+    const calls = mockErp.mock.calls.slice(1); // after the try with no network: the step, its photo's record, the photo
+    expect(calls.map(c => c[0])).toEqual(['frappe.client.insert', 'frappe.client.insert', 'frappe.client.attach_file']);
+    expect(calls[0][1].doc).toMatchObject({doctype: 'Delivery Trip Log', delivery_note: 'DN-1', step: 'Warehouse In'});
+    expect(calls[1][1].doc).toMatchObject({doctype: 'Delivery Note Proof', delivery_note: 'DN-1', kind: 'Warehouse In photo', taken_at: calls[0][1].doc.recorded_at});
+    expect(calls[2][1]).toMatchObject({filedata: 'PIC', docfield: 'image'});
+    expect(calls[2][1].filename).toMatch(/^DN-1-warehouse-in-\d+\.jpg$/);
+    expect(waitingPhotos('DN-1')).toEqual([]);
   });
 
-  it('a resent tap ERP already has counts as sent', async () => {
+  it('saves no step without its photo', async () => {
+    await expect(tapStep('DN-6', 'Site In', '')).rejects.toThrow(/photo/);
+    expect(waitingTaps('DN-6')).toEqual([]);
+    expect(mockErp).not.toHaveBeenCalled();
+  });
+
+  it('a resent tap ERP already has counts as sent, and its photo still goes', async () => {
+    mockErp.mockResolvedValue({message: {name: 'DNP-2'}});
     mockErp.mockRejectedValueOnce(Object.assign(new Error('Already recorded: x'), {status: 417}));
-    const r = await tapStep('DN-2', 'Site In');
+    const r = await tapStep('DN-2', 'Site In', 'PIC');
     expect(r.refused).toEqual([]);
     expect(waitingTaps('DN-2')).toEqual([]);
+    expect(mockErp.mock.calls.at(-1)![0]).toBe('frappe.client.attach_file');
   });
 
   it('a photo waits on the phone; a retry only attaches it if the record was made', async () => {

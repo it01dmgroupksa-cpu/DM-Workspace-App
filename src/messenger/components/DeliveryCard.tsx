@@ -2,9 +2,10 @@ import React, {useEffect, useState} from 'react';
 import {ActivityIndicator, Alert, Linking, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View} from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import {Ionicons} from '@expo/vector-icons';
+import {GestureHandlerRootView} from 'react-native-gesture-handler';
 import {BRAND} from '../config';
 import {
-  deliveryPdfUrl,
+  deliveryFileUrl,
   invoiceLine,
   invoicePdfUrl,
   kg,
@@ -13,6 +14,7 @@ import {
   proofOf,
   safeMaps,
   stamp,
+  stepPhoto,
   STEPS,
   tapStep,
   tel,
@@ -23,16 +25,18 @@ import {
   type DeliveryCardData,
   type ProofKind,
   type Step,
+  type StepPhoto,
 } from '../deliveries';
 import {loadErpPdfViewer} from '../downloads';
 import {erpDocUrl} from '../documents';
-import {Pdf} from './MediaViewer';
+import {Pdf, ZoomableImage} from './MediaViewer';
 import {logError} from '../errorLog';
 import type {Message} from '../types';
 import {FoldButton, FoldedCard, useFold} from './FoldedCard';
 
+type Proof = NonNullable<DeliveryCardData['proofs']>[number];
 const LOAD_PHOTOS = ['Loaded photo', 'Unloaded photo'] as const;
-const PHOTO_TEXT: Record<ProofKind, {ask: string; saved: string}> = {
+const PHOTO_TEXT: Record<Exclude<ProofKind, StepPhoto>, {ask: string; saved: string}> = {
   'Signed delivery note': {ask: 'Take a photo of the signed delivery note, or choose one.', saved: 'The signed delivery note is saved in ERP.'},
   'Delivered photo': {ask: 'Take a photo of the delivered goods, or choose one.', saved: 'Saved in ERP: this delivery is marked done.'},
   'Loaded photo': {ask: 'Take a photo of the loaded goods, or choose one.', saved: 'The loaded photo is saved in ERP.'},
@@ -40,10 +44,13 @@ const PHOTO_TEXT: Record<ProofKind, {ask: string; saved: string}> = {
 };
 
 // A delivery note card from Durar Assistant (see ../deliveries). Prices are never on it.
-// Warehouse card: details, items, site, PDF, the loaded and unloaded photos, "Upload signed delivery note".
+// Warehouse card: details, items, PDF, the trip so far, every photo to view, the loaded photo (the warehouse only
+// loads: an unloaded photo from before 2026-12-30 still shows), "Upload signed delivery note".
 // The driver is chosen on the delivery note in ERP, not here.
 // Driver card: pickup and site, the trip buttons (saved on the phone with no network) and,
-// once at site, "Upload delivered photo", which marks the delivery done.
+// once at site, "Upload delivered photo", which marks the delivery done. No PDF: the warehouse gives the
+// driver the printed note (2026-12-30).
+// An uploaded photo opens with a tap on its line, and the PDF opens, for everyone in the group (deliveryFileUrl).
 // A cancelled note shows only that it was cancelled.
 // A delivered note folds to a line (FoldedCard); a tap opens it again. A cancelled one stays as it is (short,
 // with its warning).
@@ -76,6 +83,8 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
   const [busy, setBusy] = useState<string | null>(null);
   const [items, setItems] = useState(false);
   const [pdf, setPdf] = useState<{title: string; page: {html: string; baseUrl: string; path: string}} | null>(null);
+
+  const [shown, setShown] = useState<{title: string; url: string; loaded?: boolean} | null>(null);
 
   useEffect(() => {
     watchNetwork();
@@ -115,7 +124,7 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
     if (busy) return;
     setBusy('pdf');
     try {
-      const url = kind === 'dn' ? deliveryPdfUrl(name) : invoicePdfUrl(name);
+      const url = kind === 'dn' ? await deliveryFileUrl(m.id) : invoicePdfUrl(name);
       let page = await loadErpPdfViewer(url, name, 'en');
       for (let i = 1; i < 3 && !page; i++) {
         await new Promise(r => setTimeout(r, 800 * i));
@@ -123,17 +132,43 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
       }
       if (!page) return Alert.alert('PDF', kind === 'dn' ? 'The delivery note PDF could not open. Try again.' : 'The invoice could not open: you may not have access to invoices.');
       setPdf({title: `${kind === 'dn' ? 'Delivery note' : 'Invoice'} ${name}`, page});
+    } catch (e: any) {
+      Alert.alert('PDF', e?.message || 'The PDF could not open. Try again.');
     } finally {
       setBusy(null);
     }
   }
 
+  async function openPhoto(p: Proof) {
+    if (busy) return;
+    setBusy('view');
+    try {
+      setShown({title: p.kind, url: await deliveryFileUrl(m.id, p.name)});
+    } catch (e: any) {
+      Alert.alert(p.kind, e?.message || 'The photo could not open. Try again.');
+    } finally {
+      setBusy(null);
+    }
+  }
+  const PhotoLine = ({p}: {p: Proof}) => (
+    <Pressable onPress={() => openPhoto(p)} style={styles.photoLine} accessibilityRole="button" accessibilityLabel={`Open ${p.kind.toLowerCase()}`}>
+      <Ionicons name="image-outline" size={16} color={BRAND.accent} />
+      <Text style={[styles.proof, styles.proofOk, styles.photoText]}>{`${p.kind} uploaded · ${[p.by, stamp(p.at)].filter(Boolean).join(' · ')}`}</Text>
+      <Text style={styles.link}>View</Text>
+    </Pressable>
+  );
+
   async function tap(step: Step) {
     setBusy(step);
     try {
-      const r = await tapStep(a.name, step);
+      // The camera, not the gallery: the photo shows where the driver is now. No photo, no step.
+      const allowed = await ImagePicker.requestCameraPermissionsAsync();
+      if (!allowed.granted) return Alert.alert(step, 'Allow the camera for Durar first: each step needs a photo.');
+      const shot = await ImagePicker.launchCameraAsync({mediaTypes: ['images'], quality: 0.5, base64: true, exif: false});
+      if (shot.canceled || !shot.assets[0]?.base64) return Alert.alert(step, 'Not saved: take a photo to record this step.');
+      const r = await tapStep(a.name, step, shot.assets[0].base64);
       if (r.refused.length) Alert.alert(step, r.refused.join('\n'));
-      else if (!r.sent) Alert.alert(step, 'Saved on this phone with the time. It goes to ERP when the network is back.');
+      else if (!r.sent) Alert.alert(step, 'Saved on this phone with the photo and time. It goes to ERP when the network is back. Keep the app installed until then.');
       else if (!r.place) Alert.alert(step, 'Saved. The location could not be read: turn on location for the next step.');
     } catch (e: any) {
       logError('erp', e, {what: 'delivery trip tap', name: a.name, step});
@@ -143,12 +178,12 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
     }
   }
   const confirmTap = (step: Step) =>
-    Alert.alert(step, `Record "${step}" for ${a.name} now, with this phone's location?`, [
+    Alert.alert(step, `Take a photo to record "${step}" for ${a.name}. The time and this phone's location are saved with it.`, [
       {text: 'Cancel', style: 'cancel'},
-      {text: step, onPress: () => tap(step)},
+      {text: 'Take photo', onPress: () => tap(step)},
     ]);
 
-  async function photo(kind: ProofKind, from: 'camera' | 'library') {
+  async function photo(kind: Exclude<ProofKind, StepPhoto>, from: 'camera' | 'library') {
     try {
       const allowed =
         from === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -168,7 +203,7 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
       setBusy(null);
     }
   }
-  const askPhoto = (kind: ProofKind) =>
+  const askPhoto = (kind: Exclude<ProofKind, StepPhoto>) =>
     Alert.alert(kind, PHOTO_TEXT[kind].ask, [
       {text: 'Cancel', style: 'cancel'},
       {text: 'Choose photo', onPress: () => photo(kind, 'library')},
@@ -243,7 +278,7 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
         </View>
       ) : null}
 
-      {a.site ? (
+      {driverCard && a.site ? (
         <View style={styles.site}>
           <Text style={styles.section}>Deliver to{a.site.project ? ` · ${a.site.project}` : ''}</Text>
           {a.site.address ? <Text selectable style={styles.value}>{a.site.address}</Text> : null}
@@ -258,12 +293,14 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
         </View>
       ) : null}
 
-      {driverCard ? (
+      {driverCard || (a.trip || []).length ? (
         <View style={styles.trip}>
-          <Text style={styles.section}>Trip (time and place are saved with each tap)</Text>
-          {STEPS.map(step => {
+          <Text style={styles.section}>{driverCard ? 'Trip (photo, time and place are saved with each step)' : 'Trip'}</Text>
+          {STEPS.filter(step => driverCard || (a.trip || []).some(t => t.step === step)).map(step => {
             const inErp = (a.trip || []).filter(t => t.step === step).pop();
             const onPhone = waiting.find(t => t.step === step);
+            const pic = proofOf(a, stepPhoto(step));
+            const picWaiting = photosWaiting.some(p => p.kind === stepPhoto(step));
             return (
               <View key={step} style={styles.stepRow}>
                 <Ionicons
@@ -274,47 +311,52 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
                 <Text style={styles.stepName}>{step}</Text>
                 <Text style={styles.stepAt}>
                   {inErp ? `${stamp(inErp.at)}${inErp.lat ? ' · location saved' : ''}` : onPhone ? `${stamp(onPhone.at)} · waiting for network` : ''}
+                  {inErp && picWaiting ? ' · photo waiting' : ''}
                 </Text>
+                {pic ? (
+                  <Pressable onPress={() => openPhoto(pic)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Open ${step} photo`}>
+                    <Text style={styles.link}>View</Text>
+                  </Pressable>
+                ) : null}
               </View>
             );
           })}
-          {waiting.length || photosWaiting.length ? (
+          {driverCard && (waiting.length || photosWaiting.length) ? (
             <Text style={styles.warnText}>No network: saved on this phone, sent by itself when the network is back.</Text>
           ) : null}
         </View>
-      ) : (a.trip || []).length ? (
-        <Row label="Trip" value={(a.trip || []).slice(-1).map(t => `${t.step} ${stamp(t.at)}`)[0]} />
       ) : null}
 
       {!driverCard
         ? loads.map(({kind, inErp, onPhone}) =>
-            inErp || onPhone ? (
-              <Text key={kind} style={[styles.proof, !!inErp && !onPhone && styles.proofOk]}>
-                {onPhone
-                  ? `${kind}: saved on this phone ${stamp(onPhone.at)}, waiting for network`
-                  : `${kind} uploaded · ${[inErp!.by, stamp(inErp!.at)].filter(Boolean).join(' · ')}`}
-              </Text>
+            onPhone ? (
+              <Text key={kind} style={styles.proof}>{`${kind}: saved on this phone ${stamp(onPhone.at)}, waiting for network`}</Text>
+            ) : inErp ? (
+              <PhotoLine key={kind} p={inErp} />
             ) : null,
           )
         : null}
-      {!driverCard ? (
-        <Text style={[styles.proof, signed && styles.proofOk]}>
-          {signed
-            ? `Signed delivery note uploaded · ${[signed.by, stamp(signed.at)].filter(Boolean).join(' · ')}`
-            : signedWaiting
-              ? `Signed delivery note: saved on this phone ${stamp(signedWaiting.at)}, waiting for network`
-              : 'Signed delivery note: not uploaded yet'}
+      {signed ? (
+        <PhotoLine p={signed} />
+      ) : !driverCard ? (
+        <Text style={styles.proof}>
+          {signedWaiting
+            ? `Signed delivery note: saved on this phone ${stamp(signedWaiting.at)}, waiting for network`
+            : 'Signed delivery note: not uploaded yet'}
         </Text>
-      ) : delivered ? (
-        <Text style={[styles.proof, styles.proofOk]}>{`Delivered photo uploaded · ${[delivered.by, stamp(delivered.at)].filter(Boolean).join(' · ')}`}</Text>
-      ) : deliveredWaiting ? (
+      ) : null}
+      {delivered ? (
+        <PhotoLine p={delivered} />
+      ) : driverCard && deliveredWaiting ? (
         <Text style={styles.proof}>{`Delivered photo saved on this phone ${stamp(deliveredWaiting.at)}, waiting for network`}</Text>
       ) : null}
 
       <View style={styles.chips}>
-        <Pressable style={styles.chip} onPress={() => openPdf('dn', a.name)} accessibilityRole="button">
-          {busy === 'pdf' ? <ActivityIndicator size="small" color={BRAND.accent} /> : <Text style={styles.chipText}>PDF</Text>}
-        </Pressable>
+        {driverCard ? null : (
+          <Pressable style={styles.chip} onPress={() => openPdf('dn', a.name)} accessibilityRole="button">
+            {busy === 'pdf' ? <ActivityIndicator size="small" color={BRAND.accent} /> : <Text style={styles.chipText}>PDF</Text>}
+          </Pressable>
+        )}
         {driverCard && lines.length ? (
           <Pressable style={styles.chip} onPress={() => setItems(true)} accessibilityRole="button">
             <Text style={styles.chipText}>Items</Text>
@@ -326,7 +368,7 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
       </View>
 
       <View style={styles.actions}>
-        {busy && busy !== 'pdf' ? (
+        {busy && busy !== 'pdf' && busy !== 'view' ? (
           <ActivityIndicator color={BRAND.accent} />
         ) : driverCard ? (
           <>
@@ -343,7 +385,7 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
           </>
         ) : (
           <>
-            {loads.map(({kind, inErp, onPhone}) => (
+            {loads.filter(l => l.kind === 'Loaded photo').map(({kind, inErp, onPhone}) => (
               <Pressable key={kind} style={[styles.button, styles.secondary]} onPress={() => askPhoto(kind)} accessibilityRole="button">
                 <Text style={[styles.buttonText, styles.secondaryText]}>{inErp || onPhone ? `${kind} again` : `Upload ${kind.toLowerCase()}`}</Text>
               </Pressable>
@@ -378,6 +420,33 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
             </ScrollView>
           </Pressable>
         </Pressable>
+      </Modal>
+      <Modal visible={!!shown} animationType="fade" onRequestClose={() => setShown(null)}>
+        <GestureHandlerRootView style={styles.full}>
+          <SafeAreaView style={styles.full}>
+            <View style={styles.sheetHead}>
+              <Text style={styles.sheetTitle}>
+                {shown?.title} · {a.name}
+              </Text>
+              <Pressable onPress={() => setShown(null)} hitSlop={10} accessibilityLabel="Close">
+                <Ionicons name="close" size={24} color={BRAND.text} />
+              </Pressable>
+            </View>
+            {shown ? (
+              <View style={styles.photoStage}>
+                <ZoomableImage
+                  url={shown.url}
+                  onLoad={() => setShown(s => s && {...s, loaded: true})}
+                  onError={() => {
+                    setShown(null);
+                    Alert.alert(shown.title, 'The photo could not open. Check the network and try again.');
+                  }}
+                />
+                {shown.loaded ? null : <ActivityIndicator style={StyleSheet.absoluteFill} color="#fff" size="large" />}
+              </View>
+            ) : null}
+          </SafeAreaView>
+        </GestureHandlerRootView>
       </Modal>
       <Modal visible={!!pdf} animationType="slide" onRequestClose={() => setPdf(null)}>
         <SafeAreaView style={styles.full}>
@@ -441,6 +510,9 @@ const styles = StyleSheet.create({
   warnText: {color: '#b54708', fontSize: 12, marginTop: 4},
   proof: {marginTop: 10, color: '#b54708', fontSize: 12, fontWeight: '600'},
   proofOk: {color: '#067647'},
+  photoLine: {flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, minHeight: 32},
+  photoText: {flex: 1, marginTop: 0},
+  photoStage: {flex: 1, backgroundColor: '#000', overflow: 'hidden'},
   chips: {flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10},
   chip: {borderWidth: 1, borderColor: BRAND.accent, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 5, minWidth: 54, alignItems: 'center'},
   chipText: {color: BRAND.accent, fontSize: 12, fontWeight: '600'},
