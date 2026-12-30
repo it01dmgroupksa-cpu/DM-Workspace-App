@@ -31,12 +31,12 @@ const NAMES: Record<string, StringKey> = {
   opened: 'tk.step.opened', assigned: 'tk.step.assigned', started: 'tk.step.started', waiting: 'tk.step.waiting',
   solved: 'tk.step.solved', reply: 'tk.step.reply', reopened: 'tk.step.reopened', cancelled: 'tk.step.cancelled',
 };
-const say = (key: string, params?: Record<string, string>) => (NAMES[key] ? t(NAMES[key], params) : key);
+export const say = (key: string, params?: Record<string, string>) => (NAMES[key] ? t(NAMES[key], params) : key);
 const PILL: Record<string, [string, string]> = {
   Open: ['#e8eefc', '#163da4'], Assigned: ['#e8eefc', '#163da4'], 'In Progress': ['#fff1d6', '#8a5300'],
   Waiting: ['#fde7e4', '#a32a1c'], Solved: ['#dff5e6', '#146c36'], Cancelled: ['#e9ecef', '#4a5560'],
 };
-function Pill({state}: {state: string}) {
+export function Pill({state}: {state: string}) {
   const [back, text] = PILL[state] || PILL.Cancelled;
   return <Text style={[styles.pill, {backgroundColor: back, color: text}]}>{say(state)}</Text>;
 }
@@ -249,11 +249,13 @@ export function NewTicketSheet({config, onClose}: {config: ItTickets; onClose: (
   );
 }
 
-// My tickets: the list ERP gives this person (the IT manager: all of them), and one ticket opened from it.
-export function TicketsSheet({me, onClose}: {me: string; onClose: () => void}) {
+// My tickets: the list ERP gives this person (the IT manager: all of them), and one ticket opened from it. `first`:
+// a ticket to open at once (from its card in the chat).
+export function TicketsSheet({me, first, onClose}: {me: string; first?: string; onClose: () => void}) {
   const [scope, setScope] = useState<'open' | 'solved'>('open');
   const [list, setList] = useState<TicketList | null>(null);
   const [ticket, setTicket] = useState<Ticket | null>(null);
+  const [opening, setOpening] = useState(!!first);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
@@ -280,6 +282,17 @@ export function TicketsSheet({me, onClose}: {me: string; onClose: () => void}) {
     },
     [],
   );
+
+  useEffect(() => {
+    if (!first) return;
+    let live = true;
+    getTicket(first)
+      .then(x => live && setTicket(x), e => live && setProblem(e?.message || String(e)))
+      .finally(() => live && setOpening(false));
+    return () => {
+      live = false;
+    };
+  }, [first]);
 
   function show(x: Ticket | null) {
     stepId.current = newTicketId();
@@ -406,6 +419,13 @@ export function TicketsSheet({me, onClose}: {me: string; onClose: () => void}) {
       </Sheet>
     );
   }
+
+  if (opening)
+    return (
+      <Sheet title={first || ''} onClose={onClose}>
+        <ActivityIndicator style={styles.loading} color={BRAND.accent} />
+      </Sheet>
+    );
 
   const row = (x: TicketRow) => (
     <Pressable key={x.name} style={styles.row} onPress={() => open(x.name)} accessibilityRole="button">
