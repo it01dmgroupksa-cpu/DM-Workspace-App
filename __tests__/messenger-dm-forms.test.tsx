@@ -165,3 +165,12 @@ it('My requests: Withdraw only where ERP allows it, after asking', async () => {
   expect(sent('withdraw')).toEqual([{action: 'withdraw', form: 'leave', name: 'HR-LAP-1'}]);
   expect(shows('This request has already been looked at')).toBe(true);
 });
+
+it('sends a handover question from My requests', async () => {
+  answers.history = {requests: [{form: 'handover', name: 'TH-1', title: 'From Ali', tone: 'wait', state: 'Waiting', actions: [{id: 'question', label: 'Ask a question', ask: 'What is not clear?'}]}]};
+  await open(<FormsSheet onClose={onClose} />);
+  await press('Ask a question');
+  await type('What is not clear?', 'Which keys?');
+  await press('Send');
+  expect(sent('act')).toEqual([{action: 'act', form: 'handover', name: 'TH-1', act: 'question', text: 'Which keys?'}]);
+});
