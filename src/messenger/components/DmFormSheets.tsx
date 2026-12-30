@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Alert, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
@@ -8,6 +8,7 @@ import {BRAND} from '../config';
 import {fieldAlign, formatDate, t} from '../i18n';
 import {logError} from '../errorLog';
 import {
+  actOnForm,
   canCheck,
   checkForm,
   FILE_MAX,
@@ -21,6 +22,7 @@ import {
   withdrawForm,
   word,
   type DmForm,
+  type FormAction,
   type FormField,
   type FormFile,
   type FormRow,
@@ -73,7 +75,7 @@ export function NewFormSheet({onClose}: {onClose: () => void}) {
       f => {
         if (!live) return;
         setForms(f);
-        if (f.length === 1) setForm(f[0]);
+        if (f.length === 1 && !f[0].url) setForm(f[0]);
       },
       e => live && setProblem(e?.message || String(e)),
     );
@@ -87,7 +89,14 @@ export function NewFormSheet({onClose}: {onClose: () => void}) {
       {problem ? <Text style={styles.problem}>{problem}</Text> : null}
       {!forms && !problem ? <ActivityIndicator style={styles.loading} color={BRAND.accent} /> : null}
       {forms?.map(f => (
-        <Pressable key={f.id} style={styles.row} onPress={() => setForm(f)} accessibilityRole="button">
+        <Pressable
+          key={f.id}
+          style={styles.row}
+          onPress={() => {
+            if (!f.url) return setForm(f);
+            Linking.openURL(f.url).then(onClose, e => setProblem(e?.message || String(e)));
+          }}
+          accessibilityRole="button">
           <Text style={styles.rowTitle}>{word(f, 'title')}</Text>
           {word(f, 'hint') ? <Text style={styles.small}>{word(f, 'hint')}</Text> : null}
         </Pressable>
@@ -115,9 +124,9 @@ function OneForm({form, onClose, onBack}: {form: DmForm; onClose: () => void; on
   };
 
   // The line ERP works out (a leave's days and balance), shown right under the choices and dates it is about. Typing a reason doesn't ask again.
-  const facts = JSON.stringify(form.fields.filter(f => ['choice', 'date', 'check'].includes(f.type)).map(f => values[f.key] ?? ''));
+  const facts = JSON.stringify(form.fields.filter(f => ['choice', 'date', 'check', 'number'].includes(f.type)).map(f => values[f.key] ?? ''));
   const shown = form.fields.filter(f => fieldShown(f, values));
-  const at = shown.reduce((n, f, i) => (['choice', 'date', 'check'].includes(f.type) ? i + 1 : n), 0);
+  const at = shown.reduce((n, f, i) => (['choice', 'date', 'check', 'number'].includes(f.type) ? i + 1 : n), 0);
   const latest = useRef(values);
   latest.current = values;
   useEffect(() => {
@@ -240,6 +249,7 @@ function OneForm({form, onClose, onBack}: {form: DmForm; onClose: () => void; on
         onChangeText={x => set(f.key, x)}
         maxLength={f.type === 'longtext' ? 1000 : 140}
         multiline={f.type === 'longtext'}
+        keyboardType={f.type === 'number' ? 'decimal-pad' : 'default'}
         accessibilityLabel={label}
       />
     );
@@ -310,6 +320,19 @@ export function FormsSheet({onClose}: {onClose: () => void}) {
       live.current = false;
     };
   }, [load]);
+  // A row's own action; one with a question opens a box for the answer under the row.
+  const [asking, setAsking] = useState<{name: string; action: FormAction} | null>(null);
+  const [answer, setAnswer] = useState('');
+  async function run(row: FormRow, action: FormAction, text = '') {
+    setProblem('');
+    try {
+      await actOnForm(row, action.id, text);
+      setAsking(null);
+    } catch (e: any) {
+      if (live.current) setProblem(e?.message || t('gr.failed'));
+    }
+    await load();
+  }
   const withdraw = (row: FormRow) =>
     Alert.alert(t('df.withdraw.ask'), t('df.withdraw.body'), [
       {text: t('cancel'), style: 'cancel'},
@@ -340,6 +363,29 @@ export function FormsSheet({onClose}: {onClose: () => void}) {
               <Text style={[styles.pill, own.pill, {backgroundColor: back, color}]}>{word(r, 'state')}</Text>
             </View>
             <Text style={styles.small}>{[word(r, 'form_title'), period(r), r.days ? t('df.days', {n: r.days}) : '', r.name].filter(Boolean).join(' · ')}</Text>
+            {r.actions?.map(a => (
+              <Pressable
+                key={a.id}
+                onPress={() => {
+                  if (!a.ask) return run(r, a);
+                  setAnswer('');
+                  setAsking({name: r.name, action: a});
+                }}
+                hitSlop={8}
+                style={own.start}
+                accessibilityRole="button">
+                <Text style={styles.link}>{word(a, 'label')}</Text>
+              </Pressable>
+            ))}
+            {asking?.name === r.name ? (
+              <>
+                <Text style={styles.label}>{word(asking.action, 'ask')}</Text>
+                <TextInput style={[styles.box, styles.multi, fieldAlign(answer)]} value={answer} onChangeText={setAnswer} maxLength={1000} multiline accessibilityLabel={word(asking.action, 'ask')} />
+                <Pressable onPress={() => answer.trim().length >= 3 && run(r, asking.action, answer.trim())} style={[styles.main, answer.trim().length < 3 && styles.dim]} accessibilityRole="button">
+                  <Text style={styles.mainText}>{t('send')}</Text>
+                </Pressable>
+              </>
+            ) : null}
             {r.can_withdraw ? (
               <Pressable onPress={() => withdraw(r)} hitSlop={8} style={own.start} accessibilityRole="button">
                 <Text style={styles.link}>{t('df.withdraw')}</Text>
