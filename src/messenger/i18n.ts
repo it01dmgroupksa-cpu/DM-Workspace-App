@@ -1387,7 +1387,7 @@ const S = {
   // ---- the DM Forms bot (RequestsBar, DmFormSheets); the forms' own words come from ERP ----
   'df.bot.name': ['DM Forms', 'نماذج الشركة'],
   'df.bot.role': ['Leave and other company forms', 'الإجازات ونماذج الشركة الأخرى'],
-  'df.bot.status': ['Tap New request to ask for leave', 'اضغط طلب جديد لطلب إجازة'],
+  'df.bot.status': ['Tap New request for leave, loan and more', 'اضغط طلب جديد للإجازة والسلفة وغيرها'],
   'df.new': ['New request', 'طلب جديد'],
   'df.mine': ['My requests', 'طلباتي'],
   'df.title': ['New request', 'طلب جديد'],
