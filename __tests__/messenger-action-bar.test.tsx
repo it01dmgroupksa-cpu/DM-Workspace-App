@@ -47,6 +47,18 @@ describe('ActionBar', () => {
     expect(r.toJSON()).toBeNull();
   });
 
+  it('Biometric shows only when the panel says so, beside the admin logs', async () => {
+    const bar = (extra: Partial<Conversation>, onBiometric = () => {}) =>
+      render(<ActionBar conv={conv(extra)} onTap={async () => ({id: 't', at: ''})} onUndo={noop} onLogs={() => {}} onBiometric={onBiometric} onError={() => {}} />);
+    expect(texts(await bar({role: 'admin'}))).not.toContain('Biometric');
+    expect(texts(await bar({role: 'member', biometric: true}))).not.toContain('Biometric');
+    const open = jest.fn();
+    const r = await bar({role: 'admin', biometric: true}, open);
+    expect(texts(r).slice(-2)).toEqual(['Logs', 'Biometric']);
+    await act(async () => pressable(r, x => x.props.accessibilityLabel === 'Biometric punches').props.onPress());
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it('Log in / Break: starts "Not logged in" with only Log in pressable', async () => {
     const SHIFT: Conversation['buttons'] = [
       {id: 'log_in', label: 'Log in', labelAr: 'x', icon: 'log_in', tone: 'work'},

@@ -65,6 +65,7 @@ import {NewStatementSheet, StatementsSheet} from '../components/StatementSheets'
 import {FormsSheet, NewFormSheet} from '../components/DmFormSheets';
 import {GeneralRequestSheet} from '../components/GeneralRequestSheet';
 import {TapLogs} from '../components/TapLogs';
+import {BiometricLogs} from '../components/BiometricLogs';
 import {BubblesSkeleton} from '../components/Skeleton';
 import {
   canDeleteForEveryone,
@@ -135,6 +136,7 @@ export function ChatScreen({
   const [picking, setPicking] = useState<string | null>(null);
   // Group action buttons: the admin logs.
   const [tapLogsOpen, setTapLogsOpen] = useState(false);
+  const [biometricOpen, setBiometricOpen] = useState(false);
   const [requestOpen, setRequestOpen] = useState(false);
   // The General requests bot's own chat: New request and Request history float under the header.
   const requestsConfig = messenger.state.generalRequests;
@@ -1172,6 +1174,7 @@ export function ChatScreen({
               onTap={button => messenger.tapAction(id, button)}
               onUndo={(tapId, before) => messenger.undoTap(id, tapId, before)}
               onLogs={() => setTapLogsOpen(true)}
+              onBiometric={() => setBiometricOpen(true)}
               onError={error => Alert.alert(t('app.name'), error instanceof Error ? error.message : String(error))}
             />
           ) : null}
@@ -1317,6 +1320,9 @@ export function ChatScreen({
               rules={c.buttonRules}
               onClose={() => setTapLogsOpen(false)}
             />
+          ) : null}
+          {c.biometric ? (
+            <BiometricLogs visible={biometricOpen} conversationId={id} title={c.title} onClose={() => setBiometricOpen(false)} />
           ) : null}
         </GestureHandlerRootView>
         <SafeAreaView edges={['bottom']} style={{backgroundColor: '#f0f2f5'}}>
