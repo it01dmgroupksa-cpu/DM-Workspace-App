@@ -145,7 +145,7 @@ export const stepDelay = (steps: number[], n: number) =>
 
 const DEFAULT_LIMITS: Limits = {
   body: 10000, // the panel's LIMITS.body; bootstrap sends the one in force
-  fileBytes: 200 * 1048576,
+  fileBytes: 100 * 1048576,
   editMinutes: 15,
   deleteForAllHours: 48,
   translation: false,
