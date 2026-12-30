@@ -173,6 +173,8 @@ export type Conversation = {
   // Which order the buttons follow: office (already in: Check out first) or shift (each day starts logged out:
   // Log in first). Missing (older panel): office.
   buttonRules?: 'office' | 'shift' | null;
+  // The Biometric button beside them: the panel sends true only to the office group's admins (biometric-logs.ts).
+  biometric?: boolean;
   last?: {
     id: string;
     sender: string;
