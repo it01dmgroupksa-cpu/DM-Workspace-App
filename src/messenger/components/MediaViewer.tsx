@@ -100,8 +100,8 @@ function Video({url}: {url: string}) {
 }
 
 // A photo you can pinch to zoom (up to 6×), drag when zoomed, and double-tap to zoom in or back out.
-// The PDF view's fallback for a picture opened on its own; the gallery zooms its own pages.
-function ZoomableImage({url}: {url: string}) {
+// For a picture opened on its own (a delivery card's photo too); the gallery zooms its own pages.
+export function ZoomableImage({url, onLoad, onError}: {url: string; onLoad?: () => void; onError?: () => void}) {
   const scale = useSharedValue(1);
   const saved = useSharedValue(1);
   const x = useSharedValue(0);
@@ -148,7 +148,7 @@ function ZoomableImage({url}: {url: string}) {
   }));
   return (
     <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, doubleTap)}>
-      <Animated.Image source={{uri: url}} style={[styles.media, style]} resizeMode="contain" />
+      <Animated.Image source={{uri: url}} style={[styles.media, style]} resizeMode="contain" onLoad={onLoad} onError={onError} />
     </GestureDetector>
   );
 }
