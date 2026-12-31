@@ -29,6 +29,7 @@ import {installErrorReporting} from './telemetry';
 import {logError, startErrorLog} from './errorLog';
 import {setRunSummary, startDeviceHealth} from './deviceHealth';
 import {warmChatStore} from './outbox';
+import {startBackgroundCpu} from './backgroundCpu';
 import {startDiagnostics} from './diagnostics';
 import {attachVoice} from './voice';
 import {dirStyle, isRTL} from './i18n';
@@ -44,6 +45,8 @@ setRunSummary();
 setTimeout(startDeviceHealth, 5000);
 // Start-up times and call quality for the panel's Person diagnostics page (diagnostics.ts).
 startDiagnostics();
+// What was busy while the app was in the background, for the error log (backgroundCpu.ts).
+startBackgroundCpu();
 
 export {navigationRef, navigationReady} from './navigation';
 export {messengerStart, startPlace, watchPlace, type Place} from './entry';

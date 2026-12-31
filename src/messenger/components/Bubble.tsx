@@ -2,7 +2,7 @@ import React, {memo} from 'react';
 import {ActivityIndicator, Alert, Image, Platform, Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Circle} from 'react-native-svg';
 import {Ionicons} from '@expo/vector-icons';
-import {ASSISTANT, BRAND} from '../config';
+import {ASSISTANT, BRAND, TICKETS_BOT} from '../config';
 import {
   callEntry,
   fileSize,
@@ -31,7 +31,8 @@ import {isSampleBoard} from '../sampleBoards';
 import {StatementCard} from './StatementCard';
 import {isStatementCard} from '../statements';
 import {TicketCard} from './TicketCard';
-import {isTicketCard} from '../itTickets';
+import {TicketLink} from './TicketLink';
+import {isTicketCard, ticketNumber} from '../itTickets';
 import {isDocumentApproval} from '../documents';
 import {isReminder, ReminderCard, reminderItems} from './PendingList';
 import {PollCard} from './Poll';
@@ -622,6 +623,7 @@ const BubbleContent = memo(function BubbleContent({
               )
             ) : null}
             {m.link ? <LinkCard link={m.link} mine={mine} onHold={hold} /> : null}
+            {m.sender === TICKETS_BOT && ticketNumber(m.body) ? <TicketLink name={ticketNumber(m.body)} body={m.body} me={me} /> : null}
             {m.translation ? (
               <Pressable style={styles.tag} onPress={() => onOriginal(m)} onLongPress={hold} delayLongPress={HOLD}>
                 <Ionicons name="language" size={12} color={BRAND.muted} />
