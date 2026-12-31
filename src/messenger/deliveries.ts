@@ -64,6 +64,26 @@ export type DeliveryCardData = {
 export const isDeliveryCard = (a: unknown): a is DeliveryCardData =>
   !!a && typeof a === 'object' && (a as {doctype?: unknown}).doctype === 'Delivery Note' && !!(a as {card?: unknown}).card;
 
+// A Material Transfer card (components/TransferCard.tsx): one per transfer in each store's Dispatch group.
+export type TransferCardData = {
+  doctype: 'Stock Entry';
+  name: string;
+  state: 'Submitted' | 'Cancelled';
+  date?: string | null;
+  from?: string[];
+  to?: string[];
+  vehicleType?: string | null;
+  vehicle?: string | null;
+  preparedBy?: string | null;
+  remarks?: string | null;
+  totalWeight?: number | null;
+  lines?: {code?: string | null; name?: string | null; qty: number; uom?: string | null; kg?: number | null; from?: string | null; to?: string | null}[];
+  lineCount?: number | null;
+  cancelled?: {by?: string | null; at?: string | null} | null;
+};
+export const isTransferCard = (a: unknown): a is TransferCardData =>
+  !!a && typeof a === 'object' && (a as {doctype?: unknown}).doctype === 'Stock Entry' && !!(a as {state?: unknown}).state;
+
 const pad = (n: number) => String(n).padStart(2, '0');
 // ERP's Datetime: the phone's local time, as the visit photos send it.
 export const erpTime = (d: Date) =>
