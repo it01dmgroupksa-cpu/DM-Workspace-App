@@ -1,11 +1,11 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View} from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import {BRAND} from '../config';
 import {dirStyle, flipIcon, formatDate, t} from '../i18n';
 import {byPerson, loadBiometric, punchesText, saudiDate, saudiTime, type BiometricDay} from '../biometricLogs';
+import {useScreenInsets} from '../screenInsets';
 import {PRAYER} from './ActionBar';
 import {useToast} from './Toast';
 
@@ -22,7 +22,7 @@ export function BiometricLogs({
   title: string;
   onClose: () => void;
 }) {
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
   const [toastView, onToast] = useToast();
   const [offset, setOffset] = useState(0);
   const [day, setDay] = useState<BiometricDay | null>(null);

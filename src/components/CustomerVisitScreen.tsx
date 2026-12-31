@@ -20,7 +20,7 @@ import {WebView} from 'react-native-webview';
 import RNBlobUtil from 'react-native-blob-util';
 import Svg, {Circle, G, Path, Text as SvgText} from 'react-native-svg';
 import {useIsFocused, useNavigation} from '@react-navigation/native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import {useScreenInsets} from '../messenger/screenInsets';
 import {EmployeeContext} from '../context/EmployeeContext';
 import {useMaybeMessenger} from '../messenger/store';
 import {addressOf} from '../messenger/location';
@@ -643,7 +643,7 @@ function CustomerPicker({
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const own = !!salesPerson;
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
 
   useEffect(() => {
     if (!visible) setAdding(false);

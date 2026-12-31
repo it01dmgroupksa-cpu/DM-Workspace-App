@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {ActivityIndicator, Alert, Modal, Pressable, SafeAreaView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Alert, Modal, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {dirStyle, fieldAlign, language, t} from '../i18n';
@@ -9,6 +9,7 @@ import {logError} from '../errorLog';
 import {checkText, docName, periodText, reviewStatement, statementPdfUrl, type StatementCardData} from '../statements';
 import type {Message} from '../types';
 import {FoldButton, FoldedCard, useFold} from './FoldedCard';
+import {FullScreen} from './FullScreen';
 import {Pdf} from './MediaViewer';
 
 // A statement (SOA) request in the reviewer's chat with the Statements bot: Open PDF, Approve, Reject, Re-check. ERP
@@ -153,7 +154,7 @@ function OpenCard({a, waiting, onFold}: {a: StatementCardData; waiting: boolean;
           setPdf(null);
           dropErpPdf();
         }}>
-        <SafeAreaView style={styles.full}>
+        <FullScreen>
           <View style={[styles.head, styles.pdfHead]}>
             <Text style={styles.title} numberOfLines={1}>{a.name}</Text>
             <Pressable
@@ -168,7 +169,7 @@ function OpenCard({a, waiting, onFold}: {a: StatementCardData; waiting: boolean;
             </Pressable>
           </View>
           {pdf ? <Pdf page={pdf} /> : null}
-        </SafeAreaView>
+        </FullScreen>
       </Modal>
     </View>
   );
@@ -199,6 +200,5 @@ const styles = StyleSheet.create({
   backdrop: {flex: 1, backgroundColor: 'rgba(16,24,40,0.45)', justifyContent: 'center', padding: 24},
   sheet: {backgroundColor: BRAND.card, borderRadius: 14, padding: 16, gap: 6},
   input: {borderWidth: 1, borderColor: BRAND.line, borderRadius: 8, padding: 8, marginTop: 8, minHeight: 70, color: BRAND.text, textAlignVertical: 'top'},
-  full: {flex: 1, backgroundColor: BRAND.card},
   pdfHead: {padding: 14},
 });

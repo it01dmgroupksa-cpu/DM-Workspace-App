@@ -13,6 +13,7 @@ jest.mock('../src/messenger/components/MediaViewer', () => ({Pdf: 'Pdf'}));
 jest.mock('@react-native-community/datetimepicker', () => 'DateTimePicker');
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('../src/twoFactor', () => ({deviceLang: () => 'en'}));
+jest.mock('../src/messenger/screenInsets', () => ({useScreenInsets: () => ({top: 48, bottom: 24, left: 0, right: 0})}));
 
 import {StatementCard} from '../src/messenger/components/StatementCard';
 import {NewStatementSheet, StatementsSheet} from '../src/messenger/components/StatementSheets';

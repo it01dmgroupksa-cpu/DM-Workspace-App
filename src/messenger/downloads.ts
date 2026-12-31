@@ -207,6 +207,14 @@ export async function printFile(file: FileInfo) {
   return openWithApp(await saveAndroid(file), file);
 }
 
+// "Print" for a PDF already on the phone (a delivery or transfer card's): the same, without saving a copy.
+export async function printLocalPdf(path: string, name: string) {
+  if (Platform.OS === 'ios') return void (await Share.share({url: 'file://' + path, title: name}));
+  await RNBlobUtil.android.actionViewIntent(path, 'application/pdf').catch(() => {
+    throw new Error('No app on this phone can print a PDF. Install a PDF reader and try again.');
+  });
+}
+
 async function openWithApp(path: string, file: FileInfo) {
   try {
     await RNBlobUtil.android.actionViewIntent(path, file.mime || 'application/octet-stream');

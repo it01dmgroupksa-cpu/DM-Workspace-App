@@ -16,6 +16,7 @@ import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {POLL_LIMITS, type Message, type Person} from '../types';
 import {dirStyle, fieldAlign, mirror, t} from '../i18n';
+import {useScreenInsets} from '../screenInsets';
 import {PollVotesSheet} from './PollVotesSheet';
 
 // Polls, as in WhatsApp: the card inside a chat bubble, and the form that creates one.
@@ -169,6 +170,7 @@ export function PollComposer({
   onClose: () => void;
   onCreate: (poll: {question: string; options: string[]; multiple: boolean}) => void;
 }) {
+  const insets = useScreenInsets();
   const [question, setQuestion] = useState('');
   const [options, setOptions] = useState(['', '']);
   const [multiple, setMultiple] = useState(false);
@@ -213,7 +215,7 @@ export function PollComposer({
         style={[styles.screen, dirStyle()]}
         // Android runs edge to edge: the keyboard covers this window instead of shrinking it.
         behavior="padding">
-        <View style={styles.header}>
+        <View style={[styles.header, Platform.OS === 'android' && {paddingTop: insets.top + 12}]}>
           <Pressable onPress={onClose} accessibilityLabel={t('close')} hitSlop={10}>
             <Ionicons name="close" size={26} color={BRAND.sub} />
           </Pressable>

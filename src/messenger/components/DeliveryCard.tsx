@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {ActivityIndicator, Alert, Linking, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import {Ionicons} from '@expo/vector-icons';
 import {GestureHandlerRootView} from 'react-native-gesture-handler';
@@ -29,7 +29,9 @@ import {
 } from '../deliveries';
 import {loadErpPdfViewer} from '../downloads';
 import {erpDocUrl} from '../documents';
+import {FullScreen} from './FullScreen';
 import {Pdf, ZoomableImage} from './MediaViewer';
+import {PdfPrint} from './PdfPrint';
 import {logError} from '../errorLog';
 import type {Message} from '../types';
 import {FoldButton, FoldedCard, useFold} from './FoldedCard';
@@ -82,7 +84,7 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
   const [, redraw] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [items, setItems] = useState(false);
-  const [pdf, setPdf] = useState<{title: string; page: {html: string; baseUrl: string; path: string}} | null>(null);
+  const [pdf, setPdf] = useState<{title: string; print: boolean; page: {html: string; baseUrl: string; path: string}} | null>(null);
 
   const [shown, setShown] = useState<{title: string; url: string; loaded?: boolean} | null>(null);
 
@@ -131,7 +133,8 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
         page = await loadErpPdfViewer(url, name, 'en');
       }
       if (!page) return Alert.alert('PDF', kind === 'dn' ? 'The delivery note PDF could not open. Try again.' : 'The invoice could not open: you may not have access to invoices.');
-      setPdf({title: `${kind === 'dn' ? 'Delivery note' : 'Invoice'} ${name}`, page});
+      // Print is for the delivery note (no prices), not the customer's invoice.
+      setPdf({title: `${kind === 'dn' ? 'Delivery note' : 'Invoice'} ${name}`, print: kind === 'dn', page});
     } catch (e: any) {
       Alert.alert('PDF', e?.message || 'The PDF could not open. Try again.');
     } finally {
@@ -423,7 +426,7 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
       </Modal>
       <Modal visible={!!shown} animationType="fade" onRequestClose={() => setShown(null)}>
         <GestureHandlerRootView style={styles.full}>
-          <SafeAreaView style={styles.full}>
+          <FullScreen>
             <View style={styles.sheetHead}>
               <Text style={styles.sheetTitle}>
                 {shown?.title} · {a.name}
@@ -445,19 +448,20 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
                 {shown.loaded ? null : <ActivityIndicator style={StyleSheet.absoluteFill} color="#fff" size="large" />}
               </View>
             ) : null}
-          </SafeAreaView>
+          </FullScreen>
         </GestureHandlerRootView>
       </Modal>
       <Modal visible={!!pdf} animationType="slide" onRequestClose={() => setPdf(null)}>
-        <SafeAreaView style={styles.full}>
+        <FullScreen>
           <View style={styles.sheetHead}>
             <Text style={styles.sheetTitle}>{pdf?.title}</Text>
+            {pdf?.print ? <PdfPrint path={pdf.page.path} name={a.name} /> : null}
             <Pressable onPress={() => setPdf(null)} hitSlop={10} accessibilityLabel="Close">
               <Ionicons name="close" size={24} color={BRAND.text} />
             </Pressable>
           </View>
           {pdf ? <Pdf page={pdf.page} /> : null}
-        </SafeAreaView>
+        </FullScreen>
       </Modal>
     </View>
   );

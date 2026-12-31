@@ -13,10 +13,10 @@ import {
   View,
 } from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {backgroundPermission, requestBackgroundPermission} from '../autoStatus';
 import {BRAND} from '../config';
 import {dirStyle, t, type StringKey} from '../i18n';
+import {useScreenInsets} from '../screenInsets';
 
 // The automatic status policy screen (design: auto-status Consent). It explains what is tracked
 // (only check-in to check-out, only office and home zones, the manager sees status changes and not
@@ -42,7 +42,7 @@ const POINTS: {icon: Icon; bg: string; fg: string; title: StringKey; body: Strin
 ];
 
 export function AutoStatusConsent({visible, fixPermission, onClose, onAccept}: Props) {
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   // null while explaining; otherwise the permission is still missing and the help step shows.
