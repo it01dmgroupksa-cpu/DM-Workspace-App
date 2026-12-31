@@ -25,7 +25,8 @@ import {TravelCard} from './TravelCard';
 import {SignalCard} from './SignalCard';
 import {DocumentCard} from './DocumentCard';
 import {DeliveryCard} from './DeliveryCard';
-import {isDeliveryCard} from '../deliveries';
+import {TransferCard} from './TransferCard';
+import {isDeliveryCard, isTransferCard} from '../deliveries';
 import {SampleBoardCard} from './SampleBoardCard';
 import {isSampleBoard} from '../sampleBoards';
 import {StatementCard} from './StatementCard';
@@ -247,6 +248,7 @@ const BubbleContent = memo(function BubbleContent({
   if (m.approval?.doctype === 'CEO Signal' && !m.deleted) return <SignalCard m={m} me={me} />;
   // A delivery note's warehouse or driver card (Dispatch and transport groups).
   if (isDeliveryCard(m.approval) && !m.deleted) return <DeliveryCard m={m} />;
+  if (isTransferCard(m.approval) && !m.deleted) return <TransferCard m={m} />;
   // A salesman's sample board request, in the board maker's chat: Prepared / Reject.
   if (isSampleBoard(m.approval) && !m.deleted) return <SampleBoardCard m={m} onView={onView} />;
   // A statement (SOA) request, in the reviewer's chat with the Statements bot.
