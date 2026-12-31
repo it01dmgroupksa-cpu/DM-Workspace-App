@@ -6,7 +6,6 @@ import {
   Linking,
   Modal,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -59,6 +58,7 @@ import {
 import type {CostRow, EarlierRequest, Items, VehicleExpense, VehicleTotals} from '../documents';
 import {canShareFiles, dropErpPdf, loadErpPdfViewer, saveLocalPdf, shareLocal} from '../downloads';
 import {shareErpPdf} from '../whatsapp';
+import {FullScreen} from './FullScreen';
 import {Pdf} from './MediaViewer';
 import {deviceLang} from '../../twoFactor';
 import type {Message} from '../types';
@@ -334,7 +334,7 @@ function OpenDocumentCard({
 
       <Modal visible={!!popup} animationType="slide" transparent={popup !== 'pdf'} onRequestClose={closePopup}>
         {popup === 'pdf' ? (
-          <SafeAreaView style={styles.full}>
+          <FullScreen>
             <View style={styles.sheetHead}>
               <Text style={[styles.sheetTitle, dir]}>{`${docTitle(a, lang)} ${a.name}`}</Text>
               {pdfPage ? (
@@ -360,7 +360,7 @@ function OpenDocumentCard({
               </Pressable>
             </View>
             {pdfPage ? <Pdf page={pdfPage} /> : null}
-          </SafeAreaView>
+          </FullScreen>
         ) : (
           <View style={styles.backdrop}>
             {/* Tap outside closes. It sits behind the sheet, not around it: a Pressable around the
@@ -887,7 +887,6 @@ const styles = StyleSheet.create({
   sheetTitle: {flex: 1, fontWeight: '700', fontSize: 15, color: BRAND.text},
   shareButton: {marginEnd: 6},
   sheetBody: {padding: 14},
-  full: {flex: 1, backgroundColor: BRAND.card},
   line: {paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: BRAND.line},
   tableRow: {flexDirection: 'row', alignItems: 'center', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: BRAND.line},
   tableHead: {backgroundColor: BRAND.line},

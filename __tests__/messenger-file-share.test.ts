@@ -32,6 +32,7 @@ jest.mock('../src/messenger/config', () => ({PANEL_ORIGIN: 'https://panel.exampl
 
 const mockFetched: string[] = [];
 const mockCopied: unknown[][] = [];
+const mockView = jest.fn(async (..._a: unknown[]) => {});
 jest.mock('react-native-blob-util', () => ({
   fs: {
     dirs: {CacheDir: '/cache', LegacyDownloadDir: '/sdcard/Download'},
@@ -44,7 +45,7 @@ jest.mock('react-native-blob-util', () => ({
     scanFile: async () => {},
   },
   MediaCollection: {copyToMediaStore: async (...a: unknown[]) => (mockCopied.push(a), 'content://downloads/1')},
-  android: {actionViewIntent: async () => {}},
+  android: {actionViewIntent: (...a: unknown[]) => mockView(...a)},
   config: () => ({
     fetch: async (_m: string, url: string) => {
       mockFetched.push(url);
@@ -53,7 +54,7 @@ jest.mock('react-native-blob-util', () => ({
   }),
 }));
 
-import {canShareFiles, saveLocalPdf, shareFile, shareLocal} from '../src/messenger/downloads';
+import {canShareFiles, printLocalPdf, saveLocalPdf, shareFile, shareLocal} from '../src/messenger/downloads';
 
 const PDF = {id: 'f9', name: 'Daily report.pdf', size: 1000, url: 'https://panel.example/f/9?sig=1', mime: 'application/pdf'};
 
@@ -99,5 +100,17 @@ describe('Share in the file viewer', () => {
     await saveLocalPdf('/cache/doc-pdf/SO-1.pdf', 'SO-1');
     expect(mockCopied).toEqual([[{name: 'SO-1.pdf', parentFolder: '', mimeType: 'application/pdf'}, 'Download', '/cache/doc-pdf/SO-1.pdf']]);
     expect(mockAlert.mock.calls[0][0]).toBe('download.saved');
+  });
+
+  it('Print opens the PDF in an app that prints on Android, and the share sheet on iPhone', async () => {
+    mockView.mockClear();
+    await printLocalPdf('/cache/doc-pdf/DN-1.pdf', 'DN-1.pdf');
+    expect(mockView.mock.calls).toEqual([['/cache/doc-pdf/DN-1.pdf', 'application/pdf']]);
+    expect(mockCopied).toEqual([]);
+    mockView.mockRejectedValueOnce(new Error('No app installed for application/pdf'));
+    await expect(printLocalPdf('/cache/doc-pdf/DN-1.pdf', 'DN-1.pdf')).rejects.toThrow('Install a PDF reader');
+    mockPlatform.OS = 'ios';
+    await printLocalPdf('/cache/doc-pdf/DN-1.pdf', 'DN-1.pdf');
+    expect(mockShare).toHaveBeenCalledWith({url: 'file:///cache/doc-pdf/DN-1.pdf', title: 'DN-1.pdf'});
   });
 });

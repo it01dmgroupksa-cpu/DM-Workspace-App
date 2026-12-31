@@ -1,13 +1,14 @@
 import React, {useState} from 'react';
-import {ActivityIndicator, Alert, Linking, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {BRAND} from '../config';
 import {deliveryFileUrl, kg, stamp, type TransferCardData} from '../deliveries';
 import {loadErpPdfViewer} from '../downloads';
 import {erpDocUrl} from '../documents';
 import type {Message} from '../types';
+import {FullScreen} from './FullScreen';
 import {Pdf} from './MediaViewer';
-import {PdfActions} from './PdfActions';
+import {PdfPrint} from './PdfPrint';
 
 const SHORT = 5;
 
@@ -122,16 +123,16 @@ export function TransferCard({m}: {m: Message}) {
         </Pressable>
       </Modal>
       <Modal visible={!!page} animationType="slide" onRequestClose={() => setPage(null)}>
-        <SafeAreaView style={styles.full}>
+        <FullScreen>
           <View style={styles.sheetHead}>
             <Text style={styles.sheetTitle}>Material transfer {a.name}</Text>
-            {page ? <PdfActions path={page.path} name={a.name} /> : null}
+            {page ? <PdfPrint path={page.path} name={a.name} /> : null}
             <Pressable onPress={() => setPage(null)} hitSlop={10} accessibilityLabel="Close">
               <Ionicons name="close" size={24} color={BRAND.text} />
             </Pressable>
           </View>
           {page ? <Pdf page={page} /> : null}
-        </SafeAreaView>
+        </FullScreen>
       </Modal>
     </View>
   );
@@ -177,5 +178,4 @@ const styles = StyleSheet.create({
   sheetHead: {flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: BRAND.line},
   sheetTitle: {flex: 1, fontWeight: '700', color: BRAND.text, fontSize: 15},
   sheetBody: {padding: 14},
-  full: {flex: 1, backgroundColor: BRAND.card},
 });

@@ -15,10 +15,11 @@ jest.mock('../src/messenger/errorLog', () => ({logError: jest.fn()}));
 jest.mock('../src/messenger/components/MediaViewer', () => ({Pdf: () => null, ZoomableImage: () => null}));
 jest.mock('react-native-gesture-handler', () => ({GestureHandlerRootView: ({children}: any) => children}));
 jest.mock('../src/messenger/downloads', () => ({loadErpPdfViewer: jest.fn()}));
-jest.mock('../src/messenger/components/PdfActions', () => ({PdfActions: () => null}));
+jest.mock('../src/messenger/screenInsets', () => ({useScreenInsets: () => ({top: 48, bottom: 24, left: 0, right: 0})}));
+jest.mock('../src/messenger/components/PdfPrint', () => ({PdfPrint: () => null}));
 jest.mock('../src/twoFactor', () => ({deviceLang: () => 'en'}));
 
-import {PdfActions} from '../src/messenger/components/PdfActions';
+import {PdfPrint} from '../src/messenger/components/PdfPrint';
 import {TransferCard} from '../src/messenger/components/TransferCard';
 import {isDeliveryCard, isTransferCard} from '../src/messenger/deliveries';
 import {relay} from '../src/messenger/api';
@@ -62,7 +63,7 @@ it('opens the PDF with the panel link', async () => {
   await act(async () => button.props.onPress());
   expect((relay as any).mock.calls.pop()).toEqual(['deliveries.file', {messageId: 'm1'}]);
   expect((loadErpPdfViewer as any).mock.calls.pop()[0]).toBe('https://panel.example/f?t=1');
-  expect(tree!.root.findByType(PdfActions).props).toEqual({path: '/cache/DM-IT-1.pdf', name: 'DM-IT-1'});
+  expect(tree!.root.findByType(PdfPrint).props).toEqual({path: '/cache/DM-IT-1.pdf', name: 'DM-IT-1'});
 });
 it('a cancelled transfer shows only the cancel', () => {
   const seen = texts({state: 'Cancelled', lines: [], cancelled: {by: 'Sam', at: '2026-12-30 09:30:00'}}).join('\n');

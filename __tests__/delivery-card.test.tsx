@@ -16,12 +16,13 @@ jest.mock('../src/messenger/errorLog', () => ({logError: jest.fn()}));
 jest.mock('../src/messenger/components/MediaViewer', () => ({Pdf: () => null, ZoomableImage: () => null}));
 jest.mock('react-native-gesture-handler', () => ({GestureHandlerRootView: ({children}: any) => children}));
 jest.mock('../src/messenger/downloads', () => ({loadErpPdfViewer: jest.fn()}));
-jest.mock('../src/messenger/components/PdfActions', () => ({PdfActions: () => null}));
+jest.mock('../src/messenger/screenInsets', () => ({useScreenInsets: () => ({top: 48, bottom: 24, left: 0, right: 0})}));
+jest.mock('../src/messenger/components/PdfPrint', () => ({PdfPrint: () => null}));
 jest.mock('../src/twoFactor', () => ({deviceLang: () => 'en'}));
 
 import {DeliveryCard} from '../src/messenger/components/DeliveryCard';
 import {Pdf, ZoomableImage} from '../src/messenger/components/MediaViewer';
-import {PdfActions} from '../src/messenger/components/PdfActions';
+import {PdfPrint} from '../src/messenger/components/PdfPrint';
 import {relay} from '../src/messenger/api';
 import {loadErpPdfViewer} from '../src/messenger/downloads';
 
@@ -89,15 +90,15 @@ it("opens the warehouse card's PDF through the panel, not the reader's ERP acces
   await act(async () => button.props.onPress());
   expect((relay as any).mock.calls.pop()).toEqual(['deliveries.file', {messageId: 'm1'}]);
   expect((loadErpPdfViewer as any).mock.calls[0][0]).toBe('https://panel.example/f?t=2');
-  expect(tree!.root.findByType(PdfActions).props).toEqual({path: 'z', name: 'DN-1'});
+  expect(tree!.root.findByType(PdfPrint).props).toEqual({path: 'z', name: 'DN-1'});
 });
-it("does not offer Share on the customer's invoice", async () => {
+it("does not offer Print on the customer's invoice", async () => {
   texts({payment: {terms: 'Cash in Warehouse'}, invoices: [{name: 'SI-1', submitted: true}]});
   (loadErpPdfViewer as any).mockResolvedValueOnce({html: 'x', baseUrl: 'y', path: 'z'});
   const button = tree!.root.findAll(n => !!n.props.onPress && n.findAllByType(Text).some(t => /nvoice/.test([t.props.children].flat(3).join('')))).pop()!;
   await act(async () => button.props.onPress());
   expect(tree!.root.findAllByType(Pdf)).toHaveLength(1);
-  expect(tree!.root.findAllByType(PdfActions)).toHaveLength(0);
+  expect(tree!.root.findAllByType(PdfPrint)).toHaveLength(0);
 });
 
 // Each step needs a photo (2026-12-30).
