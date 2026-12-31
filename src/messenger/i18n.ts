@@ -1505,6 +1505,7 @@ const S = {
   'tk.card': ['IT ticket', 'تذكرة دعم تقني'],
   'tk.card.photo': ['Photo of the problem', 'صورة المشكلة'],
   'tk.card.open': ['Open ticket', 'فتح التذكرة'],
+  'tk.link.reply': ['Reply in ticket', 'الرد في التذكرة'],
   'tk.card.assign': ['Assign', 'إسناد'],
   'tk.card.who': ['Who will do it?', 'من سيتولاها؟'],
   'tk.card.taken': ['{who} has this ticket already.', 'هذه التذكرة لدى {who} بالفعل.'],

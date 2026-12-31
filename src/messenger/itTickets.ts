@@ -50,6 +50,10 @@ export type TicketCardData = {
 export const isTicketCard = (a: unknown): a is TicketCardData =>
   !!a && typeof a === 'object' && (a as any).doctype === 'IT Help Desk Request' && Array.isArray((a as any).buttons);
 
+// The ticket one of the bot's short messages is about ('' when none), and whether it asks for an answer.
+export const ticketNumber = (body: string | null | undefined) => /\bIT-HDR-\d+-\d+\b/.exec(body || '')?.[0] || '';
+export const ticketAsks = (body: string) => /^(💬|⏸)/u.test(body);
+
 export const newTicketId = () => `tk${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
 // What the bootstrap sent: the buttons show only with the flag and a chat to show them in.
