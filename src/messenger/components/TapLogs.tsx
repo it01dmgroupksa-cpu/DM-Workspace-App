@@ -1,6 +1,5 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View} from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import {BRAND} from '../config';
@@ -9,6 +8,7 @@ import {dayRange, loadTapLogs, logsText, statesOf, summarize, tapTime, type TapL
 import {PRAYER} from './ActionBar';
 import {useToast} from './Toast';
 import type {Person} from '../types';
+import {useScreenInsets} from '../screenInsets';
 
 // A group admin's logs of the group's action buttons: one day at a time (the phone's own day), counts, and
 // each person's taps with their times. Copy gives a tab-separated table for Excel.
@@ -45,7 +45,7 @@ export function TapLogs({
   rules?: Rules;
   onClose: () => void;
 }) {
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
   const [toastView, onToast] = useToast();
   const [offset, setOffset] = useState(0);
   const [logs, setLogs] = useState<Logs | null>(null);

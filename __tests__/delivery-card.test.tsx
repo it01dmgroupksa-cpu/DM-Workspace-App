@@ -16,7 +16,7 @@ jest.mock('../src/messenger/errorLog', () => ({logError: jest.fn()}));
 jest.mock('../src/messenger/components/MediaViewer', () => ({Pdf: () => null, ZoomableImage: () => null}));
 jest.mock('react-native-gesture-handler', () => ({GestureHandlerRootView: ({children}: any) => children}));
 jest.mock('../src/messenger/downloads', () => ({loadErpPdfViewer: jest.fn()}));
-jest.mock('../src/messenger/components/PdfActions', () => ({PdfActions: () => null}));
+jest.mock('../src/messenger/components/PdfPrint', () => ({PdfPrint: () => null}));
 jest.mock('../src/twoFactor', () => ({deviceLang: () => 'en'}));
 
 import {DeliveryCard} from '../src/messenger/components/DeliveryCard';

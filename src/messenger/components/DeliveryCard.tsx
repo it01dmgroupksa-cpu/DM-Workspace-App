@@ -30,7 +30,7 @@ import {
 import {loadErpPdfViewer} from '../downloads';
 import {erpDocUrl} from '../documents';
 import {Pdf, ZoomableImage} from './MediaViewer';
-import {PdfActions} from './PdfActions';
+import {PdfPrint} from './PdfPrint';
 import {logError} from '../errorLog';
 import type {Message} from '../types';
 
@@ -58,7 +58,7 @@ export function DeliveryCard({m}: {m: Message}) {
   const [, redraw] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [items, setItems] = useState(false);
-  const [pdf, setPdf] = useState<{title: string; share: boolean; page: {html: string; baseUrl: string; file: string}} | null>(null);
+  const [pdf, setPdf] = useState<{title: string; print: boolean; page: {html: string; baseUrl: string; file: string}} | null>(null);
 
   const [shown, setShown] = useState<{title: string; url: string; loaded?: boolean} | null>(null);
 
@@ -107,8 +107,8 @@ export function DeliveryCard({m}: {m: Message}) {
         page = await loadErpPdfViewer(url, name, 'en');
       }
       if (!page) return Alert.alert('PDF', kind === 'dn' ? 'The delivery note PDF could not open. Try again.' : 'The invoice could not open: you may not have access to invoices.');
-      // Share is for the delivery note (no prices), not the customer's invoice.
-      setPdf({title: `${kind === 'dn' ? 'Delivery note' : 'Invoice'} ${name}`, share: kind === 'dn', page});
+      // Print is for the delivery note (no prices), not the customer's invoice.
+      setPdf({title: `${kind === 'dn' ? 'Delivery note' : 'Invoice'} ${name}`, print: kind === 'dn', page});
     } catch (e: any) {
       Alert.alert('PDF', e?.message || 'The PDF could not open. Try again.');
     } finally {
@@ -428,7 +428,7 @@ export function DeliveryCard({m}: {m: Message}) {
         <SafeAreaView style={styles.full}>
           <View style={styles.sheetHead}>
             <Text style={styles.sheetTitle}>{pdf?.title}</Text>
-            {pdf?.share ? <PdfActions path={pdf.page.file} name={a.name} /> : null}
+            {pdf?.print ? <PdfPrint path={pdf.page.file} name={a.name} /> : null}
             <Pressable onPress={() => setPdf(null)} hitSlop={10} accessibilityLabel="Close">
               <Ionicons name="close" size={24} color={BRAND.text} />
             </Pressable>

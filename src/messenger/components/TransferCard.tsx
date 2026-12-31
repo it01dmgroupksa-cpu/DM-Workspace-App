@@ -7,7 +7,7 @@ import {loadErpPdfViewer} from '../downloads';
 import {erpDocUrl} from '../documents';
 import type {Message} from '../types';
 import {Pdf} from './MediaViewer';
-import {PdfActions} from './PdfActions';
+import {PdfPrint} from './PdfPrint';
 
 const SHORT = 5;
 
@@ -125,7 +125,7 @@ export function TransferCard({m}: {m: Message}) {
         <SafeAreaView style={styles.full}>
           <View style={styles.sheetHead}>
             <Text style={styles.sheetTitle}>Material transfer {a.name}</Text>
-            {page ? <PdfActions path={page.file} name={a.name} /> : null}
+            {page ? <PdfPrint path={page.file} name={a.name} /> : null}
             <Pressable onPress={() => setPage(null)} hitSlop={10} accessibilityLabel="Close">
               <Ionicons name="close" size={24} color={BRAND.text} />
             </Pressable>
