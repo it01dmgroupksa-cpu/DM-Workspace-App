@@ -17,7 +17,7 @@ export function TransferCard({m}: {m: Message}) {
   const a = m.approval as unknown as TransferCardData;
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [page, setPage] = useState<{html: string; baseUrl: string; path: string} | null>(null);
+  const [page, setPage] = useState<{html: string; baseUrl: string; file: string} | null>(null);
 
   if (a.state === 'Cancelled')
     return (
