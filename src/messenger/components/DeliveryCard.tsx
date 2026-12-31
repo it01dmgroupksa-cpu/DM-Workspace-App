@@ -30,6 +30,7 @@ import {
 import {loadErpPdfViewer} from '../downloads';
 import {erpDocUrl} from '../documents';
 import {Pdf, ZoomableImage} from './MediaViewer';
+import {PdfActions} from './PdfActions';
 import {logError} from '../errorLog';
 import type {Message} from '../types';
 import {FoldButton, FoldedCard, useFold} from './FoldedCard';
@@ -82,7 +83,7 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
   const [, redraw] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [items, setItems] = useState(false);
-  const [pdf, setPdf] = useState<{title: string; page: {html: string; baseUrl: string; path: string}} | null>(null);
+  const [pdf, setPdf] = useState<{title: string; share: boolean; page: {html: string; baseUrl: string; path: string}} | null>(null);
 
   const [shown, setShown] = useState<{title: string; url: string; loaded?: boolean} | null>(null);
 
@@ -131,7 +132,8 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
         page = await loadErpPdfViewer(url, name, 'en');
       }
       if (!page) return Alert.alert('PDF', kind === 'dn' ? 'The delivery note PDF could not open. Try again.' : 'The invoice could not open: you may not have access to invoices.');
-      setPdf({title: `${kind === 'dn' ? 'Delivery note' : 'Invoice'} ${name}`, page});
+      // Share is for the delivery note (no prices), not the customer's invoice.
+      setPdf({title: `${kind === 'dn' ? 'Delivery note' : 'Invoice'} ${name}`, share: kind === 'dn', page});
     } catch (e: any) {
       Alert.alert('PDF', e?.message || 'The PDF could not open. Try again.');
     } finally {
@@ -452,6 +454,7 @@ function OpenDeliveryCard({m, onFold}: {m: Message; onFold?: () => void}) {
         <SafeAreaView style={styles.full}>
           <View style={styles.sheetHead}>
             <Text style={styles.sheetTitle}>{pdf?.title}</Text>
+            {pdf?.share ? <PdfActions path={pdf.page.path} name={a.name} /> : null}
             <Pressable onPress={() => setPdf(null)} hitSlop={10} accessibilityLabel="Close">
               <Ionicons name="close" size={24} color={BRAND.text} />
             </Pressable>
