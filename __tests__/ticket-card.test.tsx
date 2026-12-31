@@ -14,7 +14,8 @@ jest.mock('expo-image-picker', () => ({}));
 jest.mock('../src/messenger/components/ChatImage', () => ({ChatImage: () => null}));
 
 import {TicketCard} from '../src/messenger/components/TicketCard';
-import {isTicketCard} from '../src/messenger/itTickets';
+import {TicketLink} from '../src/messenger/components/TicketLink';
+import {isTicketCard, ticketNumber} from '../src/messenger/itTickets';
 
 const approval = {
   doctype: 'IT Help Desk Request', name: 'IT-1', subject: 'No ink', details: '2nd floor', category: 'Printer', priority: 'High', state: 'Open',
@@ -141,6 +142,24 @@ describe('the ticket card', () => {
     await card({state: 'Solved', assignee: 'Tess', buttons: ['open']});
     expect(button('Open ticket')).toBeFalsy();
     await act(async () => r.root.findAll(x => typeof x.props.onPress === 'function')[0].props.onPress());
+    expect(button('Open ticket')).toBeTruthy();
+  });
+});
+
+describe("the button under the bot's message about a ticket", () => {
+  it('finds the ticket the message names', () => {
+    expect(ticketNumber('💬 Bo\nIT-HDR-26-03492 · No ink\nWhich printer?')).toBe('IT-HDR-26-03492');
+    expect(ticketNumber('Hello')).toBe('');
+  });
+
+  it('says Reply in ticket for a question, Open ticket otherwise, and opens that ticket', async () => {
+    const body = '💬 Bo\nIT-HDR-26-1 · No ink\nWhich printer?';
+    await act(async () => {
+      r = create(<TicketLink name="IT-HDR-26-1" body={body} me="ann@x" />);
+    });
+    await press('Reply in ticket');
+    expect(sent('get')[0].name).toBe('IT-HDR-26-1');
+    await act(async () => r.update(<TicketLink name="IT-HDR-26-1" body={'✅ Solved by Bo.\nIT-HDR-26-1 · No ink'} me="ann@x" />));
     expect(button('Open ticket')).toBeTruthy();
   });
 });
